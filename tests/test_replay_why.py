@@ -1,0 +1,263 @@
+"""`xenon replay --why` (#456): the ledger answers "why wasn't it delivered?".
+
+The contract under test is the one in the issue:
+
+* conclusion first — delivered or not, and the reason in the ledger's words;
+* at most five decisive facts, ranked by what actually decided the run;
+* an interrupted call says ``outcome unknown`` instead of guessing;
+* a delivered run explains *what makes it count*, not why it stopped;
+* pure fold: no model, no workspace, no clock — the same ledger, the same lines.
+"""
+
+from __future__ import annotations
+
+import json
+
+from xenon.ledger.events import EventKind, EventSource
+from xenon.ledger.store import Ledger
+from xenon.replay import render_why, why
+
+
+def _ledger() -> Ledger:
+    return Ledger.in_memory("why-test")
+
+
+def _append(ledger: Ledger, event: EventKind, **payload) -> None:
+    # `kind` is taken: a policy_decision's payload carries its own `kind`.
+    ledger.append(event, EventSource.RUNTIME, payload)
+
+
+def _receipt(ledger: Ledger, *, tool: str, status: str, error: str = "") -> None:
+    ledger.append(
+        EventKind.TOOL_RECEIPT,
+        EventSource.TOOL,
+        {
+            "receipt": {
+                "tool": tool,
+                "status": status,
+                "error": error,
+                "call_id": f"call-{tool}",
+            }
+        },
+    )
+
+
+def test_a_refused_capability_outranks_the_debt_it_left() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.TASK_STARTED, objective="ship it")
+    _append(ledger, EventKind.STEP_STARTED, step_id="1")
+    _receipt(ledger, tool="test", status="failed", error="pytest exited 1")
+    _append(
+        ledger,
+        EventKind.DEBT_OPENED,
+        obligation_id="e1",
+        reason="no passing test receipt",
+    )
+    _append(
+        ledger,
+        EventKind.POLICY_DECISION,
+        kind="veto",
+        reason="shell requires approval",
+        scope=["shell"],
+    )
+    _append(
+        ledger,
+        EventKind.STATE_TRANSITION,
+        **{"from": "verifying", "to": "blocked", "reason": "3 rounds without delivery"},
+    )
+
+    data = why(ledger.read())
+
+    assert data["delivered"] is False
+    assert data["status"] == "not delivered"
+    # The gate's own words beat the state transition: a transition reason can
+    # be a bare token, and this one is the sentence a reader can act on.
+    assert data["reason"] == "shell requires approval（范围：shell）"
+    # The veto decided the run; the failed test and the debt are support.  Rank
+    # decides *which* facts survive; the surviving ones read chronologically.
+    assert {fact["kind"] for fact in data["facts"]} == {
+        "tool_receipt",
+        "debt_opened",
+        "policy_decision",
+    }
+    veto = next(f for f in data["facts"] if f["kind"] == "policy_decision")
+    assert veto["weight"] == 5
+    assert "shell requires approval" in veto["text"]
+    assert [fact["seq"] for fact in data["facts"]] == sorted(
+        fact["seq"] for fact in data["facts"]
+    )
+
+
+def test_only_five_facts_survive_and_the_rest_are_counted() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.TASK_STARTED, objective="many failures")
+    for index in range(9):
+        _receipt(ledger, tool=f"tool{index}", status="failed", error=f"boom {index}")
+
+    data = why(ledger.read())
+
+    assert len(data["facts"]) == 5
+    assert data["hidden_facts"] == 4
+    assert "4 条已省略" in render_why(data)
+
+
+def test_an_interrupted_call_is_unknown_not_failed() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.TASK_STARTED, objective="interrupt")
+    _append(ledger, EventKind.TOOL_INTERRUPTED, tool="bash", call_id="c1")
+
+    data = why(ledger.read())
+
+    text = data["facts"][0]["text"]
+    assert "outcome=unknown" in text
+    assert "failed" not in text
+
+
+def test_a_delivered_run_explains_what_makes_it_count() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.TASK_STARTED, objective="edit a.py")
+    _append(
+        ledger,
+        EventKind.DELIVERED,
+        answer="done",
+        claims=[{"claim_id": "c1", "kind": "file_changed", "target": "a.py"}],
+        verdicts=[{"obligation_id": "c1", "status": "satisfied", "stage": "v2"}],
+        finalize={"commit": "abc1234", "verified_paths": ["a.py"]},
+    )
+    _append(ledger, EventKind.FINALIZED, commit="abc1234", evidence_status="verified")
+
+    data = why(ledger.read())
+    rendered = render_why(data)
+
+    assert data["delivered"] is True
+    assert data["proof"]["satisfied"] == 1
+    assert data["proof"]["verified_paths"] == ["a.py"]
+    assert "1/1 条声明有回执" in rendered
+    assert "a.py" in rendered
+    # A delivered run does not need "why it stopped".
+    assert "原因" not in rendered
+
+
+def test_a_delivered_run_without_a_delivered_event_says_so() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.FINALIZED, commit=None, evidence_status="unverified")
+
+    rendered = render_why(why(ledger.read()))
+
+    assert "没有 delivered 事件" in rendered
+
+
+def test_open_debt_is_reported_by_reason_not_by_id() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.DEBT_OPENED, obligation_id="e1", reason="no test run")
+    _append(ledger, EventKind.DEBT_OPENED, obligation_id="e2", reason="file never read")
+    _append(ledger, EventKind.DEBT_CLOSED, obligation_id="e2")
+
+    data = why(ledger.read())
+
+    assert data["open_debt"] == ["no test run"]
+    assert "no test run" in data["next_step"]
+
+
+def test_a_question_to_the_user_is_not_a_failed_delivery() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.USER_QUESTION, question="which branch?")
+
+    data = why(ledger.read())
+
+    assert data["reason"] == "等待你的回答：which branch?"
+
+
+def test_json_payload_is_stable() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.TASK_STARTED, objective="x")
+    _receipt(ledger, tool="read", status="failed", error="not found")
+
+    data = why(ledger.read())
+
+    assert set(data) == {
+        "events",
+        "delivered",
+        "status",
+        "evidence_status",
+        "final_phase",
+        "reason",
+        "open_debt",
+        "facts",
+        "proof",
+        "next_step",
+        "hidden_facts",
+    }
+    # Serializable without a custom encoder: the panel/CI consume this.
+    assert json.loads(json.dumps(data, ensure_ascii=False))["facts"][0]["kind"] == (
+        "tool_receipt"
+    )
+
+
+def test_a_whole_shell_script_never_becomes_a_fact_line() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.POLICY_DECISION,
+        kind="require_approval",
+        reason="shell requires approval",
+        scope=["shell", "$c = Get-Content a.txt | Where-Object { $_.Trim() -ne '' }"],
+    )
+
+    data = why(ledger.read())
+
+    assert len(data["facts"][0]["text"]) <= 160
+    assert data["facts"][0]["text"].count("\n") == 0
+
+
+def test_the_reason_survives_without_a_workspace() -> None:
+    """A replay must answer after the worktree is gone — it never reads one."""
+
+    ledger = _ledger()
+    _append(ledger, EventKind.TOOL_INTERRUPTED, tool="bash", call_id="c1")
+    events = list(ledger.read())
+
+    assert render_why(why(events)) == render_why(why(events))
+
+
+def test_a_repeated_veto_does_not_fill_every_slot() -> None:
+    """A stalled loop records the same veto each round; five lines should not
+    all say the same thing."""
+
+    ledger = _ledger()
+    for _ in range(6):
+        _append(
+            ledger,
+            EventKind.POLICY_DECISION,
+            kind="veto",
+            reason="stalled: 180s without new information",
+        )
+    _receipt(ledger, tool="bash", status="failed", error="boom")
+
+    data = why(ledger.read())
+
+    texts = [fact["text"] for fact in data["facts"]]
+    assert len(texts) == len(set(texts))
+    assert len(data["facts"]) == 2
+
+
+def test_the_cli_flag_prints_the_report_and_exits_zero(tmp_path, capsys, monkeypatch):
+    """`xenon replay <ledger> --why` — the flag is the interface the issue asks for."""
+
+    from xenon import main as xenon_main
+
+    ledger = Ledger(tmp_path / "task-1.jsonl", "task-1")
+    ledger.append(
+        EventKind.TOOL_INTERRUPTED, EventSource.RUNTIME, {"tool": "bash", "call_id": "c"}
+    )
+    args = __import__("argparse").Namespace(
+        why=True, json=False, all=False, task=str(tmp_path / "task-1.jsonl"),
+        workflow_path=None,
+    )
+
+    code = xenon_main._cmd_replay("replay", str(tmp_path / "task-1.jsonl"), args)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "未交付" in out
+    assert "outcome=unknown" in out

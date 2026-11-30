@@ -320,6 +320,20 @@ AgentContext 变量:
 /run config/default_flow.yaml --init task=写排序算法
 ```
 
+#### `xenon replay --why` — 为什么这一轮没交付
+
+在**终端**里（不是 REPL 内）跑，纯读账本、不启动模型、不需要工作区还在：
+
+```
+xenon replay <task-id 或 ledger.jsonl> --why
+```
+
+输出固定三段：结论（交付 / 未交付 + 原因）→ **最多 5 条**决定性事实（被拒的策略、失败或超时的回执、
+未满足的步骤裁决、未兑现的债）→ 下一步可执行建议。加 `--json` 给同结构的机读版，
+加 `--all` 换成完整时间线（`xenon replay <ledger>` 本身是时间线）。
+
+判据只有一条：**不翻 jsonl 也能说清这一轮为什么停在这里。**
+
 #### `/config` — 查看/保存配置
 
 ```

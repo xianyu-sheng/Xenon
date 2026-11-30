@@ -240,3 +240,25 @@ def test_a_boundary_refusal_points_at_request_escalation() -> None:
 
     assert "request_escalation" in advice
     assert "not the tool" in advice
+
+
+def test_a_command_precheck_refusal_is_not_a_missing_parameter() -> None:
+    """Real ledger (repl-2e0eb8602d22): the refusal message ends with a hint
+    about PowerShell variables, which matched the "missing parameter" rule and
+    sent the model off to fix the wrong thing."""
+
+    advice = advice_for_failure(
+        {
+            "status": "failed",
+            "error": (
+                "SecurityError: 命令包含未授权的 shell 变量/替换（未加引号的 "
+                "$变量、$()、反引号、进程替换），为防止运行时拼装命令已拦截。"
+                "命令工具不接受未加引号的 $变量；需要 PowerShell 变量或多步逻辑"
+                '时用 `run_script(language="powershell")`。'
+            ),
+        }
+    )
+
+    assert "Nothing ran" in advice
+    assert "run_script" in advice
+    assert "required parameter" not in advice
