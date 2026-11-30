@@ -9,8 +9,11 @@ guard makes the drift impossible to merge.
 Rules:
 
 1. A reference to ``xenon/<path>.py`` in a **live** document must resolve.
-2. A document marked ``历史文档（归档）`` is archival: its paths describe the
-   past on purpose and are skipped (that marker is the only escape hatch).
+2. A document that *declares itself* archival with ``历史文档（归档）`` in its
+   header is skipped: its paths describe the past on purpose (that marker is the
+   only escape hatch).  The declaration has to be in the header — a passing
+   mention further down must not exempt a live document, and the index does
+   mention the marker when it explains this rule.
 3. ``docs/evidence/`` is raw evidence and is never scanned: it quotes old
    output verbatim.
 
@@ -29,8 +32,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SCAN = [Path("README.md"), *sorted(Path("docs").rglob("*.md"))]
 SKIP_DIRS = {"docs/evidence"}
 
-# A document carrying this marker is describing history, not the code.
+# A document declaring this marker up front is describing history, not the code.
 ARCHIVAL_MARKER = "历史文档（归档）"
+ARCHIVAL_HEADER_LINES = 15
 
 REF_RE = re.compile(r"`(xenon/[A-Za-z0-9_./-]+\.py)`")
 
@@ -49,7 +53,8 @@ def main() -> int:
         if posix in EXEMPT:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        if ARCHIVAL_MARKER in text:
+        header = "\n".join(text.splitlines()[:ARCHIVAL_HEADER_LINES])
+        if ARCHIVAL_MARKER in header:
             continue
         for ref in sorted(set(REF_RE.findall(text))):
             if not (ROOT / ref).is_file():

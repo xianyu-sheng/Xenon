@@ -23,8 +23,17 @@ def test_the_repository_docs_are_consistent():
     assert "guard OK" in result.stdout
 
 
+def _an_archival_document() -> Path:
+    """Find one by its marker, not by path: docs get regrouped, markers do not."""
+
+    for doc in sorted((ROOT / "docs").rglob("*.md")):
+        if "历史文档（归档）" in doc.read_text(encoding="utf-8", errors="replace"):
+            return doc
+    raise AssertionError("no archival document left to test the escape hatch with")
+
+
 def test_the_guard_fails_on_a_missing_module():
-    doc = ROOT / "docs" / "OBSERVABILITY.md"
+    doc = ROOT / "docs" / "README.md"
     original = doc.read_text(encoding="utf-8")
     try:
         doc.write_text(
@@ -40,7 +49,7 @@ def test_the_guard_fails_on_a_missing_module():
 def test_an_archival_document_may_describe_the_past():
     """The marker is the only escape hatch, and it must work."""
 
-    doc = ROOT / "docs" / "EVAL_RESULTS.md"
+    doc = _an_archival_document()
     text = doc.read_text(encoding="utf-8")
 
     assert "历史文档（归档）" in text

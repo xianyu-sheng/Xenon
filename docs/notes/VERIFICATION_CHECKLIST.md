@@ -24,7 +24,7 @@
 | ID | 事项 | 真实证据 |
 |---|---|---|
 | A1 | SWE-bench 公平性审计、重测、污染验证、归档 | 留出集 52.2% vs 46.7%，污染假说成立；结果已归档 |
-| A2 | README 盲测协议、Issue #162、`docs/REPRODUCE_SWEBENCH.md` | 协议冻结表、两套样本 digest、复现步骤已提交 |
+| A2 | README 盲测协议、Issue #162、`docs/eval/REPRODUCE_SWEBENCH.md` | 协议冻结表、两套样本 digest、复现步骤已提交 |
 | A3 | D-1 拒绝误判、D-2 额外根目录、D-3 clone target、D-4 PR 工具、#163 验证提醒 | 真实场景 + PR #164 端到端（创建/关闭/删远端分支） |
 | A4 | clone_repo 缓存根 / Basic 认证 / ≥300s 超时 | D:/tmp 启动，真实浅克隆 81.9s 后 read_file 成功 |
 | A5 | 强制署名（commit trailer + PR footer） | 真实 commit 带 `Co-authored-by: Xenon`；PR #49 正文带 footer |
@@ -83,11 +83,11 @@
 | C46 | pytest 归一化把 `2>&1` 留成参数 `2`，并可能截断带引号的 `-k "a|b"` | 工具/命令 | ✅ 已修复 | quote-aware 管道处理；`2>&1` 被剥离；`-k` 内管道保留；新增 parser 测试 |
 | C52 | 10 用例重复运行结果有波动，单轮 10/10 不能外推 | 度量/真实性 | 🟡 已记录 | 最新 10/10，此前 9/10；staged 路径提示与 Set-Location 修复后复跑通过；保留失败历史，不把基准当稳定承诺 |
 | C53 | 状态栏把最近一次新缓存族的 cold 当成全局缓存命中状态 | UX/缓存展示 | ✅ 已修复 | 底栏改为展示累计命中率；仅 `stable_prefix_changed` / `history_rewritten` / `context_compacted` / `toolset_changed` / `project_changed` 显示 `cache cold`；无样本显示 n/a；新增缓存测试；全量 3604 passed |
-| C66 | 仍有 no-ledger 兼容路径，无法证明 ledger 边界不会走 tracker fallback | 事件/兼容 | ✅ 已收敛 | 新增 `test_ledger_backed_delivery_does_not_call_tracker_fallback`；`update_from_calls` 只在无 projection 时执行，`_sync_task_*` 仅兼容无 ledger 调用；ledger 路径的 probe/finalize/完成状态均走 `delivery` 事件，finalize 的 git 副作用仍在事务内；边界见 `docs/EVENT_SOURCE.md` |
+| C66 | 仍有 no-ledger 兼容路径，无法证明 ledger 边界不会走 tracker fallback | 事件/兼容 | ✅ 已收敛 | 新增 `test_ledger_backed_delivery_does_not_call_tracker_fallback`；`update_from_calls` 只在无 projection 时执行，`_sync_task_*` 仅兼容无 ledger 调用；ledger 路径的 probe/finalize/完成状态均走 `delivery` 事件，finalize 的 git 副作用仍在事务内；边界见 `docs/notes/EVENT_SOURCE.md` |
 | C65 | 交付 probe/完成状态仍直接写 TaskState | 事件/交付 | ✅ 已补齐主路径 | probe dirty/staged 事实改为 `delivery` 事件，ledger 路径由 projection 应用；`maybe_complete(mutate=False)` + delivery event 产生 completed；新增 replay/fallback 测试 |
-| C64 | 证据链缺少外部 anchor，失败输出引用边界不清 | 证据/信任 | ✅ 已补齐 | `EvidenceLedger.write_anchor/verify_anchor` 外部 JSON head 锚点；keyed HMAC、downgrade、tamper 已有 `test_evidence_chain`；`docs/EVIDENCE_TRUST.md` 记录威胁模型/key 生命周期/result_id 引用；新增 anchor 测试 |
-| C63 | 实时 plan panel 只有逻辑测试，缺确定性的渲染/dedup 覆盖 | UX/计划 | ✅ 已真实 TTY 验证 | `tests/test_plan_panel_render.py` 覆盖 TaskState 最终面板、交付缺口、live 行签名去重；真实 ConPTY `xenon --mode plan-execute` 捕获 live plan/claim 拒绝/重规划/最终 `Plan v1`；发现并修复无 TaskState 时最终 panel 缺失（从 ledger replay 显示），transcript `docs/TTY_TRANSCRIPT_174.md` |
-| C62 | 不支持的 PowerShell 条件命令返回泛化错误，可能产生重试 | 工具/命令 | ✅ 已修复 | `_validate_command` 对未加引号的 `if/foreach/while/switch` 返回明确 `run_script(language="powershell", code=...)` 替代；新增 `tests/test_command_compatibility.py` 与 `docs/COMMAND_COMPATIBILITY.md` |
+| C64 | 证据链缺少外部 anchor，失败输出引用边界不清 | 证据/信任 | ✅ 已补齐 | `EvidenceLedger.write_anchor/verify_anchor` 外部 JSON head 锚点；keyed HMAC、downgrade、tamper 已有 `test_evidence_chain`；`docs/reference/EVIDENCE_TRUST.md` 记录威胁模型/key 生命周期/result_id 引用；新增 anchor 测试 |
+| C63 | 实时 plan panel 只有逻辑测试，缺确定性的渲染/dedup 覆盖 | UX/计划 | ✅ 已真实 TTY 验证 | `tests/test_plan_panel_render.py` 覆盖 TaskState 最终面板、交付缺口、live 行签名去重；真实 ConPTY `xenon --mode plan-execute` 捕获 live plan/claim 拒绝/重规划/最终 `Plan v1`；发现并修复无 TaskState 时最终 panel 缺失（从 ledger replay 显示），transcript `docs/notes/TTY_TRANSCRIPT_174.md` |
+| C62 | 不支持的 PowerShell 条件命令返回泛化错误，可能产生重试 | 工具/命令 | ✅ 已修复 | `_validate_command` 对未加引号的 `if/foreach/while/switch` 返回明确 `run_script(language="powershell", code=...)` 替代；新增 `tests/test_command_compatibility.py` 与 `docs/reference/COMMAND_COMPATIBILITY.md` |
 | C61 | 路径围栏在 Windows 长临时路径回退时保留 `..`，`workspace/../outside.py` 可绕过 | 安全/工具 | ✅ 已修复 | 根因是 `_real_path_for_check` 的 `OSError` 回退用 `normpath` 仍保留 `..`，`relative_to` 按前缀误判；回退改用 `abspath` 并新增 `run_tests` 越界回归（需 `real_path_validation` 关闭测试宽松补丁） |
 | C60 | 代码计划可以没有可验证步骤，执行阶段只靠补救 | 执行/计划 | ✅ 已完成 | `_ensure_plan_has_verify_step`：写任务计划必须含 `kind=verify` + `verify_cmd`；一次有界重规划，仍缺失时追加确定性 `run_tests` 补救步骤（稳定 id、`origin=remediation`、依赖前序）；新增 3 个计划测试 |
 | C59 | 有 ledger 时交付事实仍只活在 TaskState，崩溃/审计无法 replay | 事件/交付 | 🟡 部分完成 | `run_with_delivery` 每次 probe/audit 追加 `delivery` 事件（dirty/staged/test/commit/missing/status）；`TaskStateProjection` replay 可重建 `missing_delivery()` 与 completed；live transaction 仍直接探测/标记，ledger-only 迁移继续跟踪 #170/#172 |
@@ -182,7 +182,7 @@
 | 2026-10-22 | 会话恢复事件源 | auto-save/`/save` 持久化 EvidenceLedger snapshot；`/load`/`/resume` 校验并重绑；TaskStateProjection 在恢复后可继续 replay；`tests/test_evidence_resume.py` 覆盖；全量 3559 passed/98 skipped |
 | 2026-10-22 | plan/step 事件投影真实 smoke | `D:/tmp/xenon-planexec-smoke`：7 工具/0 失败/8.7s；PLAN + 7 对 STEP_STARTED/FINISHED 事件恢复 7 步 completed；真实 pytest 2 passed、commit facc42a、TaskState completed；全量 3558 passed/98 skipped |
 | 2026-10-22 | 事件投影真实 smoke | `D:/tmp/xenon-planexec-smoke`：24 工具/6 失败/101.7s；TaskStateProjection replay 24 个 result_id；真实 pytest 2 passed、commit 875a23a、status completed；全量 3556 passed/98 skipped |
-| 2026-10-22 | 引擎层事件源基础 | `EvidenceSubscription` 支持 phase/kind/source 过滤、replay、异常隔离；Tool observation 事件携带 exit_code/changed_paths/committed_paths；新增 `docs/EVENT_SOURCE.md`；全量 3550 passed/98 skipped |
+| 2026-10-22 | 引擎层事件源基础 | `EvidenceSubscription` 支持 phase/kind/source 过滤、replay、异常隔离；Tool observation 事件携带 exit_code/changed_paths/committed_paths；新增 `docs/notes/EVENT_SOURCE.md`；全量 3550 passed/98 skipped |
 | 2026-10-22 | Plan-Execute 步骤状态按 id 同步 | TaskState steps 保存真实 step id；`_sync_task_results` 不再按列表下标贴结果；重规划后 id=10/20 也能正确标记 completed/failed；旧状态保留无 id 的下标回退；全量 3545 passed/98 skipped |
 | 2026-10-21 | Plan-Execute 假步骤成功修复 | 根因：工具步骤 `pytest` 失败后，补救轮只要新增任意成功工具调用（如 read_file）就判定步骤成功；改为原工具必须新增成功调用。`test_plan_structured_failures` 覆盖；全量 3544 passed/98 skipped |
 | 2026-10-21 | 多 commit 源码交付 | `committed_source_paths` + `source_commit_tracking`：源码提交后再提交测试/清理文件不丢源码交付；源码重写会移出已提交集合；全量 3542 passed/98 skipped |
@@ -208,10 +208,10 @@
 
 | 2026-10-24 | MCP 管理工具 | 新增 `mcp_install` / `mcp_verify`：只写 Xenon 配置、真实 stdio 子进程发现工具、失败回滚；不读源码/不改仓库/不跑测试/不 commit；真实 `github:get_me` 返回 46 tools 与账号；fake stdio MCP 6 passed；全量 3694 passed/98 skipped，ruff 绿；#188 基线 |
 
-| 2026-10-24 | 原子任务配方 / MCP scope guard | #189 基线：`mcp.install` recipe 固定 mcp_install→mcp_verify，ReAct schema 只暴露配方工具，ToolExecutor 拒绝 repo/test/git/source 操作，软预算 8；不创建 TaskState 交付门；recipe/guard 7 passed（含 ReAct+fake stdio 端到端、stale recipe 清理）；真实 ConPTY：3 tools、0 workspace 文件，transcript `docs/TTY_TRANSCRIPT_189.md`；全量 3702 passed/98 skipped，ruff 绿 |
+| 2026-10-24 | 原子任务配方 / MCP scope guard | #189 基线：`mcp.install` recipe 固定 mcp_install→mcp_verify，ReAct schema 只暴露配方工具，ToolExecutor 拒绝 repo/test/git/source 操作，软预算 8；不创建 TaskState 交付门；recipe/guard 7 passed（含 ReAct+fake stdio 端到端、stale recipe 清理）；真实 ConPTY：3 tools、0 workspace 文件，transcript `docs/notes/TTY_TRANSCRIPT_189.md`；全量 3702 passed/98 skipped，ruff 绿 |
 
 | 2026-10-24 | 核心工具面 #190 基线 | 新增 `XENON_TOOL_PROFILE=core`：模型只看到 read/search/apply_patch/bash/mcp_*；新增 core aliases、`apply_patch` 事务编辑、bash 的 pytest 计数适配、TaskState/evidence 兼容；`legacy` 仍为默认；tool profile/core alias 5 passed，全量 3707 passed/98 skipped，ruff 绿 |
 
-| 2026-10-24 | core profile 真实 smoke | `XENON_TOOL_PROFILE=core`：7 个可见工具；真实 TTY 用 read→apply_patch→bash pytest→bash commit，目标测试 1 passed、commit、工作区干净；无 run_tests/git/write_file 暴露；负向“不要 push”不再要求 PR；transcript `docs/TTY_TRANSCRIPT_190_CORE.md`；全量 3708 passed/98 skipped，ruff 绿 |
+| 2026-10-24 | core profile 真实 smoke | `XENON_TOOL_PROFILE=core`：7 个可见工具；真实 TTY 用 read→apply_patch→bash pytest→bash commit，目标测试 1 passed、commit、工作区干净；无 run_tests/git/write_file 暴露；负向“不要 push”不再要求 PR；transcript `docs/notes/TTY_TRANSCRIPT_190_CORE.md`；全量 3708 passed/98 skipped，ruff 绿 |
 
 | 2026-10-24 | core profile / PlanExecute 实验 | ReAct core 单文件 smoke 7 tools 完成；ReAct core 多文件 smoke 实际生成 calc 包、6 passed、2 commits，但交付层因 apply_patch 测试 artifact 元数据缺失误报“缺回归测试”，已补 `content_chars_by_path`；Plan-Execute core prompt/guard 已加，但真实多文件仍被 legacy 计划/步骤 claim 卡住，默认继续 legacy；全量 3712 passed/98 skipped，ruff 绿；#190 未关闭 |

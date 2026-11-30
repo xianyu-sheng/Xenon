@@ -2,7 +2,7 @@
 
 > **已移除（2026-11-11）**：prompt_toolkit 渲染层随 Python TUI 一并删除，
 > `completer.py` / `command_catalog.py` 不再存在。本目录保留为历史证据，
-> 说明当时为什么这样设计；当前交互界面见 `docs/TUI.md`。
+> 说明当时为什么这样设计；当前交互界面见 `docs/reference/TUI.md`。
 
 ## 做了什么
 

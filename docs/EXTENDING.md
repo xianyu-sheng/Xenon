@@ -26,7 +26,7 @@ SSE 传输现在是真的 HTTP+SSE（2024-11-05 那套）：客户端先 `GET` �
 
 尚未实现的是 **Streamable HTTP（2025-03-26）**——那套用单端点 POST +
 可选 SSE 升级，语义不同。若服务器只支持 Streamable HTTP，请勿填入其地址。
-配置与连接验证的区别见 [MCP 传输边界](INTEGRATIONS.md#mcp-传输边界)。
+配置与连接验证的区别见 [MCP 传输边界](reference/INTEGRATIONS.md#mcp-传输边界)。
 
 注意：当前 REPL 的 `/mcp add` 在初始化或工具发现失败时，仍可能显示
 “已连接，发现 0 个工具”；这条显示也不能作为握手成功的证明，见

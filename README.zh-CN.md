@@ -27,7 +27,7 @@
   <a href="#内核架构">内核架构</a> ·
   <a href="#证据与失败语义">证据</a> ·
   <a href="#评测">评测</a> ·
-  <a href="docs/OPERATION_GUIDE.md">文档</a> ·
+  <a href="docs/README.md">文档</a> ·
   <a href="https://github.com/xianyu-sheng/Xenon/issues">Issues</a> ·
   <a href="README.md">English</a>
 </p>
@@ -92,7 +92,7 @@ Xenon 把「提议」和「裁决」分开：模型可以提议任意 action，�
 - **验证不了的工作挡在交付前。** claim 必须绑到 ledger receipt（V0 退出码 / no-op 写入 / commit sha → V1 步骤闭合 → V2 全局 obligation 覆盖）；无法确定性验证的语义要求是 `abstained`，绝不包装成 pass。
 - **债务与弃权都显式化。** 缺口写成 debt，挡在交付前，直到出现 fact 或用户明确接受；哈希链证明过程未被篡改。
 
-以上机制在 [`docs/evidence/component-matrix`](docs/evidence/component-matrix/)（九个真实任务场景，**54/54** 断言）里端到端跑过，并在 [`docs/EXTERNAL_AUDIT.md`](docs/EXTERNAL_AUDIT.md) 做过外部审计。
+以上机制在 [`docs/evidence/component-matrix`](docs/evidence/component-matrix/)（九个真实任务场景，**54/54** 断言）里端到端跑过，并在 [`docs/reference/EXTERNAL_AUDIT.md`](docs/reference/EXTERNAL_AUDIT.md) 做过外部审计。
 
 ## 它和 Claude Code 有什么不同
 
@@ -159,7 +159,7 @@ claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission r
 | `xenon_audit` | 审计另一个 Agent 的 transcript，区分「冲突」与「无法核验」 |
 
 默认 **read-only 且 fail-closed**：没有交互式审批通道时，需要授权的调用直接失败并说明原因，不会挂起。
-完整的安装、注册、权限、排错手册见 [MCP_SERVER](docs/MCP_SERVER.md)；
+完整的安装、注册、权限、排错手册见 [MCP_SERVER](docs/reference/MCP_SERVER.md)；
 Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs/evidence/mcp-claude-integration/)。
 
 ## 内核架构
@@ -262,7 +262,7 @@ Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs
 > 内核成为默认路径后还没用同一协议重跑；在那之前，请把它们当作「上一代框架的水平」。
 > 重跑已列入路线（见 Issues），结果无论好坏都会公开。
 
-完整协议、逐次结果、判定日志与 sha256 归档见 [EVAL_RESULTS](docs/EVAL_RESULTS.md)。
+完整协议、逐次结果、判定日志与 sha256 归档见 [EVAL_RESULTS](docs/notes/EVAL_RESULTS.md)。
 
 ## 收录
 
@@ -298,11 +298,11 @@ Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs
 |---|---|
 | 操作手册 | [OPERATION_GUIDE](docs/OPERATION_GUIDE.md) · [GUIDE](docs/GUIDE.md)（英文快速开始） |
 | 架构设计 / ADR | [ARCHITECTURE](docs/ARCHITECTURE.md) · [ADR 0001](docs/adr/0001-single-loop-kernel.md) |
-| Harness / 内核说明 | [HARNESS](docs/HARNESS.md) |
-| MCP server（接入其他 Agent） | [MCP_SERVER](docs/MCP_SERVER.md) |
-| 外部审计（审计别人的记录） | [EXTERNAL_AUDIT](docs/EXTERNAL_AUDIT.md) |
+| Harness / 内核说明 | [HARNESS](docs/reference/HARNESS.md) |
+| MCP server（接入其他 Agent） | [MCP_SERVER](docs/reference/MCP_SERVER.md) |
+| 外部审计（审计别人的记录） | [EXTERNAL_AUDIT](docs/reference/EXTERNAL_AUDIT.md) |
 | 扩展开发 | [EXTENDING](docs/EXTENDING.md) |
-| 评测 | [EVAL_PROTOCOL](docs/XENON_EVAL_PROTOCOL.md) · [EVAL_RESULTS](docs/EVAL_RESULTS.md) |
+| 评测 | [EVAL_PROTOCOL](docs/eval/XENON_EVAL_PROTOCOL.md) · [EVAL_RESULTS](docs/notes/EVAL_RESULTS.md) |
 | 真实 TTY 证据 | [docs/evidence](docs/evidence) |
 | 组件矩阵（真实任务 + 每场景账本） | [component-matrix](docs/evidence/component-matrix/) |
 | 面板设计（端点和安全模型） | [dashboard](docs/design/dashboard.md) |

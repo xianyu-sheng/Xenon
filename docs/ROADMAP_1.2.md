@@ -44,8 +44,7 @@
 
 - [x] `e2e_scratch/` 27 个已提交文件移出版本控制 + `.gitignore`（2026-11-30）
 - [x] CONTRIBUTING 增加「dogfood 产物不得进 `main`」
-- [ ] 44 篇 docs 收敛为 6 篇入口（README / GUIDE / ARCHITECTURE / THREAT_MODEL / EXTENDING / DEVELOPMENT），
-      其余移入 `docs/notes/` 并在 README 标注「历史记录」
+- [x] 44 篇 docs 收敛为 6 个入口概念 + `reference/` `eval/` `notes/` 三组（2026-11-30，`docs/README.md` 是索引）
 - [ ] legacy 9 个工具规格：确认是「兼容旧配置」还是可以退役；写进 `docs/EXTENDING.md`
 - [ ] `xenon/frontend/` 与 `frontend/` 的关系在 ARCHITECTURE 里写清楚（哪个是源码，哪个是产物）
 

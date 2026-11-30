@@ -5,7 +5,7 @@
 > 这是一份**实事求是**的能力对位表。✅ = 有，⚠️ = 部分 / 有限，❌ = 没有，— = 不适用。
 > 评测时间 2026-07-08；Xenon 侧能力已按 v0.9.2 现状更新（2026-10-12）。
 > **2026-11-12 更新**：Xenon 现在也能**作为 MCP server**（`xenon mcp-serve`，见
-> [MCP_SERVER](MCP_SERVER.md)）；「空洞回答检测」一行改为已退役，与第 7 节一致。
+> [MCP_SERVER](../reference/MCP_SERVER.md)）；「空洞回答检测」一行改为已退役，与第 7 节一致。
 > **2026-11-11 更正**：第 7 节 `HollowDetector` 与第 8 节 `BudgetManager` 所在模块已删除
 > （L1 结构层退役）。当前唯一的验证链是内核 + 账本：空洞/完成度以回执与债务表达，
 > 不做阻断式结构校验；保留的只有 `BudgetPhase` 枚举（位于 `repl/context_strategies.py`）。
@@ -61,7 +61,7 @@
 **Xenon 优势**：stdio 传输完整，且带 B11 修复的墙钟超时（v0.2.0 `bf6e83a` 修复），子进程挂死不会拖死整个 agent；HTTP/SSE 有完整握手与 id 关联（#427），但 Streamable HTTP 仍未实现。
 **Xenon 劣势**：和 Claude Code 相比，MCP server **不自动重启**——子进程挂掉需要 `/mcp add` 重新添加。这是已知后续项（不是技术不能，是优先级让位给 #19 等 v0.3.0 重写）。
 **方向相反的一侧**：Xenon 自己也能起成 MCP server（`xenon mcp-serve`），把
-任务 / 证据 / 审计三个工具交给其他 Agent 调用；默认只读、失败关闭，见 [MCP_SERVER](MCP_SERVER.md)。
+任务 / 证据 / 审计三个工具交给其他 Agent 调用；默认只读、失败关闭，见 [MCP_SERVER](../reference/MCP_SERVER.md)。
 
 ### 2. 多模型路由
 
@@ -165,4 +165,4 @@
 - provider 数量（12）落后 OpenCode（50+）和 Crush（18+），但 12 个覆盖主流
 - 本地运行时仅支持 Ollama，Crush 支持 5 种
 
-提交 issue 之前可以先看 [CHANGELOG.md](../CHANGELOG.md) 确认版本。
+提交 issue 之前可以先看 [CHANGELOG.md](../../CHANGELOG.md) 确认版本。
