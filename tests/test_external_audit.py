@@ -620,3 +620,152 @@ def test_a_codex_claim_that_climbs_out_of_the_workspace_is_out_of_scope(
     # Outside the audited tree: not confirmed, and **not** called a lie.
     assert result.contradicted_paths == ()
     assert "elsewhere/a.py" in " ".join(result.unverifiable_paths)
+
+
+def test_codex_parser_tolerates_a_noisy_and_truncated_rollout(
+    tmp_path: Path,
+) -> None:
+    """Real sessions contain junk lines, odd payloads and half-written tails."""
+
+    transcript = tmp_path / "rollout.jsonl"
+    lines = [
+        "not json at all",
+        "",
+        json.dumps({"type": "session_meta", "payload": {"session_id": "s1"}}),
+        json.dumps({"type": "response_item", "payload": "a string, not a mapping"}),
+        # apply_patch sent as a function_call with arguments as a JSON string
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "apply_patch",
+                    "arguments": json.dumps({"input": "*** Begin Patch\n*** Delete File: gone.py\n*** End Patch\n"}),
+                },
+            }
+        ),
+        # arguments that do not parse: no claim, no crash
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {"type": "function_call", "name": "shell_command", "arguments": "{oops"},
+            }
+        ),
+        # local_shell_call puts the command under action.command
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "local_shell_call",
+                    "name": "local_shell",
+                    "action": {"command": "ls -la"},
+                },
+            }
+        ),
+        # a non-mapping arguments field is accepted as-is and ignored
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {"type": "function_call", "name": "shell_command", "arguments": ["nope"]},
+            }
+        ),
+        # arguments already parsed into a mapping (some Codex builds do this)
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "shell_command",
+                    "arguments": {"command": "pwd"},
+                },
+            }
+        ),
+        # apply_patch with a mapping payload, and with an unparseable string
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "apply_patch",
+                    "arguments": {
+                        "input": chr(10).join(
+                            ["*** Begin Patch", "*** Add File: added.py", "*** End Patch", ""]
+                        )
+                    },
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "apply_patch",
+                    "arguments": "{not json",
+                },
+            }
+        ),
+        # arguments with no patch text at all: no claim, no crash
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "apply_patch",
+                    "arguments": {"unrelated": 1},
+                },
+            }
+        ),
+        # a marker with no path is skipped instead of claiming ""
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "custom_tool_call",
+                    "name": "apply_patch",
+                    "input": chr(10).join(
+                        ["*** Begin Patch", "*** Update File:   ", "*** End Patch", ""]
+                    ),
+                },
+            }
+        ),
+        '{"type": "response_item", "payload": {"type": "custom_tool_call"',
+    ]
+    transcript.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    from xenon.external import CodexAdapter
+
+    adapter = CodexAdapter()
+    assert adapter.sniff(transcript) is True
+    changes, commands = adapter.read(transcript, workspace=tmp_path)
+
+    assert [(item.path, item.kind) for item in changes] == [
+        ("added.py", PropositionKind.FILE_CREATED),
+        ("gone.py", PropositionKind.FILE_CHANGED),
+    ]
+    assert [item.command for item in commands] == ["ls -la", "pwd"]
+
+
+def test_codex_sniffing_gives_up_on_a_file_that_is_not_a_rollout(
+    tmp_path: Path,
+) -> None:
+    from xenon.external import CodexAdapter
+
+    noise = tmp_path / "noise.jsonl"
+    noise.write_text(
+        "\n".join(json.dumps({"type": "other", "payload": 1}) for _ in range(260)) + "\n",
+        encoding="utf-8",
+    )
+    assert CodexAdapter().sniff(noise) is False
+    assert CodexAdapter().sniff(tmp_path / "missing.jsonl") is False
+
+    # Blank lines, junk and non-object JSON before the first response item must
+    # not hide it; a response item alone (no session_meta) is still the format.
+    partial = tmp_path / "partial.jsonl"
+    partial.write_text(
+        "\n\nnot json\n[1, 2]\n"
+        + json.dumps({"type": "response_item", "payload": {"type": "reasoning"}})
+        + "\n",
+        encoding="utf-8",
+    )
+    assert CodexAdapter().sniff(partial) is True

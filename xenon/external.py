@@ -470,7 +470,12 @@ def read_codex_claims(
                     entry["kind"] = PropositionKind.FILE_CHANGED
             continue
 
-        if kind in {"function_call", "local_shell_call"} and name in _CODEX_COMMAND_TOOLS:
+        # ``local_shell_call`` is a command by its record type, whatever it
+        # calls itself; a ``function_call`` has to name a command tool.
+        shell_record = kind == "local_shell_call" or (
+            kind == "function_call" and name in _CODEX_COMMAND_TOOLS
+        )
+        if shell_record:
             arguments = _codex_arguments(payload)
             command = arguments.get("command")
             if isinstance(command, str) and command.strip():
