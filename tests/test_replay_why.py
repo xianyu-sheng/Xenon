@@ -261,3 +261,112 @@ def test_the_cli_flag_prints_the_report_and_exits_zero(tmp_path, capsys, monkeyp
     assert code == 0
     assert "未交付" in out
     assert "outcome=unknown" in out
+
+
+def test_step_verdicts_are_facts_only_when_unsatisfied() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.STEP_VERDICT, obligation_id="c1", status="satisfied")
+    assert why(ledger.read())["facts"] == []
+
+    _append(
+        ledger, EventKind.STEP_VERDICT, obligation_id="c2", status="violated", reason="no fact"
+    )
+
+    facts = why(ledger.read())["facts"]
+    assert len(facts) == 1
+    assert "violated" in facts[0]["text"]
+    assert "no fact" in facts[0]["text"]
+
+
+def test_a_bare_violated_verdict_still_names_its_obligation() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.STEP_VERDICT, obligation_id="c9", status="unknown")
+
+    assert "c9" in why(ledger.read())["facts"][0]["text"]
+
+
+def test_an_approved_approval_decides_nothing() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.USER_APPROVAL, approved=True, reason="ok")
+    _append(ledger, EventKind.POLICY_DECISION, kind="allow", reason="read is allowed")
+
+    assert why(ledger.read())["facts"] == []
+
+
+def test_a_denial_without_a_reason_is_not_a_fact() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.USER_APPROVAL, approved=False, reason="")
+
+    assert why(ledger.read())["facts"] == []
+
+
+def test_a_pending_approval_ranks_below_a_veto() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.POLICY_DECISION, kind="require_approval", reason="needs ok")
+    _append(ledger, EventKind.POLICY_DECISION, kind="veto", reason="stalled")
+
+    weights = {f["text"].split(":")[0]: f["weight"] for f in why(ledger.read())["facts"]}
+
+    assert weights["veto"] == 5
+    assert weights["require_approval"] == 2
+
+
+def test_a_three_part_scope_is_ellipsised() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.POLICY_DECISION,
+        kind="veto",
+        reason="needs more",
+        scope=["shell", "verify", "edit"],
+    )
+
+    assert ", …）" in why(ledger.read())["facts"][0]["text"]
+
+
+def test_a_binding_failure_is_a_fact() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.BINDING_FAILED, reason="no candidate for capability VERIFY")
+
+    fact = why(ledger.read())["facts"][0]
+    assert fact["kind"] == "binding_failed"
+    assert "no candidate" in fact["text"]
+
+
+def test_open_debt_is_rendered() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.DEBT_OPENED, obligation_id="e1", reason="no test run")
+
+    assert "未兑现   no test run" in render_why(why(ledger.read()))
+
+
+def test_the_cli_json_flag_is_parseable(tmp_path, capsys):
+    from xenon import main as xenon_main
+
+    path = tmp_path / "task-1.jsonl"
+    ledger = Ledger(path, "task-1")
+    ledger.append(
+        EventKind.TOOL_INTERRUPTED, EventSource.RUNTIME, {"tool": "bash", "call_id": "c"}
+    )
+    args = __import__("argparse").Namespace(
+        why=True, json=True, all=False, task=str(path), workflow_path=None
+    )
+
+    assert xenon_main._cmd_replay("replay", str(path), args) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["status"] == "not delivered"
+
+
+def test_malformed_payloads_are_ignored_not_crashed() -> None:
+    """A ledger written by an older version can carry odd shapes."""
+
+    ledger = _ledger()
+    ledger.append(EventKind.TOOL_RECEIPT, EventSource.TOOL, {"receipt": "not-a-dict"})
+    _append(ledger, EventKind.TOOL_RECEIPT, receipt={"tool": "read", "status": "ok"})
+    _append(ledger, EventKind.POLICY_DECISION, kind="veto", reason="")
+    _append(ledger, EventKind.USER_APPROVAL, approved=False, reason="denied by user")
+
+    facts = why(ledger.read())["facts"]
+
+    assert [fact["kind"] for fact in facts] == ["user_approval"]
+    assert "denied by user" in facts[0]["text"]
