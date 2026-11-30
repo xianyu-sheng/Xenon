@@ -10,10 +10,24 @@ import pytest
 from xenon.sandbox import backends
 
 
+@pytest.fixture(autouse=True)
+def _fresh_probes():
+    """Availability is cached for 15s; each test starts from a clean slate."""
+    backends._probe_cache.clear()
+    yield
+    backends._probe_cache.clear()
+
+
 def _which(monkeypatch, value: str | None) -> None:
     monkeypatch.setattr(
         backends.shutil, "which", lambda _name: value
     )
+
+
+def _available(monkeypatch, value: tuple[bool, str] = (True, "")) -> None:
+    """Pretend the backend is usable: these tests cover the *wrap*, not probing."""
+    monkeypatch.setattr(backends, "_docker_probe", lambda: value)
+    monkeypatch.setattr(backends, "_wsl_probe", lambda: value)
 
 
 def test_the_process_backend_is_the_unchanged_host_behaviour(
@@ -42,6 +56,7 @@ def test_docker_wraps_the_command_and_maps_paths(
     tmp_path: Path, monkeypatch
 ) -> None:
     _which(monkeypatch, "docker")
+    _available(monkeypatch)
 
     runtime = backends.build_runtime(
         tmp_path, backends.SandboxSpec(backend="docker", image="x:1")
@@ -62,6 +77,7 @@ def test_docker_wraps_the_command_and_maps_paths(
 
 def test_wsl_runs_in_the_project_directory(tmp_path: Path, monkeypatch) -> None:
     _which(monkeypatch, "wsl")
+    _available(monkeypatch)
 
     runtime = backends.build_runtime(
         tmp_path, backends.SandboxSpec(backend="wsl")

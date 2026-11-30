@@ -69,6 +69,27 @@ This mechanism is deliberately limited:
 Use OS- or container-level isolation for untrusted code and treat approvals as
 human decisions, not as proof that preceding content was safe.
 
+## Sandbox backends
+
+Xenon runs model-issued commands on the host by default. `xenon/sandbox/backends.py`
+offers two external runtimes; the default is deliberately not one of them:
+
+| backend | isolation | notes |
+| --- | --- | --- |
+| `process` (default) | **none** | In-process fences only (path validation, command policy). **Not a security boundary** — do not describe it as one. |
+| `docker` | external | `--rm --cap-drop ALL --security-opt no-new-privileges`, workspace bind-mounted at `/workspace`, `--network none` unless `network=True` |
+| `wsl` | external | a real Linux userland, **not** a network or filesystem jail on its own |
+
+Availability is probed, not assumed: `docker` must answer `docker info` (a
+stopped daemon is not a backend), and `wsl` must have at least one distribution
+installed (`wsl.exe` ships with Windows). `describe()` reports
+`unavailable_reason`, and `build_runtime` fails closed with
+`SandboxUnavailable` (`kind="sandbox"`) instead of letting a task fail later
+with an opaque error.
+
+Acceptance records and the one-command reproduction live in
+[evidence/sandbox-backends](evidence/sandbox-backends/README.md).
+
 ## Sensitive paths: one list, three consumers
 
 "What counts as a sensitive path" has a single source of truth,
