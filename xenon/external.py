@@ -24,6 +24,7 @@ file being dirty proves an edit reached disk, never that the edit was right.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol
@@ -160,6 +161,12 @@ def _claim_inside(path: str, workspace: Path) -> bool:
     """
 
     candidate = Path(path)
+    # ``../x`` is a claim about a tree we were not given: it is neither
+    # confirmed nor contradicted here, so it must not reach the diff check.
+    # Checked on the raw string because ``_normalized`` strips leading dots.
+    relative = path.replace("\\", "/").strip()
+    if relative == ".." or relative.startswith("../"):
+        return False
     if not candidate.is_absolute():
         return True
     try:
@@ -307,6 +314,238 @@ class ClaimAdapter(Protocol):
         """(claimed changes, claimed commands) — claims only."""
 
 
+def _codex_records(transcript: Path) -> Iterable[Mapping[str, Any]]:
+    """Yield ``response_item`` payloads from a Codex rollout transcript.
+
+    The file is JSONL of envelope records (``session_meta``, ``turn_context``,
+    ``response_item``, ``event_msg``).  Only ``response_item`` carries calls;
+    ``event_msg`` repeats some of them as progress notices, and counting both
+    would double every claim.  Parsing is forgiving: a session that is still
+    running has a truncated tail, and that must not abort the audit.
+    """
+
+    with transcript.open("r", encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, Mapping) or event.get("type") != "response_item":
+                continue
+            payload = event.get("payload")
+            if isinstance(payload, Mapping):
+                yield payload
+
+
+#: Response-item types Codex writes; presence of any one is a format signal.
+_CODEX_RESPONSE_TYPES = frozenset(
+    {
+        "message",
+        "reasoning",
+        "function_call",
+        "function_call_output",
+        "custom_tool_call",
+        "custom_tool_call_output",
+        "local_shell_call",
+        "web_search_call",
+    }
+)
+
+#: Codex tool names that run a command (the claim is the command string).
+_CODEX_COMMAND_TOOLS = frozenset(
+    {"shell_command", "shell", "container.exec", "exec_command"}
+)
+
+#: Patch markers, in the order Codex writes them inside one ``apply_patch``.
+_PATCH_FILE_RE = re.compile(
+    r"^\*\*\* (Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$",
+    re.MULTILINE,
+)
+
+
+def _codex_arguments(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``arguments`` is a JSON string for function calls; be forgiving."""
+
+    raw = payload.get("arguments")
+    if isinstance(raw, Mapping):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        return parsed if isinstance(parsed, Mapping) else {}
+    return {}
+
+
+def _is_apply_patch(payload: Mapping[str, Any]) -> bool:
+    return str(payload.get("name") or "") in {"apply_patch", "shell_command_apply_patch"}
+
+
+def _patch_text(payload: Mapping[str, Any]) -> str:
+    raw = payload.get("input")
+    if isinstance(raw, str) and raw.strip():
+        return raw
+    arguments = payload.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            parsed = json.loads(arguments)
+        except ValueError:
+            return arguments
+        if isinstance(parsed, Mapping):
+            arguments = parsed
+    if isinstance(arguments, Mapping):
+        for key in ("input", "patch", "content"):
+            value = arguments.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+    return ""
+
+
+def _patch_paths(text: str) -> list[tuple[str, str]]:
+    """``(path, "add"|"update"|"delete")`` in patch order."""
+
+    found: list[tuple[str, str]] = []
+    for match in _PATCH_FILE_RE.finditer(text):
+        verb = (match.group(1) or "").lower()
+        raw = (match.group(2) or match.group(3) or "").strip()
+        if not raw:
+            continue
+        if verb == "add":
+            found.append((raw, "add"))
+        elif verb == "delete":
+            found.append((raw, "delete"))
+        else:
+            # Update and Move both mean "this file changed".
+            found.append((raw, "update"))
+    return found
+
+
+def read_codex_claims(
+    transcript: Path, *, workspace: Path
+) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+    """Extract what a Codex session *claims*.  Claims only, never facts.
+
+    Two record shapes carry claims in every Codex version seen so far:
+
+    * ``function_call`` with a command tool → the command string it ran;
+    * ``custom_tool_call`` named ``apply_patch`` → the file paths inside the
+      patch body (``*** Add File:`` / ``*** Update File:`` / ``*** Delete File:``).
+
+    Anything else (messages, reasoning, web search, plan updates) makes no file
+    claim and is ignored rather than guessed at.
+    """
+
+    workspace = workspace.resolve()
+    changes: dict[str, dict[str, Any]] = {}
+    commands: list[ClaimedCommand] = []
+
+    for payload in _codex_records(transcript):
+        kind = str(payload.get("type") or "")
+        name = str(payload.get("name") or "")
+
+        if kind in {"custom_tool_call", "function_call"} and _is_apply_patch(payload):
+            for raw, verb in _patch_paths(_patch_text(payload)):
+                path = _relative_to(raw, workspace)
+                entry = changes.get(_normalized(path))
+                if entry is None:
+                    entry = {
+                        "path": path,
+                        "kind": (
+                            PropositionKind.FILE_CREATED
+                            if verb == "add"
+                            else PropositionKind.FILE_CHANGED
+                        ),
+                        "tools": set(),
+                        "calls": 0,
+                    }
+                    changes[_normalized(path)] = entry
+                entry["tools"].add("apply_patch")
+                entry["calls"] += 1
+                # One update outranks any number of adds for the same path.
+                if verb != "add":
+                    entry["kind"] = PropositionKind.FILE_CHANGED
+            continue
+
+        # ``local_shell_call`` is a command by its record type, whatever it
+        # calls itself; a ``function_call`` has to name a command tool.
+        shell_record = kind == "local_shell_call" or (
+            kind == "function_call" and name in _CODEX_COMMAND_TOOLS
+        )
+        if shell_record:
+            arguments = _codex_arguments(payload)
+            command = arguments.get("command")
+            if isinstance(command, str) and command.strip():
+                commands.append(
+                    ClaimedCommand(command=command.strip(), tool=name or "shell_command")
+                )
+                continue
+            action = payload.get("action")
+            if isinstance(action, Mapping):
+                # ``local_shell_call`` puts it under ``action.command``.
+                inner = action.get("command")
+                if isinstance(inner, str) and inner.strip():
+                    commands.append(
+                        ClaimedCommand(command=inner.strip(), tool=name or "local_shell")
+                    )
+
+    ordered = [
+        ClaimedChange(
+            path=entry["path"],
+            kind=entry["kind"],
+            tools=tuple(sorted(entry["tools"])),
+            calls=entry["calls"],
+        )
+        for entry in sorted(changes.values(), key=lambda item: _normalized(item["path"]))
+    ]
+    return tuple(ordered), tuple(commands)
+
+
+class CodexAdapter:
+    """Codex CLI's ``rollout-*.jsonl`` session log."""
+
+    name = "codex"
+    #: A real rollout starts with ``session_meta``; a file that never shows one
+    #: (or a known response item) within this many lines is not this format.
+    _SNIFF_LINES = 200
+
+    def sniff(self, transcript: Path) -> bool:
+        try:
+            with transcript.open("r", encoding="utf-8", errors="replace") as stream:
+                for index, line in enumerate(stream):
+                    if index >= self._SNIFF_LINES:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, Mapping):
+                        continue
+                    if event.get("type") == "session_meta":
+                        return True
+                    payload = event.get("payload")
+                    if (
+                        event.get("type") == "response_item"
+                        and isinstance(payload, Mapping)
+                        and payload.get("type") in _CODEX_RESPONSE_TYPES
+                    ):
+                        return True
+        except OSError:
+            return False
+        return False
+
+    def read(
+        self, transcript: Path, *, workspace: Path
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+        return read_codex_claims(transcript, workspace=workspace)
+
+
 class ClaudeCodeAdapter:
     """Claude Code's JSONL session log."""
 
@@ -349,7 +588,7 @@ class ClaudeCodeAdapter:
 
 
 #: Every transcript format Xenon can read claims from, in sniffing order.
-ADAPTERS: tuple[ClaimAdapter, ...] = (ClaudeCodeAdapter(),)
+ADAPTERS: tuple[ClaimAdapter, ...] = (ClaudeCodeAdapter(), CodexAdapter())
 
 
 def resolve_adapter(transcript: Path, agent: str = "") -> ClaimAdapter | None:

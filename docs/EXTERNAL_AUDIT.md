@@ -62,8 +62,17 @@ JSON 产物的 `out_of_scope` 自己加更严的策略）。
 
 ## 已知边界
 
-- **只支持 Claude Code 的 JSONL 格式。** Codex 的 `rollout-*.jsonl` 结构不同
-  （`response_item` / `custom_tool_call`），适配器尚未实现。
+- **支持两种会话格式**（按格式嗅探，也可用 `--agent` 显式指定，避免误归属）：
+
+  | `--agent` | 格式 | 声明来源 |
+  |---|---|---|
+  | `claude-code` | Claude Code 的 JSONL 会话日志 | `assistant.message.content[].tool_use`（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`str_replace_editor` → 文件；`Bash` → 命令） |
+  | `codex` | Codex CLI 的 `rollout-*.jsonl` | `response_item` 里的 `function_call`（`shell_command` 等 → 命令）与 `custom_tool_call` 的 `apply_patch`（`*** Add/Update/Delete File:` → 文件） |
+
+  Codex 的 `event_msg`（`item_completed` 等）是进度通知，会重复已经出现过的调用，
+  **不重复计数**；`reasoning` / `message` / `web_search_call` 不产生文件声明。
+  显式 `--agent` 指定了不存在的适配器时不会退回嗅探——那会把声明归属给错误的 agent。
+- **只读解析。** 适配器只读会话日志，不执行日志里的任何内容。
 - **只看文件级改动。** 不比较内容，因此「改了这个文件」可证，「改对了」不可证。
 - **未声明的改动不是指控。** 格式化工具、构建脚本、另一个会话都可能造成它；
   报告只陈述事实，由人判断。

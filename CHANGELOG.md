@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### feat(audit)：`audit-external` 支持 Codex 的 rollout 会话（#428）
+
+`xenon audit-external` 之前只能读 Claude Code 的 JSONL；Codex 的 `rollout-*.jsonl`
+结构不同，文档里明确标着「适配器尚未实现」。现在补上了。
+
+- 新增 `CodexAdapter`（`--agent codex`，也可按格式嗅探）：
+  `function_call` 的 `shell_command` → 命令声明；`custom_tool_call` 的
+  `apply_patch` → 文件声明（`*** Add File:` = created，`*** Update/Move File:` = changed）；
+- `event_msg`（`item_completed` 等）是进度通知，会重复已出现过的调用，**不重复计数**；
+  `reasoning` / `message` / `web_search_call` 不产生文件声明；
+- `../x` 这类爬出工作区的声明现在归入 `out_of_scope`（无法核验），不再落到
+  「与工作区矛盾」——两个适配器同时受益；
+- 夹具 `tests/fixtures/codex/rollout-sanitized.jsonl` 是从真实 Codex 会话脱敏出来的；
+  真实会话上跑过：一份 4 文件 + 49 命令的 rollout 全部解析正确。
+
+测试：新增 5 条（文件/命令解析、两种格式互不误嗅、工作区无改动 → contradicted、
+越界声明 → 不判矛盾、脏行/半截尾部/畸形参数不崩且不误报）。
 ### refactor(tools)：敏感路径判定收敛成单一真相（#449）
 
 「什么算敏感路径」原来有三套互不相干的答案（写入黑名单、面板注意力投影、

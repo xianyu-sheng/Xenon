@@ -536,3 +536,236 @@ def test_the_audit_cli_strict_allows_unverifiable_claims(tmp_path: Path) -> None
     assert report["status"]["evidence_status"] == "unverified"
     assert report["out_of_scope"]
     assert code == 0
+
+
+# ── Codex rollouts (#428) ───────────────────────────────────────────
+
+CODEX_FIXTURE = Path(__file__).parent / "fixtures" / "codex" / "rollout-sanitized.jsonl"
+
+
+def test_codex_adapter_reads_files_and_commands(tmp_path: Path) -> None:
+    from xenon.external import CodexAdapter
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    changes, commands = CodexAdapter().read(CODEX_FIXTURE, workspace=workspace)
+
+    paths = {item.path: item for item in changes}
+    assert set(paths) == {"outputs/summary.md", "outputs/plan.md"}
+    assert paths["outputs/summary.md"].kind is PropositionKind.FILE_CREATED
+    assert paths["outputs/plan.md"].kind is PropositionKind.FILE_CHANGED
+    # ``event_msg`` repeats one call as a progress notice; counting it too
+    # would double every claim.
+    assert [item.command for item in commands] == [
+        "Get-ChildItem -Force",
+        "python -m pytest -q",
+    ]
+    assert {item.tool for item in commands} == {"shell_command"}
+
+
+def test_codex_transcripts_and_claude_transcripts_do_not_cross_sniff(
+    tmp_path: Path,
+) -> None:
+    from xenon.external import ClaudeCodeAdapter, CodexAdapter, resolve_adapter
+
+    claude = _write_transcript(
+        tmp_path / "claude.jsonl", [_tool_use("Write", {"file_path": "a.py"})]
+    )
+
+    assert ClaudeCodeAdapter().sniff(CODEX_FIXTURE) is False
+    assert CodexAdapter().sniff(claude) is False
+    assert CodexAdapter().sniff(CODEX_FIXTURE) is True
+    # An explicit name picks the adapter even when sniffing would say no.
+    assert resolve_adapter(CODEX_FIXTURE, agent="codex").name == "codex"
+    assert resolve_adapter(CODEX_FIXTURE).name == "codex"
+
+
+def test_a_codex_claim_the_worktree_does_not_show_is_contradicted(
+    tmp_path: Path,
+) -> None:
+    result = audit(
+        CODEX_FIXTURE,
+        workspace=tmp_path,
+        agent="codex",
+        probe=FakeProbe(dirty=("outputs/summary.md",), base="base1"),
+    )
+
+    findings = {item.path: item for item in result.findings}
+    assert findings["outputs/summary.md"].verified is True
+    assert findings["outputs/plan.md"].verified is False
+    assert findings["outputs/plan.md"].verifiable is True
+    assert result.contradicted_paths == ("outputs/plan.md",)
+
+
+def test_a_codex_claim_that_climbs_out_of_the_workspace_is_out_of_scope(
+    tmp_path: Path,
+) -> None:
+    transcript = _write_transcript(
+        tmp_path / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"session_id": "s1"}},
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "custom_tool_call",
+                    "name": "apply_patch",
+                    "input": "*** Begin Patch\n*** Update File: ../elsewhere/a.py\n*** End Patch\n",
+                },
+            },
+        ],
+    )
+
+    result = audit(transcript, workspace=tmp_path, agent="codex", probe=FakeProbe())
+
+    # Outside the audited tree: not confirmed, and **not** called a lie.
+    assert result.contradicted_paths == ()
+    assert "elsewhere/a.py" in " ".join(result.unverifiable_paths)
+
+
+def test_codex_parser_tolerates_a_noisy_and_truncated_rollout(
+    tmp_path: Path,
+) -> None:
+    """Real sessions contain junk lines, odd payloads and half-written tails."""
+
+    transcript = tmp_path / "rollout.jsonl"
+    lines = [
+        "not json at all",
+        "",
+        json.dumps({"type": "session_meta", "payload": {"session_id": "s1"}}),
+        json.dumps({"type": "response_item", "payload": "a string, not a mapping"}),
+        # apply_patch sent as a function_call with arguments as a JSON string
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "apply_patch",
+                    "arguments": json.dumps({"input": "*** Begin Patch\n*** Delete File: gone.py\n*** End Patch\n"}),
+                },
+            }
+        ),
+        # arguments that do not parse: no claim, no crash
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {"type": "function_call", "name": "shell_command", "arguments": "{oops"},
+            }
+        ),
+        # local_shell_call puts the command under action.command
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "local_shell_call",
+                    "name": "local_shell",
+                    "action": {"command": "ls -la"},
+                },
+            }
+        ),
+        # a non-mapping arguments field is accepted as-is and ignored
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {"type": "function_call", "name": "shell_command", "arguments": ["nope"]},
+            }
+        ),
+        # arguments already parsed into a mapping (some Codex builds do this)
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "shell_command",
+                    "arguments": {"command": "pwd"},
+                },
+            }
+        ),
+        # apply_patch with a mapping payload, and with an unparseable string
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "apply_patch",
+                    "arguments": {
+                        "input": chr(10).join(
+                            ["*** Begin Patch", "*** Add File: added.py", "*** End Patch", ""]
+                        )
+                    },
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "apply_patch",
+                    "arguments": "{not json",
+                },
+            }
+        ),
+        # arguments with no patch text at all: no claim, no crash
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "apply_patch",
+                    "arguments": {"unrelated": 1},
+                },
+            }
+        ),
+        # a marker with no path is skipped instead of claiming ""
+        json.dumps(
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "custom_tool_call",
+                    "name": "apply_patch",
+                    "input": chr(10).join(
+                        ["*** Begin Patch", "*** Update File:   ", "*** End Patch", ""]
+                    ),
+                },
+            }
+        ),
+        '{"type": "response_item", "payload": {"type": "custom_tool_call"',
+    ]
+    transcript.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    from xenon.external import CodexAdapter
+
+    adapter = CodexAdapter()
+    assert adapter.sniff(transcript) is True
+    changes, commands = adapter.read(transcript, workspace=tmp_path)
+
+    assert [(item.path, item.kind) for item in changes] == [
+        ("added.py", PropositionKind.FILE_CREATED),
+        ("gone.py", PropositionKind.FILE_CHANGED),
+    ]
+    assert [item.command for item in commands] == ["ls -la", "pwd"]
+
+
+def test_codex_sniffing_gives_up_on_a_file_that_is_not_a_rollout(
+    tmp_path: Path,
+) -> None:
+    from xenon.external import CodexAdapter
+
+    noise = tmp_path / "noise.jsonl"
+    noise.write_text(
+        "\n".join(json.dumps({"type": "other", "payload": 1}) for _ in range(260)) + "\n",
+        encoding="utf-8",
+    )
+    assert CodexAdapter().sniff(noise) is False
+    assert CodexAdapter().sniff(tmp_path / "missing.jsonl") is False
+
+    # Blank lines, junk and non-object JSON before the first response item must
+    # not hide it; a response item alone (no session_meta) is still the format.
+    partial = tmp_path / "partial.jsonl"
+    partial.write_text(
+        "\n\nnot json\n[1, 2]\n"
+        + json.dumps({"type": "response_item", "payload": {"type": "reasoning"}})
+        + "\n",
+        encoding="utf-8",
+    )
+    assert CodexAdapter().sniff(partial) is True
