@@ -1,6 +1,6 @@
 """Append-only JSONL ledger with a hash chain and an anchor.
 
-Design rules (see ``docs/EVENT_SOURCE.md`` and ADR 0001):
+Design rules (see ``docs/notes/EVENT_SOURCE.md`` and ADR 0001):
 
 * one task, one file, one writer (``LoopRuntime`` owns the only writable handle);
 * a receipt is an atomic event, not a prose log line;

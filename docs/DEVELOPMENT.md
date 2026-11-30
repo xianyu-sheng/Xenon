@@ -143,7 +143,7 @@ The `evals/` directory contains benchmarking and task evaluation suites for eval
 
   The report is written to `evals/reports/mock_report.md`. Real-model runs (`--mode real`) need provider credentials and are not part of CI.
 - **Benchmark Catalogs:**
-  See `docs/XENON_BENCHMARK_CATALOG.md` and `docs/XENON_EVAL_PROTOCOL.md` for methodology and protocol definitions.
+  See `docs/eval/XENON_BENCHMARK_CATALOG.md` and `docs/eval/XENON_EVAL_PROTOCOL.md` for methodology and protocol definitions.
 
 ---
 

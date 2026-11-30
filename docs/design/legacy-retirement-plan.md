@@ -92,7 +92,7 @@ REPL 输入 ──should_route_to_kernel──┬── True ──▶ RuntimeAd
   保留：FactBindingGate 的盲编辑拦截（含自动补读）——它基于 tracker 而非账本。
   `.evidence` 门面读取一律改为不存在；旧存档中的 `evidence` 键被安全忽略。
   测试：删除 4 个子系统测试文件、重写 `test_online_evidence_gate.py`（保留
-  gate 行为）、清掉 MCP 两处旧钩子断言；`docs/EVENT_SOURCE.md` 标注为历史文档。
+  gate 行为）、清掉 MCP 两处旧钩子断言；`docs/notes/EVENT_SOURCE.md` 标注为历史文档。
   全量 4088 passed；真实 API 任务 finalized/verified。
 - **阶段 3（中风险，耦合单元）✅ 已完成（主体）· 2026-11-11**：审计确认整个发布闸门
   不可达（`repl._render_engine_result` 零调用方 → `_verify_turn` → `TurnGate.evaluate`

@@ -7,7 +7,7 @@
 > This is an **objective, evidence-based** capability comparison matrix. ✅ = Supported, ⚠️ = Partial / Limited, ❌ = Not Supported, — = Not Applicable.
 > Evaluation date: 2026-07-08; Xenon capabilities updated to v0.9.2 status (2026-10-12).
 > **Update, 2026-11-12**: Xenon can now also act **as an MCP server** (`xenon mcp-serve`,
-> see [MCP_SERVER](MCP_SERVER.md)); the hollow-response row is marked retired to match §7.
+> see [MCP_SERVER](../reference/MCP_SERVER.md)); the hollow-response row is marked retired to match §7.
 > Note: Closed-source competitors (Claude Code / Crush) have internal implementations that cannot be directly observed; ❌ for them should be interpreted as "not found in publicly verifiable information" rather than an absolute assertion of absence.
 > **Correction, 2026-11-11**: the modules behind §7 `HollowDetector` and §8 `BudgetManager`
 > have been deleted (the L1 structural tier is retired).  The only verification chain now is
@@ -63,7 +63,7 @@
 **Xenon Trade-offs**: Unlike Claude Code, MCP servers do not automatically restart if a child process terminates; re-adding requires `/mcp add`.  
 **The other direction**: Xenon can also run as an MCP server (`xenon mcp-serve`), exposing
 task / evidence / audit tools to other agents — read-only and fail-closed by default, see
-[MCP_SERVER](MCP_SERVER.md).
+[MCP_SERVER](../reference/MCP_SERVER.md).
 
 ### 2. Multi-Model Routing
 
@@ -167,4 +167,4 @@ Phase profiles remain, but they **parameterise the same loop**; they are not sev
 - Expanding provider coverage beyond 12.
 - Broadening local runtime options beyond Ollama.
 
-Before filing an issue, check [CHANGELOG.md](../CHANGELOG.md) to confirm your version.
+Before filing an issue, check [CHANGELOG.md](../../CHANGELOG.md) to confirm your version.

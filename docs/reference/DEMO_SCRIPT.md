@@ -67,7 +67,7 @@ pytest tests/test_false_completion_benchmark.py -q
 
 - **不要演示虚构输出。** 所有终端画面必须来自真实命令，失败回放也保留真实报错。
 - 方案 A 的 `false_test_claim` 用例对应剧情第 5 镜；9 例基准的完整口径见
-  [false-completion 证据](evidence/false-completion/README.md)。
+  [false-completion 证据](../evidence/false-completion/README.md)。
 - 封面图建议直接用分镜 1 的大字 + 分镜 5 的红色 `blocked`，冲突感最强。
 - 发布时仓库链接置顶评论；英文版本把口播中的术语固定为
   `evidence receipts / fail-closed verification / replayable ledger`。

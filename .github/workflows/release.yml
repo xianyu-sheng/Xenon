@@ -3,7 +3,7 @@ name: Release
 # 发布由 tag 驱动：`git tag -a vX.Y.Z` + `git push origin vX.Y.Z` 就会产出
 # wheel / sdist / SHA256SUMS 并挂到 GitHub Release。手动触发保留给重发。
 #
-# 三条不能松的约束（见 docs/RELEASE_ACCEPTANCE.md）：
+# 三条不能松的约束（见 docs/reference/RELEASE_ACCEPTANCE.md）：
 #  1. tag 必须等于 xenon.__version__，否则拒绝发布（防止打错 tag）；
 #  2. wheel 必须真的带上前端 bundle —— 缺了就失败，而不是发一个装起来起不动的包；
 #  3. 重新触发必须幂等：已存在的 Release 用 --clobber 覆盖资产，不产生第二份。
@@ -156,7 +156,7 @@ jobs:
                   "",
                   "- 这不是沙箱：`process` 后端不是安全边界，Docker/WSL 后端的验收见 #430。",
                   "- 权限默认从严：`xenon mcp-serve` 默认 `read-only`，需要人工审批的调用会 fail-closed。",
-                  "- 评测数字的适用范围以 `docs/EVAL_RESULTS.md` 与 README 为准。",
+                  "- 评测数字的适用范围以 `docs/notes/EVAL_RESULTS.md` 与 README 为准。",
                   "",
                   "## 资产",
                   "",

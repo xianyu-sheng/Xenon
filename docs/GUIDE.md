@@ -106,7 +106,7 @@ xenon mcp-serve --workspace . --permission read-only
 
 `mcp-serve` runs Xenon **as** an MCP server for other agents: `xenon_run_task`,
 `xenon_evidence`, `xenon_audit`. Read-only and fail-closed by default. Details in
-[MCP_SERVER](MCP_SERVER.md).
+[MCP_SERVER](reference/MCP_SERVER.md).
 
 ## Interfaces
 
@@ -120,8 +120,8 @@ The fallback is explicit on purpose: there is no silent downgrade to a different
 
 ## Where to read more
 
-- [TUI.md](TUI.md) — layout, keys, approval panels
+- [TUI.md](reference/TUI.md) — layout, keys, approval panels
 - [OPERATION_GUIDE.md](OPERATION_GUIDE.md) — full manual (Chinese)
 - [ARCHITECTURE.md](ARCHITECTURE.md) — kernel, invariants, security boundaries
-- [MCP_SERVER.md](MCP_SERVER.md) — serve Xenon to Claude Code and friends
-- [EXTERNAL_AUDIT.md](EXTERNAL_AUDIT.md) — audit another agent's transcript
+- [MCP_SERVER.md](reference/MCP_SERVER.md) — serve Xenon to Claude Code and friends
+- [EXTERNAL_AUDIT.md](reference/EXTERNAL_AUDIT.md) — audit another agent's transcript

@@ -33,7 +33,7 @@ hash-chained evidence ledger. The rotten part is the skeleton, not the organs.
 
 This is a design survey, not a claim that closed-source internals are observable.
 For closed products we use publicly visible behavior and Xenon's own comparison
-document (`docs/COMPARISON.md`, `docs/EXECUTION_LAYER_GAPS.md`).
+document (`docs/eval/COMPARISON.md`, `docs/reference/EXECUTION_LAYER_GAPS.md`).
 
 | System | Control flow | Planning | Verification | Context | State / evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ What the successful systems share:
 - **One control loop.** Planning, acting, reviewing and routing are policies or
   modes inside that loop, not parallel runtimes with their own prompts and state.
 - **One durable state channel.** OpenHands' event stream is the closest public
-  reference; Xenon's own `docs/EVENT_SOURCE.md` already states the same rules.
+  reference; Xenon's own `docs/notes/EVENT_SOURCE.md` already states the same rules.
 - **Verification is a first-class step, not a post-hoc report.** Tests, diffs, exit
   codes and workspace state are checked where the effect happens.
 - **Explicit human boundaries.** Approval, sandbox and "I cannot verify this" are
@@ -230,7 +230,7 @@ kernel.
 - `register_engine()` disappears. Extension contracts become:
   `register_tool_spec()`, `register_strategy()`, `register_policy()`,
   `register_projection()`.
-- `docs/COMPARISON.md` must stop selling "7 种范式" as the differentiator. The
+- `docs/eval/COMPARISON.md` must stop selling "7 种范式" as the differentiator. The
   differentiator becomes **verifiable execution**: every claim traces to a fact,
   every side effect has a receipt, every task is replayable.
 - `README` positioning: **Xenon is a verifiable terminal harness. The model

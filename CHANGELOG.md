@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+### docs：44 篇文档收敛成「6 个入口 + 3 组」，索引落在 `docs/README.md`
+
+`docs/` 平铺 44 篇时，新人（和我们自己）没法判断哪篇是现在、哪篇是 2026-10 的历史。
+现在只按一个判据分组：**读一遍就能动手**的留在 `docs/`，其余按「用的时候要查」
+（`reference/`）、「要证明什么」（`eval/`）、「只解释过去」（`notes/`）归档。
+
+- 入口 9 个文件 / 6 个概念：上手（GUIDE + OPERATION_GUIDE）、架构（ARCHITECTURE 双语）、
+  安全（THREAT_MODEL）、扩展（EXTENDING 双语）、开发（DEVELOPMENT）、路线（ROADMAP_1.2）；
+- 36 个文件移动，**全仓链接一次性重算**：README、CHANGELOG、ADR、design、evidence、代码 docstring
+  都跟着改，校验器确认 0 条相对链接指向不存在的文件；
+- `docs/README.md` 是唯一索引，另写明维护规则（新文档先挂表、证据不进 docs、不写版本号）。
+
+顺带把 `scripts/check_docs_refs.py` 的归档豁免收紧了：`历史文档（归档）` 必须出现在**头部 15 行内**。
+否则索引里解释这条规则的那句话，会把整个索引变成「历史文档」而豁免掉——它本该是最需要检查的那篇。
+
 ### fix(sandbox)：后端可用性靠探测，不靠 PATH；不可用即 fail-closed（#430）
 
 `wsl.exe` 随 Windows 一起装，所以「可执行文件在 PATH 上」从来不是「这个后端能用」。
@@ -72,7 +87,7 @@ Windows 与 POSIX 写法、盘符、大小写；以及写入黑名单只增不�
   另有 `dry_run=true` 只跑构建与断言、不碰 Release；
 - 已存在的 Release 用 `--clobber` 覆盖资产，重发幂等。
 
-`docs/RELEASE_ACCEPTANCE.md` 新增「自动发布（tag 驱动）」一节。### feat(mcp)：server 支持 `server/discover`，协商上限提到 2025-11-25（#426）
+`docs/reference/RELEASE_ACCEPTANCE.md` 新增「自动发布（tag 驱动）」一节。### feat(mcp)：server 支持 `server/discover`，协商上限提到 2025-11-25（#426）
 
 Claude Code 2.1.319 会在 `initialize` 之前先探一次 `server/discover`
 （2026-11-12 的真实握手见 `docs/evidence/mcp-claude-integration/transcript.txt`），
@@ -83,7 +98,7 @@ Claude Code 2.1.319 会在 `initialize` 之前先探一次 `server/discover`
   `instructions`，并在探测里带版本时回显 `requestedProtocolVersion`（不假装支持）；
 - `capabilities` 与 `initialize` 现在共用同一个常量（`CAPABILITIES`），两处不可能不一致；
 - 协商上限从 `2025-06-18` 提到 `2025-11-25`；旧客户端不发探测，行为不变；
-- 文档 `docs/MCP_SERVER.md` 增加版本/能力矩阵，并写明「不宣告没实现的能力」。
+- 文档 `docs/reference/MCP_SERVER.md` 增加版本/能力矩阵，并写明「不宣告没实现的能力」。
 
 测试：`tests/test_mcp_server.py` 新增 3 条 —— 探测不需要会话、不宣告未实现的能力、
 2025-11-25 可协商。
@@ -549,7 +564,7 @@ DeepSeek 的真实任务验收。厂商按 **system → tools → messages** 序
 上下文的落点从 system 改为 task brief、会话投影进入 turn，属于有意的契约
 变更，不是回归）。
 
-文档：`docs/deepseek-guide.md` 补记内核请求的字节顺序与「任务级文本不得
+文档：`docs/reference/deepseek-guide.md` 补记内核请求的字节顺序与「任务级文本不得
 进入 system」的规则。
 
 ### 修复：dashboard 的提问、审批反馈、重绘与滚动（2026-11-15）
@@ -631,7 +646,7 @@ DeepSeek 的真实任务验收。厂商按 **system → tools → messages** 序
 - **终端一致性**：`/sessions` 表的"模式"列改为"循环"并显示 `单循环`（旧会话
   保存的预设名只是阶段配置）；`/setup` 描述去掉"选模式"。
 - **文档**：`docs/OPERATION_GUIDE.md` 的 §4.2 与 §7 改写为"单循环 + 阶段配置"
-  （含旧的 7 引擎说明及其删除原因）；`docs/COMPARISON.en.md` 的"多范式核心
+  （含旧的 7 引擎说明及其删除原因）；`docs/eval/COMPARISON.en.md` 的"多范式核心
   差异化"与英文版对齐中文版（一个循环 + 6 个 profile）；`docs/ARCHITECTURE.md`
   的项目配置可覆盖段、`docs/design/dashboard.md` 的 `sessions.list` 字段同步；
   删除已完全失效的 `docs/智能路由配置指南.md`。
@@ -675,7 +690,7 @@ README 与架构文档早已声明"7 引擎已删除，模式只是同一个循�
   同一循环的阶段配置）。
 - **对话文案不再声称切换引擎**（`xenon/repl/direct_chat.py`）：直答升级到循环时
   的"自动切换到 ReAct 模式"改为"交给循环执行"；失败提示同步改词。
-- **文档对齐**（`docs/TUI.md`、`docs/ARCHITECTURE.md`、`docs/design/frontend-protocol.md`）：
+- **文档对齐**（`docs/reference/TUI.md`、`docs/ARCHITECTURE.md`、`docs/design/frontend-protocol.md`）：
   写明一个循环的三个阶段、外层次数与刹车，`ready.mode` 与 `status.mode` 的语义
   改为"循环标签"。
 
@@ -934,7 +949,7 @@ fork 任务交付 `bff4fd32`、Dashboard `/cost` 落进共享 transcript；查�
 - 命令与入口：`/dashboard` 注册进 `/help` 与补全；`xenon --dashboard` 启动时自动打开；
   `--ui python` + `--dashboard` 明确拒绝（退出码 2）。
 - 文档：新增 `docs/design/dashboard.md`；`docs/design/frontend-protocol.md` 增加
-  §3.10 查询帧；`docs/TUI.md` 与 `frontend/README.md` 增加面板说明。
+  §3.10 查询帧；`docs/reference/TUI.md` 与 `frontend/README.md` 增加面板说明。
 
 真实 ConPTY 验收（`xenon.exe` 入口，`dash_e2e.py` / `dash_turn_e2e.py` /
 `dash_approval_e2e.py` 均 rc=0）：`/help` 列出 `/dashboard`；终端打印带 token 的地址；
@@ -1289,7 +1304,7 @@ engine imports、docs references 全绿；前端 `tsc` + 36 条单测通过；
   确定性计划不隐式发起网络请求，也不会因第三方端点抖动而失败。
 
 **外部审计 CI**- 新增 `.github/actions/xenon-audit`（composite：JSON + PR 评论产物、strict 退出、artifact 上传、
-  marker 更新评论）与 `examples/xenon-audit.yml`；`docs/EXTERNAL_AUDIT.md` 增加 CI 一节。
+  marker 更新评论）与 `examples/xenon-audit.yml`；`docs/reference/EXTERNAL_AUDIT.md` 增加 CI 一节。
 - 修复 `.github/workflows/delivery-report.yml`：`workflow_dispatch` 永远不满足旧的
   `pull_request` 条件，评论步骤是死代码；新增 `pr-number` 输入。
 
@@ -1309,7 +1324,7 @@ engine imports、docs references 全绿；前端 `tsc` + 36 条单测通过；
   - 回退编辑器补上失去的能力：`↑/↓` 历史（`xenon/repl/input_history.py`，持久化到
     `~/.xenon/input_history.txt`）；`XENON_NO_PT` 配置项随之删除。
   - `direct_chat` 的 Rich `Live` spinner 移除（重绘会干扰协议流与编辑器光标）。
-  - 回退模式现在没有固定底栏、补全菜单和命令面板；这些由 TS 前端承担，`docs/TUI.md` 已重写。
+  - 回退模式现在没有固定底栏、补全菜单和命令面板；这些由 TS 前端承担，`docs/reference/TUI.md` 已重写。
 - **收紧入口**：`xenon` 缺少 `node` 或 `frontend/dist/cli.js` 时报错退出（code 1）并打印
   `npm install && npm run build`，不再静默回退到内置编辑器；管道输入（非 TTY）同样报错并指向
   `xenon exec`。`--ui python` / `XENON_UI=python` 保留为显式 opt-in。
@@ -1361,7 +1376,7 @@ engine imports、docs references 全绿；前端 `tsc` + 36 条单测通过；
 - stdout 只承载协议，诊断走 stderr；`--permission` 的默认值按子命令区分（`exec` 仍是 `auto-edit`）。
 - 真实 stdio 验收：`initialize` 协商 2025-06-18、`tools/list` 3 个、`run_task` finalized/12.3s、
   `evidence` finalized/verified、`audit` partial（0 contradiction / 10 out_of_scope）。
-- 文档：新增 `docs/MCP_SERVER.md`；README 增加接入说明；ARCHITECTURE 模块树更新。
+- 文档：新增 `docs/reference/MCP_SERVER.md`；README 增加接入说明；ARCHITECTURE 模块树更新。
 
 **缓存 TTL 实测**
 - `docs/evidence/cache-ttl/probe.py` 直连 DeepSeek 官方端点：前缀在 5 分钟内命中 512 tokens；
@@ -1682,7 +1697,7 @@ intake 否定句策略、`find_tools` 零匹配行为。
   （`AgentContext` 证据门面、executor 的 `record_evidence`/`evidence_ledger`
   参数、MCP 三处钩子、`/save`/自动保存/恢复的快照与回填）。FactBindingGate
   盲编辑拦截（基于 tracker）保留。删 4 个子系统测试、重写
-  `test_online_evidence_gate.py`、清 MCP 两处旧断言、`docs/EVENT_SOURCE.md`
+  `test_online_evidence_gate.py`、清 MCP 两处旧断言、`docs/notes/EVENT_SOURCE.md`
   标记历史归档。全量 4088 passed；真实 API 任务 finalized/verified；文档引用
   守卫通过。
 - **阶段 4 已执行（2026-11-10）**：`evidence_contracts.py` 由 `engine/` 迁入
@@ -2046,7 +2061,7 @@ intake 否定句策略、`find_tools` 零匹配行为。
 - 规划解析连续失败时**降级为单步 ReAct 执行**，不再把原始计划 JSON 当最终答案返回；合法空计划仍按原语义处理。
 - 规划提示收紧：最多 12 步、禁止粘贴文件内容/代码块；修改已有文件时 `old_text/new_text` 留空，由执行阶段先读后改。
 - 文件声称审计只认完成声明（“已创建/创建了/Created”），且路径必须出现在声明附近；调研回答引用 issue 里的路径不再误报（实测两轮误报 18/17 个文件 → 0）。
-- 统一标准步数预算为 **120 步**（与 Claude Code 类代理对齐）：`react` / `plan-execute` 由 40 步、`plan-react` / `plan-reflection` / `react-reflection` 由 24 步统一为 120；引擎类默认值与工厂默认值一致，`XENON_MAX_ITERATIONS` 仍可覆盖。SWE-bench 等评测运行冻结在 120 步（见 `docs/EVAL_RESULTS.md` 预注册），测试 `tests/test_step_budget.py` 锁定该常数。
+- 统一标准步数预算为 **120 步**（与 Claude Code 类代理对齐）：`react` / `plan-execute` 由 40 步、`plan-react` / `plan-reflection` / `react-reflection` 由 24 步统一为 120；引擎类默认值与工厂默认值一致，`XENON_MAX_ITERATIONS` 仍可覆盖。SWE-bench 等评测运行冻结在 120 步（见 `docs/notes/EVAL_RESULTS.md` 预注册），测试 `tests/test_step_budget.py` 锁定该常数。
 - 引擎时限支持 `XENON_ENGINE_TIMEOUT`（秒，默认 600）：超时说明与规划阶段提示使用配置值，不再写死 600。
 - 引擎时限（默认 600s）不再整轮红错：组合引擎在超时时返回「已完成步骤 + 时限说明」，REPL 以警告而非错误展示；输入「继续」可接着做，已完成的操作保持有效。
 - 新增「改完代码必须验证」软提醒（#163）：ReAct 在 `final_answer` 前检查「最后一次成功写入之后没有任何测试/构建命令」，命中时注入一次提醒（不阻断、不重复）；系统提示规则 8 同步扩展为所有代码变更，要求先跑「能因改动而失败的测试」。
@@ -2070,11 +2085,11 @@ intake 否定句策略、`find_tools` 零匹配行为。
 ### 评测
 
 - SWE-bench 适配器新增 `XENON_EVAL_APPLY_TEST_PATCH` 开关（默认 `1` 保持现有行为）：设 `0` 时不在解题阶段向 agent 工作树应用官方 test patch，从而回到与官方协议、与旧盲测基准一致的「测试不可见」协议。
-- 30 例盲测 3×2 结果与零重叠留出集的污染判定已录入 `docs/EVAL_RESULTS.md`（9.10–9.12）；复现步骤与验收标准见 `docs/REPRODUCE_SWEBENCH.md`。
+- 30 例盲测 3×2 结果与零重叠留出集的污染判定已录入 `docs/notes/EVAL_RESULTS.md`（9.10–9.12）；复现步骤与验收标准见 `docs/eval/REPRODUCE_SWEBENCH.md`。
 
 ### 文档
 
-- README 评测章节前移并补充首屏成绩摘要；新增 `docs/REPRODUCE_SWEBENCH.md`（协议、环境、验收清单、7 个坑与结果模板）。
+- README 评测章节前移并补充首屏成绩摘要；新增 `docs/eval/REPRODUCE_SWEBENCH.md`（协议、环境、验收清单、7 个坑与结果模板）。
 - README（中/英）结构优化：新增「快速开始 / 文档索引 / 平台支持 / 参与贡献」章节，文件、文档与安装链接统一到 v0.9.4；英文版补齐工具输出威胁模型边界说明（与中文版对齐）。
 - README 视觉升级：居中 Hero（跑者动画 + 终端交付示意 SVG，由 `scripts/brand` 管线生成）、核心承诺告警框、特性表格；环境变量改为折叠展示。
 
@@ -2102,7 +2117,7 @@ intake 否定句策略、`find_tools` 零匹配行为。
 ### 文档与基础设施
 
 - 修正 MCP SSE 状态为「简化实现」并引用 #103（#133）。
-- 新增观测层（AgentOps）P0 设计文档 `docs/OBSERVABILITY.md`（#131/#132）：span 模型、`xenon.trace/v1` schema、隐私 allow-list 与性能预算；P1–P4 待实现。
+- 新增观测层（AgentOps）P0 设计文档 `docs/reference/OBSERVABILITY.md`（#131/#132）：span 模型、`xenon.trace/v1` schema、隐私 allow-list 与性能预算；P1–P4 待实现。
 - 收录 [awesome-opensource-ai](https://github.com/alvinreal/awesome-opensource-ai)（Agentic AI & Multi-Agent Systems → Autonomous Coding Agents）。
 - 接入 Codecov：新增 `codecov.yml`（project 目标 70%、patch 目标 80%，与 `pyproject.toml` 的 `fail_under=70` 对齐），README（中/英）增加覆盖率徽章。
 - README 重写聚焦；新增 CODE_OF_CONDUCT；CONTRIBUTING 增加英文精简版、CI 证据要求与版本语义说明。
@@ -2477,7 +2492,7 @@ read-before-write 证据链完整）；独立复核 `add(2,3)==5` 等断言全�
 
 > 注：原始预测/评分文件在 v0.9.2 仓库清理（6ca8695）时移出主分支，
 > 仍可从 git 历史取回（`git show 6ca8695^:evals/results/…`）；
-> 复现流程见 docs/XENON_EVAL_PROTOCOL.md。
+> 复现流程见 docs/eval/XENON_EVAL_PROTOCOL.md。
 
 - 基线（混合模型）：**11/30 = 36.7% instance-level**（45.8% cell-level），
   完整方法论 + 预测文件（历史归档于 `evals/results/`，见上注）
@@ -2955,7 +2970,7 @@ read-before-write 证据链完整）；独立复核 `add(2,3)==5` 等断言全�
 3 个文档全部基于代码事实（不夸大）：
 
 - `README.md` 顶部从中性 "Local Multi-Model Agent Runtime" 重写为方向 B 一句话定位 + 三件合一能力卡片 + 8 范式 + 20 工具 + 三件套
-- `docs/COMPARISON.md`（新增 155 行）—— vs Aider / Claude Code / OpenCode / Crush 在 8 维度能力矩阵（MCP / 多模型 / 多范式 / 本地优先 / 工具断路器 / 上下文压缩 / 空洞回答检测 / 三阶段预算）+ 7 类场景推荐
+- `docs/eval/COMPARISON.md`（新增 155 行）—— vs Aider / Claude Code / OpenCode / Crush 在 8 维度能力矩阵（MCP / 多模型 / 多范式 / 本地优先 / 工具断路器 / 上下文压缩 / 空洞回答检测 / 三阶段预算）+ 7 类场景推荐
 - `docs/ARCHITECTURE.md`（新增 295 行）—— 8 引擎分类（直答/循环/计划/审查/创意 + 3 组合）+ 路由层 + 三件套 + ToolExecutor 7 阶段 + MCP 双传输
 
 **重要事实修正**（不夸大、不藏）：
@@ -2966,7 +2981,7 @@ read-before-write 证据链完整）；独立复核 `add(2,3)==5` 等断言全�
 
 ### 评测数据（Real 模式首次跑通，5/20 → 9/20，+80%）
 
-`docs/EVAL_RESULTS.md` v2 报告（157 行 diff）：
+`docs/notes/EVAL_RESULTS.md` v2 报告（157 行 diff）：
 
 - Mock 模式 20/20（框架自检，CI 跑通）
 - Real 模式 9/20（45%，DeepSeek-V4-Pro via 火山方舟）

@@ -385,10 +385,10 @@ V4 默认启用思考模式。模型发起工具调用后，下一次请求必�
 
 - [DeepSeek 模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
 - [DeepSeek 思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode)
-- [Xenon CacheTracker 源码](../xenon/utils/deepseek_cache.py)
-- [Xenon Prompt Compiler 源码](../xenon/utils/prompt_compiler.py)
-- [Xenon `/cost` 命令实现](../xenon/repl/commands.py)
-- [Xenon 视觉桥接器源码](../xenon/tools/vision_bridge.py) — 让 DeepSeek 通过模型池"看见"图片
+- [Xenon CacheTracker 源码](../../xenon/utils/deepseek_cache.py)
+- [Xenon Prompt Compiler 源码](../../xenon/utils/prompt_compiler.py)
+- [Xenon `/cost` 命令实现](../../xenon/repl/commands.py)
+- [Xenon 视觉桥接器源码](../../xenon/tools/vision_bridge.py) — 让 DeepSeek 通过模型池"看见"图片
 
 ---
 

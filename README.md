@@ -27,7 +27,7 @@
   <a href="#kernel-architecture">Architecture</a> ·
   <a href="#evidence-and-failure-semantics">Evidence</a> ·
   <a href="#benchmark">Benchmark</a> ·
-  <a href="docs/GUIDE.md">Docs</a> ·
+  <a href="docs/README.md">Docs</a> ·
   <a href="docs/ROADMAP_1.2.md">Roadmap 1.2</a> ·
   <a href="https://github.com/xianyu-sheng/Xenon/issues">Issues</a> ·
   <a href="README.zh-CN.md">简体中文</a>
@@ -119,7 +119,7 @@ whether it becomes a permanent delivery. Two questions govern every action.
 These mechanisms are exercised end-to-end in
 [`docs/evidence/component-matrix`](docs/evidence/component-matrix/) (nine
 real-task scenarios, **54/54** assertions) and audited in
-[`docs/EXTERNAL_AUDIT.md`](docs/EXTERNAL_AUDIT.md).
+[`docs/reference/EXTERNAL_AUDIT.md`](docs/reference/EXTERNAL_AUDIT.md).
 
 ## How is this different from Claude Code
 
@@ -181,7 +181,7 @@ claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission r
 
 Read-only and **fail-closed** by default: without an interactive approval channel, a call that
 needs approval fails with a reason instead of hanging. The full install / register / permission /
-troubleshooting manual is [MCP_SERVER](docs/MCP_SERVER.md); the real Claude Code handshake is
+troubleshooting manual is [MCP_SERVER](docs/reference/MCP_SERVER.md); the real Claude Code handshake is
 recorded in [docs/evidence/mcp-claude-integration](docs/evidence/mcp-claude-integration/).
 
 ## Kernel architecture
@@ -246,10 +246,10 @@ TaskSpec
 
 - [Operation guide (English quick start)](docs/GUIDE.md) · [完整手册](docs/OPERATION_GUIDE.md)
 - [Architecture](docs/ARCHITECTURE.en.md) · [ADR 0001](docs/adr/0001-single-loop-kernel.md)
-- [Harness](docs/HARNESS.md) · [MCP server](docs/MCP_SERVER.md) · [External audit](docs/EXTERNAL_AUDIT.md)
+- [Harness](docs/reference/HARNESS.md) · [MCP server](docs/reference/MCP_SERVER.md) · [External audit](docs/reference/EXTERNAL_AUDIT.md)
 - [Component matrix (real tasks, per-scenario ledgers)](docs/evidence/component-matrix/) · [Dashboard design](docs/design/dashboard.md)
 - [Extending](docs/EXTENDING.en.md)
-- [Evaluation](docs/XENON_EVAL_PROTOCOL.md) · [Results](docs/EVAL_RESULTS.md)
+- [Evaluation](docs/eval/XENON_EVAL_PROTOCOL.md) · [Results](docs/notes/EVAL_RESULTS.md)
 - [Changelog](CHANGELOG.md)
 
 ## Honest boundaries

@@ -118,7 +118,7 @@ xenon run config/default_flow.yaml --dry-run
 - 最终回复和优化后的 Prompt 不使用大边框；辅助信息降低亮度，最终回复保持正常亮度。
 - 工具调用和探索日志默认折叠，`Ctrl+O` 展开/折叠上一次执行详情。
 
-详细视觉契约见 [TUI 设计与操作说明](TUI.md)。
+详细视觉契约见 [TUI 设计与操作说明](reference/TUI.md)。
 
 ### 3.2 两种输入方式
 
