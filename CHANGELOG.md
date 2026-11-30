@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### fix(sandbox)：后端可用性靠探测，不靠 PATH；不可用即 fail-closed（#430）
+
+`wsl.exe` 随 Windows 一起装，所以「可执行文件在 PATH 上」从来不是「这个后端能用」。
+结果是：配置了 `wsl` 后端、但一个发行版都没装的机器上，`describe()` 报
+`available: true`，任务跑到一半才抛出一条看不懂的 WSL 错误。
+
+- `wsl` 探测改为 `wsl --list --quiet` 并解析发行版列表（UTF-16 BOM / UTF-16LE / UTF-8 都认）；
+  `docker` 探测改为 `docker info`——守护进程没起同样不算可用；
+- 探测结果缓存 15s（`docker info` 每次命令都走一遍太贵，但启动 daemon 后不必重启 Xenon）；
+- `describe()` 增加 `unavailable_reason`，把「为什么不可用」原样说出来；
+- `build_runtime` 对不可用后端抛 `SandboxUnavailable`（`kind="sandbox"`），在边界失败而不是在任务中间失败；
+- `process` 后端的 `isolation: "none"` 与「不是安全边界」的描述保持不变。
+
+新增 `scripts/sandbox_acceptance.py`：一条命令跑完 read → write → test、挂载隔离、
+非 root、`--network none` 等检查并产出 `docs/evidence/sandbox-backends/` 记录。
+本次在无 Docker、WSL 无发行版的机器上真实验证了 fail-closed 路径（见记录目录）。
+
 ### feat(audit)：`audit-external` 支持 Codex 的 rollout 会话（#428）
 
 `xenon audit-external` 之前只能读 Claude Code 的 JSONL；Codex 的 `rollout-*.jsonl`
