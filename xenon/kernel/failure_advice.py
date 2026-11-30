@@ -39,6 +39,19 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = (
         "Do not answer from guesswork instead.",
     ),
     (
+        # The command precheck refuses unquoted `$var` / `$()` / backticks
+        # before anything runs, and its message ends with a hint about
+        # PowerShell variables — which used to match the "missing parameter"
+        # rule below and send the model off to fix the wrong thing (#456).
+        re.compile(
+            r"SecurityError|未授权的 shell|命令包含未授权|unquoted \$|运行时拼装", re.I
+        ),
+        "Nothing ran: the command precheck refused this as a runtime-assembled "
+        "command (unquoted `$var`, `$()`, or backticks).  Quote the arguments, "
+        "or put the logic in a script and run that with `run_script`.  Do not "
+        "re-send it unchanged.",
+    ),
+    (
         re.compile(r"需要\s*\w+|is required|missing required|required argument", re.I),
         "The call is missing a required parameter.  Read the tool's `params` in "
         "this view and pass exactly those names; if the task is already done, "

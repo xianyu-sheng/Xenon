@@ -4,6 +4,36 @@
 
 ## [Unreleased]
 
+### feat(replay)：`xenon replay --why` —— 一条命令回答「为什么没交付」（#456）
+
+以前要回答这个问题得翻 jsonl。现在：
+
+```
+$ xenon replay ~/.xenon/ledger/repl/repl-2e0eb8602d22.jsonl --why
+结论      未交付 · evidence=- · phase=blocked
+原因      任务在最多3轮外循环后仍未完成，不自动交付：……
+决定性事实 5 条（另有 11 条已省略，见 --timeline）
+     19  tool_receipt     bash -> timeout: 命令执行超时 (60.0s): Get-ChildItem -Path 'D:' …
+     33  tool_receipt     bash -> failed: SecurityError: 命令包含未授权的 shell 变量/替换…
+     39  policy_decision  veto: stalled: 180s without new information（范围：stall）
+    106  user_approval    审批未通过：用户拒绝
+未兑现   receipt status: timeout, receipt status: failed
+下一步   The call timed out.  Do not repeat it unchanged: narrow the target …
+```
+
+- **纯账本折叠**：`xenon replay --why` 不启动模型、不读工作区、不看时钟，工作树删了照样能跑；
+- **最多 5 条**，按「谁真正决定了这一轮」排序（veto > 中断 > 失败回执 > 步骤裁决 > 债），
+  但**按 seq 展示**——排序决定谁活下来，不是谁先出现；
+- 重复的同一个 veto 只留一条（真实的 stall 每轮都记一条，否则五格全是一句话）；
+- 中途中断的调用写 `outcome=unknown`，不猜成 failed；
+- 已交付的运行不输出「原因」，改为「依据」：几条声明有回执、几个文件被核实——
+  这才是「凭什么算交付」；
+- `--json` 给同结构的机读版，键集有用例锁住。
+
+顺带修了 `failure_advice` 一个误判：命令预检的 `SecurityError`（未加引号的 `$变量`）消息末尾
+提到 PowerShell，被「缺少参数」规则抢走，于是建议模型去改参数。现在有独立规则，建议是
+「把逻辑写进脚本用 `run_script`」。
+
 ### docs：44 篇文档收敛成「6 个入口 + 3 组」，索引落在 `docs/README.md`
 
 `docs/` 平铺 44 篇时，新人（和我们自己）没法判断哪篇是现在、哪篇是 2026-10 的历史。

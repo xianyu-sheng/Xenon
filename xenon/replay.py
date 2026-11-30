@@ -16,6 +16,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from xenon.kernel.contracts import PolicyDecisionKind
+from xenon.kernel.failure_advice import advice_for_failure
+
 __all__ = [
     "blocking_reason",
     "children_of",
@@ -24,8 +27,10 @@ __all__ = [
     "resolve_ledger",
     "timeline",
     "metrics",
+    "why",
     "render_timeline",
     "render_metrics",
+    "render_why",
 ]
 
 # Events worth showing in a timeline; the rest are bookkeeping noise.
@@ -427,14 +432,22 @@ def blocking_reason(ledger_path: Any, *, task_id: str = "") -> str:
     try:
         from xenon.ledger.store import Ledger
 
-        events = list(Ledger(ledger_path, task_id or Path(str(ledger_path)).stem).read())
+        events = list(
+            Ledger(ledger_path, task_id or Path(str(ledger_path)).stem).read()
+        )
     except Exception:  # noqa: BLE001 — reporting must never fail the caller
         return ""
+    return _last_blocking(events)
+
+
+def _last_blocking(events: Sequence[Any]) -> str:
+    """Last human-readable reason the run stopped, or an empty string."""
+
     for event in reversed(events):
         kind = getattr(getattr(event, "kind", None), "value", "")
         if kind not in _BLOCKING_KINDS:
             continue
-        payload = dict(getattr(event, "payload", {}) or {})
+        payload = _payload(event)
         reason = str(payload.get("reason") or "")
         if kind == "user_approval":
             if payload.get("approved") is False and reason:
@@ -479,4 +492,248 @@ def render_metrics(data: dict[str, Any]) -> str:
         f"finalize      {data['finalize_sha'] or '-'}",
         f"open debt     {', '.join(data['open_debt']) or '-'}",
     ]
+    return "\n".join(lines)
+
+
+#: How much each kind of event explains a non-delivery (#456).  Ordering is the
+#: answer to "if I only read five lines, which five?" — a refused capability
+#: beats a failed command, which beats a debt nobody paid.
+_WHY_WEIGHT = {
+    # A `require_approval` is a question (the answer arrives as `user_approval`,
+    # and it outranks this); a `veto` is the decision that stopped the run, so
+    # `_why_fact` splits them — see `_decision_weight`.
+    "policy_decision": 2,
+    "user_approval": 5,
+    "tool_interrupted": 4,
+    "tool_receipt": 3,
+    "step_verdict": 2,
+    "debt_opened": 1,
+    "binding_failed": 1,
+}
+
+_WHY_LIMIT = 5
+
+_FAILED_STATUSES = frozenset({"failed", "denied", "timeout", "timed_out"})
+
+#: A decisive fact has to fit on one line: a refused `shell` scope can carry an
+#: entire script, and the point of `--why` is that five lines are readable.
+_FACT_WIDTH = 160
+
+
+def _short(text: str, width: int = _FACT_WIDTH) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def _why_fact(event: Any) -> dict[str, Any] | None:
+    """One decisive line about this event, or ``None`` if it decides nothing."""
+
+    kind = getattr(getattr(event, "kind", None), "value", "")
+    payload = _payload(event)
+    text = ""
+    advice_input: dict[str, Any] = {}
+    if kind == "tool_receipt":
+        receipt = payload.get("receipt") or {}
+        if not isinstance(receipt, dict):
+            return None
+        status = str(receipt.get("status") or "")
+        if status not in _FAILED_STATUSES:
+            return None
+        error = str(receipt.get("error") or "").strip()
+        text = f"{receipt.get('tool') or '?'} -> {status}" + (f": {error}" if error else "")
+        # The raw error drives the advice; the rendered line is truncated for
+        # display, so it must not be the advice's input.
+        advice_input = {"status": status, "error": error}
+    elif kind == "tool_interrupted":
+        # An interrupted call has no receipt: saying "failed" would be a guess.
+        text = (
+            f"{payload.get('tool') or '?'} interrupted; "
+            f"outcome={payload.get('outcome') or 'unknown'}"
+        )
+    elif kind == "step_verdict":
+        status = str(payload.get("status") or "")
+        if status in {"", "satisfied"}:
+            return None
+        detail = str(payload.get("reason") or payload.get("obligation_id") or "")
+        text = f"步骤裁决 {status}" + (f": {detail}" if detail else "")
+    elif kind == "policy_decision":
+        weight = _decision_weight(payload.get("kind"))
+        if weight == 0:
+            return None  # `allow` decided nothing
+        reason = str(payload.get("reason") or "")
+        if not reason:
+            return None
+        scope = [str(item) for item in (payload.get("scope") or ())]
+        shown = ", ".join(scope[:2])
+        if len(scope) > 2:
+            shown += ", …"
+        where = f"（范围：{_short(shown, 80)}）" if shown else ""
+        text = f"{payload.get('kind') or '?'}: {reason}{where}"
+        return {
+            "seq": int(getattr(event, "seq", 0) or 0),
+            "kind": kind,
+            "text": _short(text),
+            "weight": weight,
+            "advice_input": {},
+        }
+    elif kind == "user_approval":
+        reason = str(payload.get("reason") or "")
+        if not reason:
+            return None
+        if payload.get("approved") is not False:
+            return None
+        text = f"审批未通过：{reason}"
+    elif kind == "debt_opened":
+        text = f"{payload.get('obligation_id') or '?'}: {payload.get('reason') or ''}"
+    elif kind == "binding_failed":
+        text = str(payload.get("reason") or payload.get("text") or "binding failed")
+    if not text:
+        return None
+    return {
+        "seq": int(getattr(event, "seq", 0) or 0),
+        "kind": kind,
+        "text": _short(text),
+        "weight": _WHY_WEIGHT.get(kind, 0),
+        "advice_input": advice_input,
+    }
+
+
+def _decision_weight(kind: Any) -> int:
+    """A veto stops the run; a pending approval is only a question."""
+
+    value = str(getattr(kind, "value", kind) or "")
+    if value == PolicyDecisionKind.VETO.value:
+        return 5
+    if value == PolicyDecisionKind.REQUIRE_APPROVAL.value:
+        return 2
+    return 0
+
+
+def _next_step(facts: Sequence[dict[str, Any]], debt: Sequence[str]) -> str:
+    """The one sentence a reader can act on.  Advice is reused, never rewritten."""
+
+    for fact in facts:
+        if fact.get("advice_input"):
+            advice = advice_for_failure(fact["advice_input"])
+            if advice:
+                return advice
+    if debt:
+        return f"补上能兑现「{'、'.join(debt[:2])}」的回执，再重新交付。"
+    return ""
+
+
+def why(events: Iterable[Any]) -> dict[str, Any]:
+    """Conclusion first, then at most five decisive facts (#456).
+
+    Same contract as ``timeline``/``metrics``: a pure fold over an append-only
+    ledger, no model, no workspace, no clock.  The point is that "why did this
+    not deliver?" is answerable after the worktree is gone.
+    """
+
+    events = list(events)
+    totals = metrics(events)
+    blocking = _last_blocking(events)
+    # `delivered` is what the finalizer accepted; `finalized` alone means the
+    # run closed without a delivery, which is the case worth explaining.
+    delivered = bool(totals["accepted"])
+    # The gate's own words first: a state transition's reason can be a bare
+    # token ("test"), which is useless as an answer to "why not delivered?".
+    reason = blocking or str(totals["final_reason"] or "")
+    reasons: dict[str, str] = {}
+    for event in events:
+        kind = getattr(getattr(event, "kind", None), "value", "")
+        if kind not in {"debt_opened", "debt_closed"}:
+            continue
+        payload = _payload(event)
+        obligation = str(payload.get("obligation_id") or "")
+        if kind == "debt_opened":
+            reasons[obligation] = str(payload.get("reason") or obligation)
+        else:
+            reasons.pop(obligation, None)
+    open_debt = [reasons.get(item, item) for item in totals["open_debt"]]
+    proof: dict[str, Any] = {}
+    for event in events:
+        if getattr(getattr(event, "kind", None), "value", "") != "delivered":
+            continue
+        payload = _payload(event)
+        finalize = payload.get("finalize") or {}
+        verdicts = payload.get("verdicts") or ()
+        proof = {
+            "claims": len(payload.get("claims") or ()),
+            "satisfied": sum(
+                1
+                for verdict in verdicts
+                if isinstance(verdict, dict) and verdict.get("status") == "satisfied"
+            ),
+            "verified_paths": list(
+                finalize.get("verified_paths") or ()
+            )
+            if isinstance(finalize, dict)
+            else [],
+        }
+    candidates: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for fact in (_why_fact(e) for e in events):
+        if not fact:
+            continue
+        # A stalled loop repeats the same veto every round; five slots should
+        # not all say the same thing (same lesson as the dashboard fold).
+        signature = (fact["kind"], fact["text"])
+        if signature in seen:
+            continue
+        seen.add(signature)
+        candidates.append(fact)
+    candidates.sort(key=lambda fact: (-fact["weight"], -fact["seq"]))
+    facts = sorted(candidates[:_WHY_LIMIT], key=lambda fact: fact["seq"])
+    return {
+        "events": totals["events"],
+        "delivered": delivered,
+        "status": "delivered" if delivered else "not delivered",
+        "evidence_status": totals["evidence_status"],
+        "final_phase": totals["final_phase"],
+        "reason": reason,
+        "open_debt": open_debt,
+        "facts": facts,
+        "proof": proof,
+        "next_step": _next_step(facts, open_debt),
+        "hidden_facts": max(0, len(candidates) - len(facts)),
+    }
+
+
+def render_why(data: dict[str, Any]) -> str:
+    head = "已交付" if data["delivered"] else "未交付"
+    evidence = data["evidence_status"] or "-"
+    lines = [f"结论      {head} · evidence={evidence} · phase={data['final_phase'] or '-'}"]
+    if not data["delivered"]:
+        # A delivered run does not need "why it stopped" — it needs the proof
+        # line below.  Asking for a reason there just prints the phase name.
+        lines.append(f"原因      {data['reason'] or '（账本里没有给出原因）'}")
+    if data["facts"]:
+        lines.append(f"决定性事实 {len(data['facts'])} 条" + (
+            f"（另有 {data['hidden_facts']} 条已省略，见 --timeline）"
+            if data["hidden_facts"]
+            else ""
+        ))
+        for fact in data["facts"]:
+            lines.append(f"  {fact['seq']:>5}  {fact['kind']:<16} {fact['text']}")
+    else:
+        lines.append("决定性事实 无（没有失败回执、被拒策略或未兑现的债）")
+    if data["delivered"]:
+        proof = data.get("proof") or {}
+        if not proof:
+            lines.append(
+                f"依据      evidence={evidence}"
+                "（账本里没有 delivered 事件，只能引用 finalizer 的自述）"
+            )
+        else:
+            paths = proof.get("verified_paths") or []
+            listed = f"（{', '.join(paths[:3])}{'…' if len(paths) > 3 else ''}）" if paths else ""
+            lines.append(
+                f"依据      {proof.get('satisfied', 0)}/{proof.get('claims', 0)} 条声明"
+                f"有回执 · {len(paths)} 个文件被核实{listed}"
+            )
+    if data["open_debt"]:
+        lines.append(f"未兑现   {', '.join(data['open_debt'])}")
+    if data["next_step"]:
+        lines.append(f"下一步   {data['next_step']}")
     return "\n".join(lines)

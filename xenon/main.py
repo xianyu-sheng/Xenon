@@ -234,6 +234,11 @@ def cli() -> None:
         help="replay 显示全部事件（默认只显示关键节点）",
     )
     parser.add_argument(
+        "--why",
+        action="store_true",
+        help="replay：结论 + 最多 5 条决定性事实，回答「为什么没交付」",
+    )
+    parser.add_argument(
         "--children",
         default=None,
         metavar="PARENT_TASK_ID",
@@ -836,8 +841,10 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
         metrics,
         render_metrics,
         render_timeline,
+        render_why,
         resolve_ledger,
         timeline,
+        why,
     )
 
     try:
@@ -856,6 +863,16 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
             console.print(render_metrics(data))
+        return 0
+    if getattr(args, "why", False):
+        data = why(events)
+        if getattr(args, "json", False):
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            # Plain print, not `console.print`: the report is column-structured
+            # (one fact per line), and rich's wrapping breaks the columns in a
+            # narrow terminal and in redirected output — where it is read most.
+            print(render_why(data))
         return 0
     rows = timeline(events, include_all=bool(getattr(args, "all", False)))
     if getattr(args, "json", False):
