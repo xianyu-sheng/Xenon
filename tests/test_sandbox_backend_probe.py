@@ -131,3 +131,51 @@ def test_the_process_backend_is_still_described_as_no_isolation() -> None:
     assert info["available"] is True
     assert info["isolation"] == "none"
     assert "not a security boundary" in info["note"]
+
+
+def test_wsl_output_decoding_handles_every_shape() -> None:
+    # UTF-16 without a BOM: detectable by the NUL bytes ASCII text produces.
+    assert backends._decode_wsl("Ubuntu".encode("utf-16-le")) == "Ubuntu"
+    # Invalid UTF-8 falls back to UTF-16LE rather than raising.
+    assert backends._decode_wsl("分发".encode("utf-16-le")) == "分发"
+    # Plain UTF-8 (a test double, or a future wsl build) still decodes.
+    assert backends._decode_wsl(b"Ubuntu\n") == "Ubuntu\n"
+
+
+def test_probe_results_are_cached_briefly(monkeypatch) -> None:
+    calls: list[int] = []
+
+    def probe() -> tuple[bool, str]:
+        calls.append(1)
+        return True, ""
+
+    assert backends._cached_probe("k", probe) == (True, "")
+    assert backends._cached_probe("k", probe) == (True, "")
+    assert len(calls) == 1, "a task must not pay `docker info` per command"
+
+
+def test_a_docker_probe_that_cannot_spawn_is_unavailable(monkeypatch) -> None:
+    monkeypatch.setattr(backends.shutil, "which", lambda name: "C:/docker.exe")
+
+    def boom(cmd, **kwargs):  # noqa: ANN001 - test double
+        raise OSError("no such file")
+
+    monkeypatch.setattr(backends.subprocess, "run", boom)
+
+    ok, reason = backends._docker_probe()
+    assert ok is False
+    assert "probe failed" in reason
+
+
+def test_wsl_list_failure_is_unavailable_with_its_message(monkeypatch) -> None:
+    monkeypatch.setattr(backends.shutil, "which", lambda name: "C:/wsl.exe")
+    monkeypatch.setattr(
+        backends.subprocess,
+        "run",
+        _run_stub(1, stderr=b"\xff\xfe" + "WSL_E_DISTRO_NOT_FOUND".encode("utf-16-le")),
+    )
+
+    ok, reason = backends._wsl_probe()
+    assert ok is False
+    assert "wsl --list failed" in reason
+    assert "WSL_E_DISTRO_NOT_FOUND" in reason
