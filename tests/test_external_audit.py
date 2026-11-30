@@ -536,3 +536,87 @@ def test_the_audit_cli_strict_allows_unverifiable_claims(tmp_path: Path) -> None
     assert report["status"]["evidence_status"] == "unverified"
     assert report["out_of_scope"]
     assert code == 0
+
+
+# ── Codex rollouts (#428) ───────────────────────────────────────────
+
+CODEX_FIXTURE = Path(__file__).parent / "fixtures" / "codex" / "rollout-sanitized.jsonl"
+
+
+def test_codex_adapter_reads_files_and_commands(tmp_path: Path) -> None:
+    from xenon.external import CodexAdapter
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    changes, commands = CodexAdapter().read(CODEX_FIXTURE, workspace=workspace)
+
+    paths = {item.path: item for item in changes}
+    assert set(paths) == {"outputs/summary.md", "outputs/plan.md"}
+    assert paths["outputs/summary.md"].kind is PropositionKind.FILE_CREATED
+    assert paths["outputs/plan.md"].kind is PropositionKind.FILE_CHANGED
+    # ``event_msg`` repeats one call as a progress notice; counting it too
+    # would double every claim.
+    assert [item.command for item in commands] == [
+        "Get-ChildItem -Force",
+        "python -m pytest -q",
+    ]
+    assert {item.tool for item in commands} == {"shell_command"}
+
+
+def test_codex_transcripts_and_claude_transcripts_do_not_cross_sniff(
+    tmp_path: Path,
+) -> None:
+    from xenon.external import ClaudeCodeAdapter, CodexAdapter, resolve_adapter
+
+    claude = _write_transcript(
+        tmp_path / "claude.jsonl", [_tool_use("Write", {"file_path": "a.py"})]
+    )
+
+    assert ClaudeCodeAdapter().sniff(CODEX_FIXTURE) is False
+    assert CodexAdapter().sniff(claude) is False
+    assert CodexAdapter().sniff(CODEX_FIXTURE) is True
+    # An explicit name picks the adapter even when sniffing would say no.
+    assert resolve_adapter(CODEX_FIXTURE, agent="codex").name == "codex"
+    assert resolve_adapter(CODEX_FIXTURE).name == "codex"
+
+
+def test_a_codex_claim_the_worktree_does_not_show_is_contradicted(
+    tmp_path: Path,
+) -> None:
+    result = audit(
+        CODEX_FIXTURE,
+        workspace=tmp_path,
+        agent="codex",
+        probe=FakeProbe(dirty=("outputs/summary.md",), base="base1"),
+    )
+
+    findings = {item.path: item for item in result.findings}
+    assert findings["outputs/summary.md"].verified is True
+    assert findings["outputs/plan.md"].verified is False
+    assert findings["outputs/plan.md"].verifiable is True
+    assert result.contradicted_paths == ("outputs/plan.md",)
+
+
+def test_a_codex_claim_that_climbs_out_of_the_workspace_is_out_of_scope(
+    tmp_path: Path,
+) -> None:
+    transcript = _write_transcript(
+        tmp_path / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"session_id": "s1"}},
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "custom_tool_call",
+                    "name": "apply_patch",
+                    "input": "*** Begin Patch\n*** Update File: ../elsewhere/a.py\n*** End Patch\n",
+                },
+            },
+        ],
+    )
+
+    result = audit(transcript, workspace=tmp_path, agent="codex", probe=FakeProbe())
+
+    # Outside the audited tree: not confirmed, and **not** called a lie.
+    assert result.contradicted_paths == ()
+    assert "elsewhere/a.py" in " ".join(result.unverifiable_paths)
