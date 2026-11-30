@@ -28,6 +28,7 @@
   <a href="#evidence-and-failure-semantics">Evidence</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="docs/GUIDE.md">Docs</a> ·
+  <a href="docs/ROADMAP_1.2.md">Roadmap 1.2</a> ·
   <a href="https://github.com/xianyu-sheng/Xenon/issues">Issues</a> ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>

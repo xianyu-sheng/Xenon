@@ -45,6 +45,9 @@
    - 只写「本地跑过没问题」而不附命令与输出的 PR，评审会要求补齐证据后再审。
 
 5. 不要提交凭证、个人配置、构建产物或供应商真实响应。
+   **也不要把 dogfood 会话的产物提交进 `main`**：`e2e_scratch/`、`e2e_*.txt`、
+   `xenon: …` 这类会话提交只会在仓库历史里留下噪声（2026-11-30 清理过 27 个）。
+   跑自测请在临时目录或一次性分支里做；需要留证据的，走 `docs/evidence/` 并说明它证明了什么。
 6. 文档中声明功能所属版本时，只写**已发布**的版本号：源码中的 `__version__` 始终等于最近一次发布的版本，不代表 `main` 上刚合并的功能已经发布。未发布的功能请写「下一版本」，不要写成当前版本号——这是曾经让两位贡献者白做工的坑。
 
 ## 依赖升级策略 (Dependency Upgrade Policy)
@@ -113,7 +116,10 @@ expected vs. actual results, and sanitized logs or error messages.
    - PRs that only say "works locally" without commands and output will be
      asked for evidence before review.
 5. Never commit credentials, personal configuration, build artifacts, or real
-  vendor responses.
+  vendor responses. **Do not commit dogfood scratch to `main` either** —
+  `e2e_scratch/`, `e2e_*.txt` and `xenon: …` session commits are noise in the
+  history. Run self-tests in a temp directory or a throwaway branch; anything
+  worth keeping goes under `docs/evidence/` with a note on what it proves.
 6. When docs claim a feature belongs to a version, only cite **released**
    versions: `__version__` always equals the latest release and does not mean
    features merged into `main` have shipped. Write "next release" for
