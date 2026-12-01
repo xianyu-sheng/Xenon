@@ -291,6 +291,13 @@ def test_server_discover_answers_without_a_session() -> None:
     # silently pretend we speak it.
     assert result["requestedProtocolVersion"] == "2026-07-28"
     assert "ledger" in result["instructions"]
+    # `initialize` is the only place most clients read instructions from, so it
+    # has to say *when* to call these tools, not just what they are.  A model
+    # that knows Xenon exists but not when to reach for it leaves it unused.
+    instructions = result["instructions"]
+    assert "xenon_verify" in instructions
+    assert "out_of_scope" in instructions
+    assert "xenon_blocking_reason" in instructions
 
 
 def test_discover_does_not_leak_unsupported_capabilities() -> None:
