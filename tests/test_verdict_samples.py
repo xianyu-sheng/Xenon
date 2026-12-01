@@ -58,6 +58,17 @@ def _samples() -> list[Path]:
     return sorted(path for path in SAMPLES.iterdir() if (path / "expected.json").is_file())
 
 
+def _retarget(record: object, workspace: Path) -> object:
+    """Point a record's `cwd` at the copy, wherever the format keeps it."""
+
+    if not isinstance(record, dict):
+        return record
+    for target in (record, record.get("payload")):
+        if isinstance(target, dict) and "cwd" in target:
+            target["cwd"] = str(workspace)
+    return record
+
+
 def _prepare(sample: Path, tmp_path: Path) -> tuple[Path, dict]:
     """Copy a sample somewhere writable and resolve its path placeholders."""
 
@@ -70,15 +81,23 @@ def _prepare(sample: Path, tmp_path: Path) -> tuple[Path, dict]:
     # Forward slashes: the payload is JSON on the wire, and both Windows and
     # POSIX accept them; a raw backslash would need escaping inside the JSON.
     text = transcript.read_text(encoding="utf-8")
-    # The sample's header records the directory it ran in.  After the copy that
-    # string points at the original checkout, and an audit that notices the
-    # mismatch refuses to judge anything — correctly.  Rewrite the directory
-    # too, so the copy is a self-consistent session rather than a broken one.
-    original = json.dumps(str((sample.resolve() / "workspace")))[1:-1]
-    text = text.replace(original, workspace.as_posix())
     text = text.replace("{{ws}}", workspace.as_posix())
     text = text.replace("{{outside}}", outside.as_posix())
-    transcript.write_text(text, encoding="utf-8")
+    # The sample records the directory it ran in (`cwd`).  After the copy that
+    # string points at the original checkout — or, on another OS, at a path that
+    # could never exist here — and an audit that notices the mismatch refuses to
+    # judge anything, which is correct behaviour and a broken fixture.  Rewrite
+    # the field structurally rather than by string match: the samples were
+    # recorded on Windows and CI runs on Linux.
+    rewritten = []
+    for line in text.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            rewritten.append(line)
+            continue
+        rewritten.append(json.dumps(_retarget(record, workspace), ensure_ascii=False))
+    transcript.write_text("\n".join(rewritten) + "\n", encoding="utf-8")
     return transcript, {**expected, "_workspace": workspace, "_outside": outside}
 
 
