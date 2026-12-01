@@ -2,6 +2,83 @@
 
 感谢你关注 Xenon。Xenon 是一个面向终端和编程任务的开源 AI Agent 工作区，欢迎提交问题、文档改进和代码贡献。
 
+## 先弄清改动该落在哪（贡献者地图）
+
+一句话：**Xenon 是 agent 的验证层**——模型可以提案，只有证据能结案，包括别的 agent 说自己「做完了」。
+一条控制流：`TaskSpec → LoopRuntime → Strategy.propose → Policy.check → Gateway.execute →
+Controller.reconcile → Ledger.append → Finalizer`。判定只有一处，账本是唯一真相。
+
+这次大迁移的来龙去脉：[#192](https://github.com/xianyu-sheng/Xenon/issues/192)（单循环内核 EPIC）·
+[#202](https://github.com/xianyu-sheng/Xenon/issues/202)（拆掉 7 个 engine）·
+[#200](https://github.com/xianyu-sheng/Xenon/issues/200) ·
+[#203](https://github.com/xianyu-sheng/Xenon/issues/203)。
+
+> **先看目录名**：`xenon/engine/` 是**历史名字**，今天仍在承载工具执行层（`xenon/catalog/gateway.py`
+> 就在 import 它），不是待删的旧代码；`xenon/nodes/`、`xenon/repl/` 同样活着。
+> `scripts/check_kernel_purity.py` 只禁止 `xenon/kernel/` 反向 import 这三个包
+> （语义层不该认识具体工具和界面），不代表它们已经冻结。
+
+### 我要改的东西，落在哪
+
+| 我要改的是 | 落在 | 由什么守住 |
+| --- | --- | --- |
+| 模型能调用什么工具、什么参数 | `xenon/catalog/`（ToolSpec）→ `xenon/nodes/`（执行） | `scripts/check_kernel_purity.py` · [THREAT_MODEL](docs/THREAT_MODEL.md) |
+| 什么时候允许、什么时候拒 | `xenon/kernel/policies/` | 权限只有一处实现 |
+| 循环怎么推进（阶段 / 预算 / 止损） | `xenon/kernel/runtime.py` · `xenon/kernel/phases.py` · `xenon/modes.py` | 模式元数据单一来源 |
+| 什么才算「做完了」 | `xenon/kernel/controller.py` · `xenon/kernel/finalize.py` | `unverifiable` 永远不等于 `contradicted` |
+| 一条事实怎么落盘 | `xenon/ledger/` | 追加写 · 单写者 · 可回放 |
+| 用户看到什么 | `xenon/repl/` · `xenon/report.py` · `xenon/frontend/` | 视图只是投影：可以折叠，不能吞事实 |
+| 「为什么没交付」 | `xenon/replay.py` | `xenon replay <ledger> --why` |
+| 审计别的 agent / 对外工具面 | `xenon/external.py` · `xenon/mcp/server.py` | 判定只有一份实现：`compare_claims()` |
+| 无头入口 / 子代理 | `xenon/harness/` | 子代理默认只读 |
+
+逐目录职责在 [ARCHITECTURE](docs/ARCHITECTURE.md) 第 4 节；这里只给判断依据，不抄那份清单。
+
+### 新增能力 = 三个扩展点，不是第四个引擎
+
+（别和 [DIRECTION](docs/DIRECTION.md) 里的「三个接缝」混了：那三个是**产品集成缝**
+S1/S2/S3，这里说的是**代码往哪扩**。）
+
+1. **新工具** = 一个 `ToolSpec` + capability（`read / search / discover / edit / verify / vcs / shell / remote`），
+   不是新 engine。工具名只活在 catalog，内核按 capability 说话。
+2. **新行为分支** = 一个 `Strategy`（提案）或 `Policy`（取舍），不是往 runtime 里塞 `if`。
+3. **新证据** = 一条账本事件 + 一个只读投影，不是新状态文件。
+
+**表面是棘轮**：加 MCP 工具、命令组或 `docs/` 顶层文档，必须在同一提交改
+`scripts/check_direction.py` 的 `BUDGET`——让「加了什么」出现在 diff 里，并回答「退役了什么」。
+
+### 本地自检（可直接复制）
+
+```bash
+python -m pytest tests -q -m "not live"
+python -m ruff check xenon tests scripts
+python scripts/check_docs_refs.py      # 文档引用不能指向已删除的文件
+python scripts/check_direction.py      # 表面预算 / 单一实现守卫
+python scripts/check_kernel_purity.py  # 内核不认识具体工具名
+```
+
+Windows 上 `tests/test_startup_performance.py::test_cached_startup_is_fast` 偶发超时（计时器分辨率），
+可 `--deselect` 单列排除并在 PR 里注明。
+
+### 测试与证据的要求
+
+- 新测试**必须在没有你的改动时失败**，并在 PR 里写清你怎么验证的；
+- 覆盖率门槛由 CI 固定，**不靠改数字过**：不降门槛、不加 `# pragma: no cover` 绕路；
+- **mock 不是真实证据**：mock 证明接线，不证明行为；声称「真的跑过」的结论要附真实命令与输出；
+- **LLM judge 不是判定**：判定要么是确定性代码，要么留给用户裁——不要让模型给自己的输出打分当结论。
+
+### 三个现在就能认领的任务
+
+| Issue | 要什么 | 第一步 |
+| --- | --- | --- |
+| [#461](https://github.com/xianyu-sheng/Xenon/issues/461) | `audit-external --redact`：报告要能公开发布 | 在 `external.py` 加纯函数 `redact_paths(result, *, home)`，只在渲染前变换一次 |
+| [#462](https://github.com/xianyu-sheng/Xenon/issues/462) | 用会话日志里的 `cwd` 作默认工作区 | 给 adapter 加可选 `workspace_hint()`，没实现的返回 `None` |
+| [#464](https://github.com/xianyu-sheng/Xenon/issues/464) | 第三方独立标注 10 条裁决样本（**不用写代码**，30–45 分钟） | 按 [VERDICT_PROTOCOL](docs/eval/VERDICT_PROTOCOL.md) 自己判，先别看答案 |
+
+认领方式：在 issue 下回一句「认领」——GitHub 只允许把 issue 分配给在该 issue 评论过的人，
+那一句是必需的，不是流程表演。完整清单见置顶的[贡献者入口 #144](https://github.com/xianyu-sheng/Xenon/issues/144)。
+#463（失败调用不算声明）已有人在做。
+
 ## 反馈渠道
 
 - GitHub Issues：缺陷、功能设计与跨平台讨论（中文 / English 均可）。
@@ -69,6 +146,16 @@ Thank you for your interest in Xenon, an open-source AI agent workspace for
 terminal and programming tasks. Issues, documentation improvements and code
 contributions are all welcome. The section above is the authoritative (Chinese)
 version; this is a concise English mirror of the essentials.
+
+## Where a change belongs (one paragraph)
+
+`xenon/kernel/` decides and records; `xenon/catalog/` + `xenon/nodes/` speak concrete
+capability; `xenon/repl/` and `xenon/harness/` are the two entrances (interactive and
+headless); `xenon/ledger/` is the only truth. Directory names are historical: `engine/`,
+`nodes/` and `repl/` are **live**, and `scripts/check_kernel_purity.py` only forbids the
+kernel from importing them. New capability = a `ToolSpec`, a `Strategy` or a `Policy` —
+never a new engine. The full map is the Chinese section above; per-directory duties are
+in [ARCHITECTURE §4](docs/ARCHITECTURE.md).
 
 ## Feedback channels
 

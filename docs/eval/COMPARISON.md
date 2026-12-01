@@ -32,7 +32,7 @@
 | 维度 | Xenon | Aider | Claude Code | OpenCode | Crush |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | **MCP 协议** | ✅ stdio + HTTP/SSE（含 `endpoint` 发现、按 JSON-RPC id 关联、断线重连；Streamable HTTP 未实现） | ❌ | ✅ 一等公民 | ✅ | ✅ stdio/http/sse |
-| **作为 MCP server** | ✅ `xenon mcp-serve`：任务 / 证据 / 审计三个工具，只读 fail-closed | ❌ | ❌ | ❌ | ❌ |
+| **作为 MCP server** | ✅ `xenon mcp-serve`：任务 + 四个核对工具（verify / evidence / blocking_reason / audit），只读 fail-closed | ❌ | ❌ | ❌ | ❌ |
 | **多模型路由** | ✅ 12 家厂商 | ✅ ~10 | ❌ Claude only | ✅ 50+ | ✅ 18+ |
 | **可验证执行** | ✅ **账本 + claim 绑定 + 失败即债务** | ❌ 只给 diff | ⚠️ 权限提示，无账本 | ❌ | ❌ |
 | **多阶段配置** | ✅ 6 个 loop profile（同一个循环，参数不同；`react` 只是 `direct` 的别名） | ❌ | ❌ | ❌ | ⚠️ 可 mid-session 换 LLM |
@@ -61,7 +61,8 @@
 **Xenon 优势**：stdio 传输完整，且带 B11 修复的墙钟超时（v0.2.0 `bf6e83a` 修复），子进程挂死不会拖死整个 agent；HTTP/SSE 有完整握手与 id 关联（#427），但 Streamable HTTP 仍未实现。
 **Xenon 劣势**：和 Claude Code 相比，MCP server **不自动重启**——子进程挂掉需要 `/mcp add` 重新添加。这是已知后续项（不是技术不能，是优先级让位给 #19 等 v0.3.0 重写）。
 **方向相反的一侧**：Xenon 自己也能起成 MCP server（`xenon mcp-serve`），把
-任务 / 证据 / 审计三个工具交给其他 Agent 调用；默认只读、失败关闭，见 [MCP_SERVER](../reference/MCP_SERVER.md)。
+任务 + 四个核对工具（`verify` / `evidence` / `blocking_reason` / `audit`）交给其他 Agent 调用；
+默认只读、失败关闭，见 [MCP_SERVER](../reference/MCP_SERVER.md)。
 
 ### 2. 多模型路由
 

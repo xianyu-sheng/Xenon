@@ -215,7 +215,8 @@ xenon/
 ├── sandbox/     沙箱 seam：只读模式 · 命令白名单（链感知）· backends（process/docker/wsl）
 ├── memory/      记忆：user / project-local / project-shared / session 四作用域
 ├── mcp/         MCP：客户端（stdio 传输 · registry · 工具注入）· server
-│                （stdio JSON-RPC，对外提供 任务/证据/审计 三个工具）
+│                （stdio JSON-RPC：任务 + 四个核对工具 verify / evidence /
+│                 blocking_reason / audit）
 └── utils/       llm_client（传输/续写）· llm_transport · llm_usage · redact（脱敏）·
                  errors（统一错误信封）· credentials_io（加密凭证）· project_root ·
                  github_auth · atomic_write · code_index

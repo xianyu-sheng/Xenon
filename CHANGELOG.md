@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+### docs(contributing)：一张「改动该落在哪」的地图，顺带修掉 MCP 工具数字漂移
+
+[#292](https://github.com/xianyu-sheng/Xenon/issues/292) 说的是「kernel vs legacy」，但这个二分
+**已经过时了**：`xenon/engine/` 并不是冻结的旧代码，它今天还在承载工具执行层
+（`xenon/catalog/gateway.py` 就在 import 它）；真正退役的是七个推理引擎、`TurnGate` 与
+`HollowDetector`。按旧二分写地图，会把新人送到「清理 engine/」这条错路上去。所以写的是现在的事实：
+
+- `CONTRIBUTING.md` 新增「先弄清改动该落在哪」：一句话定位、九行「我要改的是 → 落在 → 由什么守住」、
+  三个扩展点（`ToolSpec` / `Strategy` / `Policy`，不是第四个引擎）、可复制的自检命令、
+  证据与覆盖率的四条红线、三个可认领任务（#461 / #462 / #464）；
+- 补上了三个入口：`README.md`、`README.zh-CN.md`、`docs/README.md` 都能走到它——之前**没有任何入口**
+  指向 `CONTRIBUTING.md`，一份没人能找到的贡献指南等于不存在；
+- `scripts/check_docs_refs.py` 把 `CONTRIBUTING.md` 纳入扫描：地图点到不存在的模块会直接红。
+
+顺手修掉一处**数字漂移**：MCP 工具面在 #470 已经收口到五个（任务 + `verify` / `evidence` /
+`blocking_reason` / `audit`），但 ARCHITECTURE（中英）、COMPARISON、`MCP_SERVER` 排错表、两个 README
+还写着「三个工具」。§8 那条 2026-11-12 的验收记录保持原样，只加了一句「那是当时的数量」。
+
 ### feat(integrations)：`dsh-plugin-xenon` + 插件市场索引，和「先接 Pi」的实测
 
 **接 Pi（已实测）**：一条命令，Pi 直接看到 5 个工具。

@@ -104,7 +104,7 @@ claude mcp remove xenon -s local
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | `✘ Failed to connect` | 命令路径不对 / `xenon` 不在 PATH | 用绝对路径重注册；先手动跑一次 `xenon mcp-serve ...` 看是否有输出 |
-| 连上了但看不到工具 | 会话启动早于注册 | 重开会话；确认 `tools/list` 返回三个工具 |
+| 连上了但看不到工具 | 会话启动早于注册 | 重开会话；确认 `tools/list` 返回五个工具（任务 + 四个核对） |
 | `tools/call` 返回 permission 错误 | 服务器上限是 `read-only`，而任务需要写入/命令 | 以 `--permission auto-edit` 重启服务器，或在只读任务里换一种问法 |
 | 调用一直不返回 | 长任务受客户端超时约束 | 缩小任务、拆分调用；`xenon_run_task` 是同步的 |
 | 审计结果大量 `out_of_scope` | 声明落在 workspace 之外或没有 VCS | 让 `--workspace` 覆盖被审计的工作区，并在有 git 历史的仓库里审计 |
@@ -139,7 +139,7 @@ JSON-RPC 2.0，stdio，每行一个 JSON 对象。stdout **只**承载协议消�
 节点验收（真实 stdio，模型为配置中的 DeepSeek 端点）：
 
 - `initialize` 协商到 `2025-06-18`，`serverInfo = {name: xenon, version: 1.1.1}`；
-- `tools/list` 返回三个工具；
+- `tools/list` 返回三个工具（那是当时的数量；工具面现在已收口到五个，见 §3）；
 - `xenon_run_task("只回复两个字：可以")` → `phase=finalized`，`accepted=true`，
   `evidence=unverified`（纯回答没有可核对的声明，这是预期标签），12.3s，返回账本路径；
 - `xenon_evidence` 读取真实账本 → `finalized / verified`；

@@ -204,7 +204,8 @@ xenon/
 ├── sandbox/     Sandbox seam: read-only mode · command allowlist (chain-aware) · backends (process/docker/wsl)
 ├── memory/      Memory: user / project-local / project-shared / session (4 scopes)
 ├── mcp/         MCP: client (stdio transport · registry · tool injection) · server
-│                (stdio JSON-RPC exposing task / evidence / audit tools)
+│                (stdio JSON-RPC: one task tool plus four check tools —
+│                 verify / evidence / blocking_reason / audit)
 └── utils/       llm_client (transport / continuation) · llm_transport · llm_usage ·
                  redact · errors (one error envelope) · credentials_io · project_root ·
                  github_auth · atomic_write · code_index

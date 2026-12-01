@@ -150,12 +150,14 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission read-only
 ```
 
-三个工具：
+五个工具：一个跑任务，四个回答「算不算数」。
 
 | 工具 | 作用 |
 |---|---|
 | `xenon_run_task` | 在工作区跑一轮内核任务，返回账本指针与证据标签 |
+| `xenon_verify` | 事中：我改了这几个文件——算数吗？（逐条 `matched` / `contradicted` / `out_of_scope`，外加改了却没声称的） |
 | `xenon_evidence` | 读一份账本，给出 phase / 证据 / claim↔receipt / 实际调用 |
+| `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么（最多 5 条决定性事实） |
 | `xenon_audit` | 审计另一个 Agent 的 transcript，区分「冲突」与「无法核验」 |
 
 默认 **read-only 且 fail-closed**：没有交互式审批通道时，需要授权的调用直接失败并说明原因，不会挂起。
@@ -307,6 +309,7 @@ Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs
 | 组件矩阵（真实任务 + 每场景账本） | [component-matrix](docs/evidence/component-matrix/) |
 | 面板设计（端点和安全模型） | [dashboard](docs/design/dashboard.md) |
 | 更新日志 | [CHANGELOG](CHANGELOG.md) |
+| 参与贡献（改动落在哪、可认领任务） | [CONTRIBUTING](CONTRIBUTING.md) |
 
 ## 诚实边界
 
