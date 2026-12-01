@@ -1,6 +1,7 @@
 # Xenon 作为 MCP server — 操作手册
 
-`xenon mcp-serve` 通过 stdio 暴露三个工具，让其他 Agent（Claude Code、Codex 等）
+`xenon mcp-serve` 通过 stdio 暴露四个**核对类**工具（外加一个可选的"把活交给 Xenon"），
+让其他 Agent（Claude Code、Codex、DeepSeek Harness 等）
 在不放弃证据链的前提下调用 Xenon。
 
 它和 `xenon mcp`（管理 Xenon 自己的 MCP **客户端**）是两件事：前者是 Xenon 提供能力，
@@ -36,11 +37,22 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 
 ## 3. 工具
 
-| 工具 | 做什么 | 返回 |
+一句话分工：**它决定做什么，Xenon 回答「算不算数」。**
+
+| 工具 | 什么时候用 | 返回 |
 |---|---|---|
-| `xenon_run_task` | 在工作区跑一轮内核任务 | `task_id` / `phase` / `accepted` / `evidence` / `answer` / `debt` / `ledger` |
-| `xenon_evidence` | 读一份账本并生成报告 | phase、evidence、claims↔receipts、实际运行的调用、完整性 |
-| `xenon_audit` | 审计另一个 Agent 的 transcript | claims / contradictions / out_of_scope / gaps |
+| `xenon_verify` | **事中**：我改了这几个文件 / 跑了这条命令——算数吗？ | 逐条 `matched` / `contradicted` / `out_of_scope`，外加 `unclaimed_changes`（改了却没声称的） |
+| `xenon_evidence` | 读一份账本，把这一轮发生过什么读回来 | phase、evidence、claims↔receipts、实际运行的调用、完整性 |
+| `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么 | 结论 + 最多 5 条决定性事实 + `next_step`（与 `xenon replay --why` 同源） |
+| `xenon_audit` | **事后**：审计另一个 Agent 的会话日志 | claims / contradictions / out_of_scope / gaps |
+| `xenon_run_task` | 可选：把整个任务交给 Xenon 自己跑 | `task_id` / `phase` / `accepted` / `evidence` / `answer` / `debt` / `ledger` |
+
+`xenon_verify` 的边界（写在返回里，不写在文档里让人猜）：
+
+- 声明在工作区外 → `out_of_scope`，**不是** `contradicted`（"我核不了" ≠ "你撒谎了"）；
+- 没有 VCS → 全部 `unverifiable` 并说明原因；
+- 不传 `base` → 只比较未提交改动，返回里会带一条 note 提醒「已提交的改动会漏掉」；
+- 命令只**原样回显**在 `commands_not_verified` 里：一份对话记录没有对应回执，不构成证据。
 
 每个 `xenon_run_task` 都经过内核、都写 append-only 账本；返回的 `ledger` 可直接交给
 `xenon_evidence` 或 `xenon report`。MCP 不会被当成绕过验证的通道。

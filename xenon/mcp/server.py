@@ -5,9 +5,11 @@ become a way around that: every task runs through the same kernel, leaves the
 same append-only ledger, and reports the same evidence labels a human would
 see.  The server is deliberately small:
 
-* ``xenon_run_task``  — run one task, return ledger + evidence;
-* ``xenon_evidence``  — read a ledger back as claims/receipts;
-* ``xenon_audit``     — audit another agent's transcript against a workspace.
+* ``xenon_verify``          — "I claim these changes; are they real?" (in flight)
+* ``xenon_evidence``        — read a ledger back as claims/receipts;
+* ``xenon_blocking_reason`` — why a run did not deliver, and what to do next;
+* ``xenon_audit``           — audit another agent's transcript against a workspace;
+* ``xenon_run_task``        — hand the whole task to Xenon (opt-in, not the point).
 
 Transport is JSON-RPC 2.0 over stdio, one JSON object per line.  stdout carries
 protocol traffic only; every diagnostic goes to stderr.
@@ -100,6 +102,66 @@ TOOLS: tuple[dict[str, Any], ...] = (
         },
     },
     {
+        "name": "xenon_verify",
+        "description": (
+            "Check claims against the workspace and answer per claim: matched / "
+            "contradicted / out_of_scope. This is the point of the server — a "
+            "harness states what it says it did, and Xenon answers with facts it "
+            "probed itself. Claims outside the workspace are out_of_scope, never "
+            "contradicted; with no VCS every claim is unverifiable, and it says so."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workspace": {
+                    "type": "string",
+                    "description": (
+                        "Workspace root. Must stay inside the server's workspace "
+                        "unless it was started with --allow-any-workspace."
+                    ),
+                },
+                "claims": {
+                    "type": "array",
+                    "description": "What the caller says it did.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {
+                                "type": "string",
+                                "enum": ["file_created", "file_changed"],
+                                "description": "Omitted means file_changed.",
+                            },
+                            "target": {
+                                "type": "string",
+                                "description": "Path, absolute or workspace-relative.",
+                            },
+                        },
+                        "required": ["target"],
+                        "additionalProperties": False,
+                    },
+                },
+                "commands": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Commands the caller says it ran. Reported back verbatim "
+                        "and NOT verified: a transcript has no receipt for them."
+                    ),
+                },
+                "base": {
+                    "type": "string",
+                    "description": (
+                        "Git commit the work started from. Without it the check "
+                        "compares against uncommitted changes only, which misses "
+                        "work the caller committed itself."
+                    ),
+                },
+            },
+            "required": ["claims"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "xenon_evidence",
         "description": (
             "Read a Xenon ledger and return its report: phase, evidence status, "
@@ -111,6 +173,27 @@ TOOLS: tuple[dict[str, Any], ...] = (
                 "ledger": {
                     "type": "string",
                     "description": "Path to the ledger .jsonl returned by xenon_run_task.",
+                }
+            },
+            "required": ["ledger"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "xenon_blocking_reason",
+        "description": (
+            "Read a finished ledger and answer 'why was this not delivered?' — "
+            "conclusion first, then at most five decisive facts (a refused "
+            "capability, a failed or interrupted call, a violated verdict, an "
+            "unpaid debt) and one next step. Reads only the ledger: no model, no "
+            "workspace, no clock."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ledger": {
+                    "type": "string",
+                    "description": "Path to the ledger .jsonl.",
                 }
             },
             "required": ["ledger"],
@@ -150,6 +233,15 @@ TOOLS: tuple[dict[str, Any], ...] = (
         },
     },
 )
+
+
+#: What each verdict means, in one sentence a caller can act on.
+_VERDICT_SENTENCE = {
+    "verified": "Every claim matched the workspace.",
+    "contradicted": "At least one claim is checkable and the workspace shows no such change.",
+    "partial": "Some claims matched; others could not be checked or were not claimed.",
+    "unverified": "Nothing could be checked (no VCS, or every claim is outside the workspace).",
+}
 
 
 class ToolError(Exception):
@@ -286,10 +378,14 @@ class McpServer:
     # ── tools ───────────────────────────────────────────────────────
 
     def dispatch(self, name: str, arguments: Mapping[str, Any]) -> str:
+        if name == "xenon_verify":
+            return self._verify(arguments)
         if name == "xenon_run_task":
             return self._run_task(arguments)
         if name == "xenon_evidence":
             return self._evidence(arguments)
+        if name == "xenon_blocking_reason":
+            return self._blocking_reason(arguments)
         if name == "xenon_audit":
             return self._audit(arguments)
         raise ToolError(f"unknown tool: {name}")
@@ -386,6 +482,100 @@ class McpServer:
             ],
         }
         return json.dumps(payload, ensure_ascii=False, indent=2)
+
+    def _verify(self, arguments: Mapping[str, Any]) -> str:
+        """Answer per claim: matched / contradicted / out_of_scope.
+
+        Claims come from the caller, the facts come from Xenon's own probe —
+        that separation is the whole product, so nothing here may be taken
+        from the caller's word.
+        """
+
+        raw_claims = arguments.get("claims")
+        if not isinstance(raw_claims, list) or not raw_claims:
+            raise ToolError("claims must be a non-empty array")
+        workspace = self._workspace_for(arguments.get("workspace"))
+
+        from xenon.external import ClaimBuilder, ClaimedCommand, compare_claims
+
+        builder = ClaimBuilder(workspace)
+        for index, item in enumerate(raw_claims):
+            if not isinstance(item, Mapping):
+                raise ToolError(f"claims[{index}] must be an object")
+            target = str(item.get("target") or "").strip()
+            if not target:
+                raise ToolError(f"claims[{index}].target is required")
+            kind = str(item.get("kind") or "file_changed").strip()
+            if kind not in {"file_created", "file_changed"}:
+                raise ToolError(
+                    f"claims[{index}].kind must be file_created or file_changed"
+                )
+            builder.change(
+                target,
+                created=kind == "file_created",
+                tool=f"mcp:{kind}",
+            )
+        claims, _ = builder.result()
+        raw_commands = arguments.get("commands")
+        commands = (
+            tuple(
+                ClaimedCommand(command=str(item), tool="mcp:command")
+                for item in raw_commands
+                if str(item).strip()
+            )
+            if isinstance(raw_commands, list)
+            else ()
+        )
+
+        result = compare_claims(
+            claims,
+            workspace=workspace,
+            commands=commands,
+            base=str(arguments.get("base") or "") or None,
+            agent="mcp-caller",
+            session="verify",
+        )
+        status = result.evidence_status
+        payload = {
+            "verdict": status,
+            "answer": _VERDICT_SENTENCE.get(status, status),
+            "workspace": result.workspace,
+            "base": result.base,
+            "head": result.head,
+            "claims": [
+                {
+                    "path": item.path,
+                    "kind": str(getattr(item.kind, "value", item.kind)),
+                    "verdict": (
+                        "matched"
+                        if finding.verified
+                        else ("out_of_scope" if not finding.verifiable else "contradicted")
+                    ),
+                    "reason": finding.detail,
+                }
+                for item, finding in zip(claims, result.findings, strict=False)
+            ],
+            "commands_not_verified": [command.command for command in commands],
+            "unclaimed_changes": list(result.unclaimed_paths),
+            "notes": list(result.notes),
+        }
+        return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+
+    def _blocking_reason(self, arguments: Mapping[str, Any]) -> str:
+        raw = str(arguments.get("ledger") or "").strip()
+        if not raw:
+            raise ToolError("ledger is required")
+        path = Path(raw).expanduser()
+        if not path.is_file():
+            raise ToolError(f"ledger not found: {path}")
+
+        from xenon.ledger.store import Ledger
+        from xenon.replay import why
+
+        events = list(Ledger(path, path.stem).read())
+        if not events:
+            raise ToolError(f"ledger is empty: {path}")
+        return json.dumps(why(events), ensure_ascii=False, indent=2, default=str)
 
     def _evidence(self, arguments: Mapping[str, Any]) -> str:
         raw = str(arguments.get("ledger") or "").strip()

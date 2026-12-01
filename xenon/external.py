@@ -29,7 +29,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping, Protocol
+from typing import Any, Iterable, Iterator, Mapping, Protocol, Sequence
 
 from xenon.kernel.contracts import PropositionKind
 
@@ -834,6 +834,10 @@ def _first_timestamp(transcript: Path) -> float | None:
 
 
 def _baseline_for(transcript: Path, probe: Any) -> str:
+    return _baseline_for_started(_first_timestamp(transcript), probe)
+
+
+def _baseline_for_started(started: float | None, probe: Any) -> str:
     """The commit the session started from, or "" when it cannot be told.
 
     Guessing wrong here is not cosmetic: a base newer than the session hides
@@ -842,7 +846,6 @@ def _baseline_for(transcript: Path, probe: Any) -> str:
     an unreadable history leaves the base empty rather than inventing one.
     """
 
-    started = _first_timestamp(transcript)
     if started is None:
         return ""
     lookup = getattr(probe, "commit_before", None)
@@ -889,30 +892,69 @@ def audit(
     commands: tuple[ClaimedCommand, ...] = ()
     if adapter is not None:
         claims, commands = adapter.read(transcript, workspace=workspace)
-    result = ExternalAudit(
+    result = compare_claims(
+        claims,
+        workspace=workspace,
+        commands=commands,
+        probe=probe,
+        base=base,
         agent=adapter.name if adapter is not None else (agent or "unknown"),
-        workspace=str(workspace),
         session=transcript.stem,
-        claimed_changes=claims,
-        claimed_commands=commands,
+        started=_first_timestamp(transcript),
+        unrecognised=adapter is None,
     )
     if adapter is None:
         result.notes.append(
             "无法识别这份对话记录的格式（没有匹配的适配器），未解析任何声称；"
             "如确知来源，可用 --agent 指定解析器。"
         )
+    return result
+
+
+def compare_claims(
+    claims: Sequence[ClaimedChange],
+    *,
+    workspace: Path,
+    commands: Sequence[ClaimedCommand] = (),
+    probe: Any | None = None,
+    base: str | None = None,
+    agent: str = "unknown",
+    session: str = "",
+    started: float | None = None,
+    unrecognised: bool = False,
+) -> ExternalAudit:
+    """Compare claims against the worktree — the one implementation of it.
+
+    ``audit`` reads a transcript and calls this; ``xenon_verify`` (MCP) takes
+    claims from the caller and calls the same thing.  Two entry points, one
+    judgement: a second copy of this logic is how "out_of_scope" quietly turns
+    into "contradicted" in one path and not the other.
+    """
+
+    workspace = workspace.resolve()
+    result = ExternalAudit(
+        agent=agent,
+        workspace=str(workspace),
+        session=session,
+        claimed_changes=tuple(claims),
+        claimed_commands=tuple(commands),
+    )
 
     if probe is None:
         from xenon.catalog.worktree import GitWorktreeProbe
 
         probe = GitWorktreeProbe(workspace)
 
-    resolved_base = base or _baseline_for(transcript, probe)
+    resolved_base = base or _baseline_for_started(started, probe)
     if resolved_base:
         result.base = resolved_base
         changed = probe.changed_since(resolved_base)
     else:
         changed = probe.probe()
+        result.notes.append(
+            "没有基线：只比较了未提交改动。若这些改动已经提交，这份结论会漏掉它们——"
+            "传入起始 commit 再核一次。"
+        )
     if changed is None:
         # No VCS, or git refused.  Every claim stays unproven — and saying so
         # is the honest answer, not a reason to fall back to trusting the log.
@@ -934,7 +976,7 @@ def audit(
     dirty = {_normalized(path): path for path in changed}
     result.dirty_paths = tuple(changed)
     result.head = _head_of(probe)
-    if adapter is None:
+    if unrecognised:
         # The worktree facts are real, but nothing can be compared against
         # them: no claim was parsed.  Listing every dirty path as "unclaimed"
         # would read as an accusation against a log we could not read at all.
