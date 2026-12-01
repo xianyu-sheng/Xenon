@@ -370,3 +370,40 @@ def test_malformed_payloads_are_ignored_not_crashed() -> None:
 
     assert [fact["kind"] for fact in facts] == ["user_approval"]
     assert "denied by user" in facts[0]["text"]
+
+
+def test_a_delivered_run_does_not_list_resolved_hiccups() -> None:
+    """A debt that was paid, or a verdict that was repaired, did not decide the
+    outcome — a run that delivered proves it.  Listing them under 决定性事实
+    made a healthy run look broken (seen on a real delivery)."""
+
+    ledger = _ledger()
+    _append(ledger, EventKind.STEP_VERDICT, obligation_id="e4", status="violated", reason="no changed file fact")
+    _append(ledger, EventKind.DEBT_OPENED, obligation_id="e4", reason="no changed file fact")
+    _append(ledger, EventKind.DEBT_CLOSED, obligation_id="e4")
+    _append(
+        ledger,
+        EventKind.DELIVERED,
+        claims=[{"claim_id": "c1", "kind": "file_changed", "target": "a.py"}],
+        verdicts=[{"obligation_id": "c1", "status": "satisfied", "stage": "v2"}],
+        finalize={"commit": "abc", "verified_paths": ["a.py"]},
+    )
+    _append(ledger, EventKind.FINALIZED, commit="abc", evidence_status="verified")
+
+    data = why(ledger.read())
+
+    assert data["delivered"] is True
+    assert data["facts"] == []
+    assert "决定性事实 无" in render_why(data)
+    assert "1/1 条声明有回执" in render_why(data)
+
+
+def test_an_open_debt_still_shows_on_a_blocked_run() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.DEBT_OPENED, obligation_id="e1", reason="no test run")
+    _append(ledger, EventKind.DEBT_OPENED, obligation_id="e2", reason="already paid")
+    _append(ledger, EventKind.DEBT_CLOSED, obligation_id="e2")
+
+    facts = why(ledger.read())["facts"]
+
+    assert [fact["text"] for fact in facts] == ["e1: no test run"]
