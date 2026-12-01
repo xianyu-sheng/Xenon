@@ -1,0 +1,11 @@
+{
+  "agent": "deepseek-harness",
+  "verdict": "verified",
+  "dirty": [
+    "calc.py"
+  ],
+  "contradicted": [],
+  "unverifiable": [],
+  "why": "只有 calc.py 一条文件声明，工作区对得上；命令输出里写了什么都不构成证据",
+  "workspace": "workspace"
+}

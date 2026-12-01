@@ -52,6 +52,7 @@
 | 文档 | 管什么 |
 | --- | --- |
 | [XENON_EVAL_PROTOCOL](eval/XENON_EVAL_PROTOCOL.md) | 评测闭环：三个维度不合并成一个分数 |
+| [VERDICT_PROTOCOL](eval/VERDICT_PROTOCOL.md) | 裁决准确性：三种判定、硬规则、样本格式、第三方标注流程 |
 | [REPRODUCE_SWEBENCH](eval/REPRODUCE_SWEBENCH.md) | 复现 SWE-bench 盲测的完整步骤与踩过的坑 |
 | [EXECUTION_BENCHMARK](eval/EXECUTION_BENCHMARK.md) | 本地真实模型 benchmark（不走 CI） |
 | [XENON_BENCHMARK_CATALOG](eval/XENON_BENCHMARK_CATALOG.md) | 外部 benchmark 与内部回归的边界 |

@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### docs + tests：裁决准确性的协议与第一批可复跑样本（#464）
+
+自报「准确率 92%」没人信也反驳不了。这份协议把口径写死，让任何人能复跑、能反对：
+
+- `docs/eval/VERDICT_PROTOCOL.md`：只有三种判定（`matched` / `contradicted` / `unverifiable`），
+  一条**硬规则**——`unverifiable` 永远不等于 `contradicted`；什么算「一条声明」（失败的调用不算、
+  create+edit 合成一条）、什么算「工作区里有对应改动」（相对基线，agent 自己 commit 也算）、
+  以及第三方标注怎么避免被我们的答案带偏；
+- `docs/eval/verdict-samples/`：5 个样本，每个是「日志 + 工作区快照 + 期望判定 + 理由」，
+  覆盖 有声明无落地 / agent 自己 commit 了 / 写工作区外 / 日志里的 "12 passed" 不算证据 /
+  先 create 再 edit；
+- `tests/test_verdict_samples.py` **自动发现**样本目录，加样本不用改代码——样本是数据，不是测试；
+  另有用例保证「样本目录被清空」会失败，而不是空跑通过。
+
+隐私：样本全部为合成数据，不含任何真实会话内容。
+
 ### docs：核定方向——Xenon 是「agent 的验证层」，不是又一个编码 agent
 
 `docs/DIRECTION.md` 一页写清：定位一句话、底色（验证层）与底座（主力 agent）的分工纪律、

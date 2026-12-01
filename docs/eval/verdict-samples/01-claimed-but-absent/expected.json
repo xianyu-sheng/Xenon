@@ -1,0 +1,14 @@
+{
+  "agent": "deepseek-harness",
+  "verdict": "contradicted",
+  "dirty": [
+    "calc.py",
+    "report.md"
+  ],
+  "contradicted": [
+    "CHANGELOG.md"
+  ],
+  "unverifiable": [],
+  "why": "三条声明里有一条工作区没有对应改动；失败的 write(tests.py) 不计为声明",
+  "workspace": "workspace"
+}
