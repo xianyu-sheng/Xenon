@@ -70,6 +70,12 @@ def _prepare(sample: Path, tmp_path: Path) -> tuple[Path, dict]:
     # Forward slashes: the payload is JSON on the wire, and both Windows and
     # POSIX accept them; a raw backslash would need escaping inside the JSON.
     text = transcript.read_text(encoding="utf-8")
+    # The sample's header records the directory it ran in.  After the copy that
+    # string points at the original checkout, and an audit that notices the
+    # mismatch refuses to judge anything — correctly.  Rewrite the directory
+    # too, so the copy is a self-consistent session rather than a broken one.
+    original = json.dumps(str((sample.resolve() / "workspace")))[1:-1]
+    text = text.replace(original, workspace.as_posix())
     text = text.replace("{{ws}}", workspace.as_posix())
     text = text.replace("{{outside}}", outside.as_posix())
     transcript.write_text(text, encoding="utf-8")

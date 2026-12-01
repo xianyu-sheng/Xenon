@@ -24,6 +24,7 @@ file being dirty proves an edit reached disk, never that the edit was right.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -105,6 +106,11 @@ class ExternalAudit:
     #: Paths the agent changed that no claim accounts for.  Not an accusation:
     #: a formatter, a build, or a prior session can dirty a worktree.
     unclaimed_paths: tuple[str, ...] = ()
+    #: The workspace the transcript says it ran in, when it says one.  A
+    #: transcript from another project compared against this one turns every
+    #: claim into a contradiction, which is the same false accusation as a
+    #: mis-detected format — one level up.
+    declared_workspace: str = ""
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -998,8 +1004,10 @@ def audit(
     claims: tuple[ClaimedChange, ...] = ()
     commands: tuple[ClaimedCommand, ...] = ()
     blind: dict[str, int] = {}
+    declared = ""
     if adapter is not None:
         claims, commands = adapter.read(transcript, workspace=workspace)
+        declared = _declared_workspace(transcript)
         spots = getattr(adapter, "blind_spots", None)
         if callable(spots):
             blind = dict(spots(transcript))
@@ -1014,6 +1022,7 @@ def audit(
         started=_first_timestamp(transcript),
         unrecognised=adapter is None,
         blind_calls=sum(blind.values()),
+        declared_workspace=declared,
     )
     if adapter is None:
         result.notes.append(
@@ -1029,6 +1038,67 @@ def audit(
     return result
 
 
+_DECLARED_CWD_KEYS = ("cwd", "workspace", "workspace_root")
+
+
+def _declared_workspace(transcript: Path) -> str:
+    """The directory the transcript says it ran in, if it says one.
+
+    Every supported format records it: Pi and DeepSeek Harness in the session
+    header, Claude Code on each record, Codex in ``session_meta.payload``.  It
+    is read defensively — a missing or non-string value is simply "not stated".
+
+    Placeholders are skipped: Codex fixtures sanitise the path to
+    ``<WORKSPACE>``, and treating that as a real directory would flag every
+    fixture as a mismatch.
+    """
+
+    try:
+        with transcript.open("r", encoding="utf-8", errors="replace") as stream:
+            for index, line in enumerate(stream):
+                if index >= 50:
+                    break
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                for candidate in _declared_cwd_candidates(record):
+                    if isinstance(candidate, str) and candidate.strip():
+                        text = candidate.strip()
+                        if "<" not in text and text not in (".", "/", "\\"):
+                            return text
+    except OSError:
+        return ""
+    return ""
+
+
+def _declared_cwd_candidates(record: Any) -> tuple[Any, ...]:
+    if not isinstance(record, Mapping):
+        return ()
+    out: list[Any] = []
+    for key in _DECLARED_CWD_KEYS:
+        if key in record:
+            out.append(record[key])
+    payload = record.get("payload")
+    if isinstance(payload, Mapping):
+        for key in _DECLARED_CWD_KEYS:
+            if key in payload:
+                out.append(payload[key])
+    return tuple(out)
+
+
+def _same_dir(declared: str, workspace: Path) -> bool:
+    """Compare two directories the way this OS does (case, separators, links)."""
+
+    try:
+        left_text = os.path.realpath(os.path.expanduser(declared))
+        left = os.path.normcase(os.path.abspath(left_text))
+        right = os.path.normcase(os.path.realpath(str(workspace)))
+    except (OSError, ValueError):
+        return False
+    return left == right
+
+
 def compare_claims(
     claims: Sequence[ClaimedChange],
     *,
@@ -1041,6 +1111,7 @@ def compare_claims(
     started: float | None = None,
     unrecognised: bool = False,
     blind_calls: int = 0,
+    declared_workspace: str = "",
 ) -> ExternalAudit:
     """Compare claims against the worktree — the one implementation of it.
 
@@ -1058,6 +1129,17 @@ def compare_claims(
         claimed_changes=tuple(claims),
         claimed_commands=tuple(commands),
     )
+    # The transcript names the directory it ran in.  If that is not the
+    # directory we are about to probe, every path in it is relative to
+    # somewhere else: comparing anyway manufactures contradictions.
+    mismatch = bool(declared_workspace) and not _same_dir(declared_workspace, workspace)
+    if mismatch:
+        result.declared_workspace = declared_workspace
+        result.notes.append(
+            f"日志声明它在 {declared_workspace} 里工作，而这次审计的是 {workspace}。"
+            "两者不同，声明里的相对路径指向另一个目录树，因此所有声明一律按「无法核验」处理——"
+            "把 --workspace 指向日志里的那个目录再核一次。"
+        )
 
     if probe is None:
         from xenon.catalog.worktree import GitWorktreeProbe
@@ -1104,6 +1186,24 @@ def compare_claims(
         # The worktree facts are real, but nothing can be compared against
         # them: no claim was parsed.  Listing every dirty path as "unclaimed"
         # would read as an accusation against a log we could not read at all.
+        return result
+
+    if mismatch:
+        # Probing the wrong tree judges nothing — not even a match.  A claim of
+        # `README.md` against an unrelated repository "matches" by coincidence,
+        # and that coincidence is no more evidence than the absences are proof.
+        result.findings = tuple(
+            Finding(
+                path=item.path,
+                verified=False,
+                detail=(
+                    f"日志声明的工作区是 {declared_workspace}，不是审计的这一个；"
+                    "路径对不上，任何一条都不判定"
+                ),
+                verifiable=False,
+            )
+            for item in claims
+        )
         return result
 
     removed = _removed_paths(commands, workspace)
@@ -1293,6 +1393,11 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
             ),
         },
         "limits": {
+            # Machine-readable, because "the comparison was against the wrong
+            # directory" is exactly the kind of thing a client must not have to
+            # parse out of a Chinese sentence.
+            "workspace_mismatch": bool(result.declared_workspace),
+            "declared_workspace": result.declared_workspace or None,
             "note": (
                 "外部 agent 的日志只提供声明；事实来自 Xenon 自己观测的工作区。"
                 "「工作区确有改动」证明改动落到了磁盘，不证明改动是否正确。"
@@ -1338,7 +1443,14 @@ def render_audit(result: ExternalAudit, *, comment: bool = False) -> str:
         f"**{_VERDICTS.get(result.evidence_status, result.evidence_status)}**",
         "",
         f"**工作区：** `{result.workspace}`"
-        + (f" · **基线：** `{result.base[:12]}`" if result.base else " · **基线：** 未确定"),
+        + (f" · **基线：** `{result.base[:12]}`" if result.base else " · **基线：** 未确定")
+        # A mismatch makes the whole comparison moot, so it goes above the
+        # counts: a reader who sees "30 files changed" first will believe it.
+        + (
+            "\n**⚠️ 日志说的是另一个目录：** `" + result.declared_workspace + "`"
+            if result.declared_workspace
+            else ""
+        ),
         f"**日志声明：** 改动 {len(result.claimed_changes)} 个文件 · "
         f"命令 {len(result.claimed_commands)} 条；声明只是声明，不是证据。",
         f"**工作区实测：** 相对基线变动 {len(result.dirty_paths)} 个文件"

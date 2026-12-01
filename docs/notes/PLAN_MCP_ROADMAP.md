@@ -37,17 +37,24 @@ Xenon 对外的 MCP 表面（5 个工具）是**产品**，不是副产品；但
 
 按「今天被卡住的顺序」排，不是按「好做」排。
 
-### A1 · 外部会话审计进 MCP（`xenon_audit` 够不着的东西）
+### A1 · 外部会话审计：能力早就在，说明书和判定都不对（已完成）
 
-- **观察**：今天的常态用法是 `xenon audit-external <pi日志>`——审**自己这场会话**。
-  而 MCP 里没有这个能力，只有 `xenon_audit`（审 kernel 账本）。想做常态审计，
-  就必须退回 shell，等于把「审计」这件事留在 MCP 之外。
-- **做什么**：`xenon_audit` 增加可选 `transcript`（会话日志路径）+ `base`。
-  给路径就审日志，不给就审账本——一个工具两种材料，而不是第六个工具。
-- **安全边界（必须同 PR 做）**：路径限制在 server workspace 内；只读；大小上限；
-  日志格式认不出时返回 `unrecognised` 而不是猜。
-- **验收**：用今天那份 Pi 日志从 MCP 侧跑一次，结论与 CLI 逐字一致（同一份证据文件里对照）。
-- **风险**：把「读任意文件」变成工具能力。所以边界先写，功能后写。
+- **前提被证伪**：我原以为「MCP 里没有外部会话审计，只有审账本的 `xenon_audit`」。
+  动手前实测：`xenon_audit` **本来就接受任意绝对路径的会话日志**，和 CLI 共用
+  `external.audit()`。也就是说这条计划的第一版是**基于我没去核实的一句话**写的。
+  （讽刺的地方：这正是 `xenon_audit` 存在的理由。）
+- **真正的问题有两个**：
+  1. **描述在撒谎**：`"Audit another agent's Claude Code transcript"` —— 早就支持四种格式
+     （claude-code / codex / deepseek-harness / pi），而且最常用的场景是**审自己**的会话。
+     一个模型读这张工具表，会以为它只能读 Claude Code。
+  2. **审错目录会把结论变成指控**：拿 35MB 的另一个项目日志配 `--workspace D:/Xenon` 跑，
+     得到 247 条声明：一部分「获佐证」（`README.md` 到处都有），其余「冲突」。
+     两个数字都是目录不对的产物。
+- **做了什么**：读日志头里声明的 `cwd`（Pi/DSH/Claude Code 在头部，Codex 在
+  `session_meta.payload`，占位符 `<WORKSPACE>` 跳过）；与审计目录不一致时**一条都不判**，
+  理由写进 `notes`，机读字段放在 `limits.workspace_mismatch` / `limits.declared_workspace`。
+- **验收**：同一份 35MB 日志 → `unverified`，0 条佐证、0 条冲突、247 条无法核验。
+- **教训**：**能力缺口要先实测再写进计划**。这条计划原本会让我去「新增」一个已有的功能。
 
 ### A2 · 返回体带机器可读的原因码
 
