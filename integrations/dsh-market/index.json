@@ -1,0 +1,75 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Xenon verification",
+    "zh": "Xenon 验证层"
+  },
+  "description": {
+    "en": "Adds Xenon's verification tools to DeepSeek Harness: xenon_verify answers 'are these claims real?' with facts Xenon probed itself, xenon_evidence reads a ledger back, xenon_blocking_reason says why a run did not deliver, and xenon_audit checks another agent's session log.",
+    "zh": "把 Xenon 的核对工具接进 DeepSeek Harness：xenon_verify 用自己探测到的事实回答「这些声明算不算数」，xenon_evidence 读回账本，xenon_blocking_reason 说清为什么没交付，xenon_audit 审计别的 agent 的会话日志。"
+  },
+  "metadata": {
+    "categories": {
+      "verification": {
+        "title": {
+          "en": "Verification",
+          "zh": "核对"
+        }
+      }
+    },
+    "labels": {
+      "evidence": {
+        "title": {
+          "en": "Evidence",
+          "zh": "证据"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-plugin-xenon",
+      "title": {
+        "en": "Xenon: verify claims",
+        "zh": "Xenon：核对声明"
+      },
+      "description": {
+        "en": "Four read-only MCP tools that answer 'does this count as done?' — claims outside the workspace come back as out_of_scope, never as a contradiction.",
+        "zh": "四个只读 MCP 工具，回答「这算不算做完」。工作区外的声明一律 out_of_scope，不会被判成撒谎。"
+      },
+      "author": "xianyu-sheng",
+      "homepage": "https://github.com/xianyu-sheng/Xenon",
+      "repository": {
+        "url": "https://github.com/xianyu-sheng/Xenon",
+        "directory": "integrations/dsh-plugin-xenon"
+      },
+      "metadata": {
+        "category": "verification",
+        "keywords": [
+          "xenon",
+          "verify",
+          "evidence",
+          "mcp"
+        ],
+        "labels": [
+          "evidence"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796109082,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xianyu-sheng/Xenon",
+            "commit": "03b9e63acdf85d2fdc3c4e430f691f647ada8ea4",
+            "path": "integrations/dsh-plugin-xenon"
+          },
+          "engines": {
+            "dsh": "*"
+          }
+        }
+      ]
+    }
+  ]
+}
