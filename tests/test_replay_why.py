@@ -505,3 +505,62 @@ def test_a_denied_approval_is_the_reason_not_the_question() -> None:
 
     assert data["reason"] == "审批未通过：verify requires approval"
     assert [fact["kind"] for fact in data["facts"]] == ["user_approval"]
+
+
+def test_a_crashed_run_is_a_fact_and_carries_its_own_advice() -> None:
+    """Observed through MCP: the reason line named the provider error while
+    "决定性事实 无" sat right under it — so `facts` and `next_step` (the parts
+    a caller can act on) said nothing at all.
+    """
+
+    ledger = _ledger()
+    _append(ledger, EventKind.TASK_STARTED, objective="try it")
+    _append(
+        ledger,
+        EventKind.STATE_TRANSITION,
+        **{
+            "from": "thinking",
+            "to": "failed",
+            "reason": "strategy error (llm): Client error '402 Payment Required'",
+            "failure": {"kind": "llm", "code": "HTTPStatusError", "retryable": False},
+        },
+    )
+
+    data = why(ledger.read())
+
+    assert data["delivered"] is False
+    assert [fact["kind"] for fact in data["facts"]] == ["state_transition"]
+    assert "402" in data["facts"][0]["text"]
+    # The advice is the run-failure one (account problem, do not retry), not
+    # the tool-failure table's advice.
+    assert "额度" in data["next_step"]
+    assert "不可重试" in data["next_step"]
+
+
+def test_a_retryable_run_failure_says_it_can_be_retried() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.STATE_TRANSITION,
+        **{
+            "from": "thinking",
+            "to": "failed",
+            "reason": "strategy error (network): connection reset",
+            "failure": {"kind": "network", "retryable": True},
+        },
+    )
+
+    data = why(ledger.read())
+
+    assert "可以重试" in data["next_step"]
+
+
+def test_an_ordinary_phase_change_is_not_a_fact() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.STATE_TRANSITION,
+        **{"from": "intake", "to": "running", "reason": "intake complete"},
+    )
+
+    assert why(ledger.read())["facts"] == []

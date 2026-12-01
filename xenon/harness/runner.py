@@ -161,6 +161,22 @@ def _reconcile_interrupted_calls(ledger: Ledger) -> None:
         )
 
 
+def ledger_path_for(task_id: str, ledger_dir: str | Path | None = None) -> Path:
+    """Where this task's ledger goes.
+
+    One implementation, because a caller that reports a ledger path on failure
+    (the MCP server does) must compute the same path the runner writes — two
+    guesses would produce an error message pointing at a file nobody wrote.
+    """
+
+    directory = (
+        Path(ledger_dir).expanduser()
+        if ledger_dir is not None
+        else Path.home() / ".xenon" / "ledger"
+    )
+    return directory / f"{task_id}.jsonl"
+
+
 def _runtime_bundle(
     *,
     workspace: str | Path,
@@ -191,7 +207,9 @@ def _runtime_bundle(
         else Path.home() / ".xenon" / "ledger"
     )
     directory.mkdir(parents=True, exist_ok=True)
-    ledger_path = directory / f"{task_id}.jsonl"
+    ledger_path = ledger_path_for(task_id, ledger_dir)
+    # (`mkdir` above still owns creating the default directory before the
+    # first append; ``ledger_path_for`` only says where the file goes.)
     # Shared instance: the runtime and the child-lifecycle recorder must not
     # hold two cached chains for the same file (they would fork the seq).
     ledger = open_shared(ledger_path, task_id)
@@ -594,6 +612,7 @@ def write_result(result: TaskResult, stream: TextIO) -> None:
 __all__ = [
     "HarnessRun",
     "JsonlSink",
+    "ledger_path_for",
     "result_json",
     "resume_task",
     "run_plan",

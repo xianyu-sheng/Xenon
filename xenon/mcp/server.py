@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -471,11 +472,13 @@ class McpServer:
                 raise ToolError("max_steps must be between 1 and 100")
 
         from xenon.harness.llm import build_llm_loop_strategy, resolve_model_config
-        from xenon.harness.runner import run_task
+        from xenon.harness.runner import ledger_path_for, run_task
+        from xenon.kernel.failure_advice import advice_for_run_failure
         from xenon.kernel.policies import PermissionMode
         from xenon.kernel.strategies import DEFAULT_PROFILE
         from xenon.repl.system_config import get_config
         from xenon.sandbox.backends import build_runtime, spec_from_config
+        from xenon.utils.errors import envelope
 
         try:
             model_config = resolve_model_config(self.models or None)
@@ -488,17 +491,43 @@ class McpServer:
         tool_runtime = build_runtime(
             str(workspace), spec_from_config(get_config().sandbox)
         )
+        # Own the task id, so the ledger path is known *before* the run: a run
+        # that dies mid-flight still has a record, and the caller has to be able
+        # to name it.  Otherwise a provider error reaches the caller as a raw
+        # provider string with no way to find the evidence of what happened.
+        task_id = f"mcp-{uuid.uuid4().hex[:8]}"
         kwargs: dict[str, Any] = {
             "strategy": build_llm_loop_strategy(model_config, DEFAULT_PROFILE),
             "workspace": str(workspace),
             "ledger_dir": self.ledger_dir,
+            "task_id": task_id,
             "permission": PermissionMode(permission),
             "max_steps": max_steps if max_steps is not None else 20,
             "constraints": (f"model:{model_config.model_id}",),
             "sink": None,
             "tool_runtime": tool_runtime,
         }
-        run = run_task(objective, **kwargs)
+        try:
+            run = run_task(objective, **kwargs)
+        except Exception as exc:  # noqa: BLE001 — the caller needs the record
+            failure = envelope(exc)
+            return json.dumps(
+                {
+                    "task_id": task_id,
+                    "phase": "failed",
+                    "accepted": False,
+                    "evidence": "unverified",
+                    "error": failure.to_dict(),
+                    "ledger": str(ledger_path_for(task_id, self.ledger_dir)),
+                    # Same sentence `why()` would print for this ledger: one
+                    # advice implementation, two readers (a live caller and a
+                    # later `xenon_blocking_reason`).
+                    "next_step": advice_for_run_failure(failure.to_dict()),
+                },
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            )
         result = run.result
         payload = {
             "task_id": result.task_id,
