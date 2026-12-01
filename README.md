@@ -135,6 +135,26 @@ Xenon targets a different question — **what entitles it to say "done"**:
 
 One line: **Claude Code makes you faster; Xenon tries to make "done" checkable.**
 
+### And it can audit the other agents
+
+The same split works on someone else's session. Point Xenon at a Claude Code,
+Codex or DeepSeek Harness log and it separates **what the log claims** from
+**what the worktree shows**:
+
+```
+$ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspace ~/repo
+**❌ 声明与工作区冲突**
+**日志声明：** 改动 3 个文件 · 命令 1 条；声明只是声明，不是证据。
+**工作区实测：** 相对基线变动 2 个文件
+## 与工作区冲突（1）
+- `CHANGELOG.md` — 日志声称改过，工作区没有对应改动
+```
+
+A new agent is an adapter — one record reader plus a tool-semantics table — not
+a new pipeline; the contract is pinned by a test that runs every adapter. Where
+this is heading, and what it deliberately does not do, is in
+[DIRECTION](docs/DIRECTION.md).
+
 > This is a **research beta**: mechanisms are in place and exercised on a limited set of real tasks (`docs/evidence/`), but the kernel path has not been re-benchmarked. Do not run it in production.
 
 ## Quick start
@@ -244,6 +264,7 @@ TaskSpec
 
 ## Documentation
 
+- [Direction (定位与不做清单)](docs/DIRECTION.md) · [Roadmap 1.2](docs/ROADMAP_1.2.md)
 - [Operation guide (English quick start)](docs/GUIDE.md) · [完整手册](docs/OPERATION_GUIDE.md)
 - [Architecture](docs/ARCHITECTURE.en.md) · [ADR 0001](docs/adr/0001-single-loop-kernel.md)
 - [Harness](docs/reference/HARNESS.md) · [MCP server](docs/reference/MCP_SERVER.md) · [External audit](docs/reference/EXTERNAL_AUDIT.md)

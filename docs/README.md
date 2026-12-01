@@ -16,6 +16,7 @@
 
 | 想做什么 | 读这个 |
 | --- | --- |
+| **这份文档要往哪走、不做什么** | [DIRECTION](DIRECTION.md)（定位、三个接缝、6 个月反证条件、不做清单） |
 | **装上并用起来** | [GUIDE](GUIDE.md)（英文快速上手）· [OPERATION_GUIDE](OPERATION_GUIDE.md)（中文操作手册） |
 | **看懂内核** | [ARCHITECTURE](ARCHITECTURE.md)（[English](ARCHITECTURE.en.md)）· [ADR 0001 单一循环内核](adr/0001-single-loop-kernel.md) |
 | **安全边界在哪** | [THREAT_MODEL](THREAT_MODEL.md)（工具输出当数据、沙箱后端、敏感路径三消费者） |

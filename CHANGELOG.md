@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+### docs：核定方向——Xenon 是「agent 的验证层」，不是又一个编码 agent
+
+`docs/DIRECTION.md` 一页写清：定位一句话、底色（验证层）与底座（主力 agent）的分工纪律、
+三个接缝（事后审计**已通** / 事中裁决 `mcp-serve` / 原生插件**不承诺**）、
+6 个月的三件产出、以及**反证条件**——看到哪一条就该改方向而不是加班。
+
+配套改动：
+
+- README 在「与 Claude Code 的差别」之后加了一节 **And it can audit the other agents**，
+  用一条 `xenon audit-external` 的真实形态说明「日志声明 vs 工作区实测」；
+- 边界写死：**它们管关笼子，我们管算账**（DeepSeek Harness 有 `workspace-write` + Windows ACL
+  沙箱 + 审批策略，比 Xenon 的 `process` 后端成熟，不重叠、不竞争）；
+- 隐私纪律写进方向文档：外部会话只在本机读；报告只出路径与计数，不出正文与命令原文；
+  对外发布只用合成 / 贡献者自愿提交 / 公开仓库任务三类样本，**不做脱敏真实日志**。
+
 ### feat(replay)：`xenon replay --why` —— 一条命令回答「为什么没交付」（#456）
 
 以前要回答这个问题得翻 jsonl。现在：
