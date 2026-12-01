@@ -81,6 +81,12 @@ class Finding:
     #: audited workspace, or there was no VCS to read.  An uncheckable claim is
     #: not a refuted one; conflating them turns "I cannot tell" into "you lied".
     verifiable: bool = True
+    #: True when the session's own commands removed the path later.  A scratch
+    #: file written and then cleaned up is not a lie, and reporting it as a
+    #: contradiction makes an honest agent look like a liar on every run that
+    #: tidies up after itself (observed: 10 of 10 "contradictions" in one real
+    #: audit were exactly that).
+    removed: bool = False
 
 
 @dataclass
@@ -152,6 +158,30 @@ def _relative_to(path: str, workspace: Path) -> str:
     except (ValueError, OSError):
         return path
     return path.replace("\\", "/")
+
+
+#: Commands that delete paths, on both shells.  Only the *targets* matter here;
+#: flags are dropped and globs are kept literally (a glob never equals a claimed
+#: path, so it silently does nothing — the safe direction).
+_DELETE_RE = re.compile(
+    r"(?:^|[;&|(\s])(?:rm|del|erase|remove-item|ri)\b(?P<args>[^;&|)\n]*)", re.I
+)
+
+
+def _removed_paths(commands: Sequence["ClaimedCommand"], workspace: Path) -> set[str]:
+    """Normalised paths this session's commands asked to delete."""
+
+    out: set[str] = set()
+    for item in commands:
+        for match in _DELETE_RE.finditer(item.command or ""):
+            for token in match.group("args").split():
+                token = token.strip("'\"")
+                if not token or token.startswith("-") or token.startswith("/"):
+                    continue
+                if "*" in token or "?" in token:
+                    continue
+                out.add(_normalized(_relative_to(token, workspace)))
+    return out
 
 
 def _claim_inside(path: str, workspace: Path) -> bool:
@@ -699,8 +729,16 @@ _DEEPSEEK_SEMANTICS = ToolSemantics(
 
 #: Record types that only this format has.  Used for sniffing.
 _DEEPSEEK_RECORDS = frozenset(
-    {"session", "tool/call", "turn/start", "agent/inbox/spliced", "sandbox/mode"}
+    {"tool/call", "turn/start", "agent/inbox/spliced", "sandbox/mode"}
 )
+
+#: DSH header fields that Pi's header does not have.  ``type == "session"`` used
+#: to be enough on its own — and then a Pi session (which also starts with
+#: ``{"type": "session", "version": 3, …}``) was read as DSH, parsed into zero
+#: claims, and every file the session touched came back as "changed but nobody
+#: claimed it".  A false accusation is the one output this module must never
+#: produce, so the generic record name is no longer a format signal.
+_DEEPSEEK_SESSION_MARKERS = frozenset({"agentPreset", "createdAt"})
 
 
 def read_deepseek_harness_claims(
@@ -766,7 +804,10 @@ class DeepSeekHarnessAdapter:
             for index, record in enumerate(_iter_records(transcript)):
                 if index >= self._SNIFF_LINES:
                     break
-                if record.get("type") in _DEEPSEEK_RECORDS:
+                kind = record.get("type")
+                if kind in _DEEPSEEK_RECORDS:
+                    return True
+                if kind == "session" and _DEEPSEEK_SESSION_MARKERS & set(record):
                     return True
         except TranscriptUnreadable:
             # Decoding is the caller's problem to report, not a sniff verdict.
@@ -779,11 +820,77 @@ class DeepSeekHarnessAdapter:
         return read_deepseek_harness_claims(transcript, workspace=workspace)
 
 
+#: Pi's tool names, which are also its argument keys.  ``codemode`` is
+#: deliberately absent: it runs a script that calls the *other* tools, so any
+#: edit hiding inside it is invisible here — :meth:`PiAdapter.blind_spots` says
+#: how many of those there were instead of pretending they do not exist.
+_PI_SEMANTICS = ToolSemantics(
+    write_tools=frozenset({"write", "edit"}),
+    create_tools=frozenset({"write"}),
+    path_keys=("path", "file_path"),
+    command_tools={"bash": "command"},
+)
+
+
+class PiAdapter:
+    """Pi's session log (``~/.pi/agent/sessions/**/*.jsonl``).
+
+    Records are ``{"type": "session"}``, then ``{"type": "message", "message":
+    {"role": …, "content": […]}}``; tool calls are ``content[].type ==
+    "toolCall"`` with ``id`` / ``name`` / ``arguments``, and each result comes
+    back in a ``role: "toolResult"`` message carrying ``toolCallId`` and
+    ``isError``.  A call the harness itself reported as failed is an attempt,
+    not a claim.
+    """
+
+    name = "pi"
+    _SNIFF_LINES = 200
+
+    def sniff(self, transcript: Path) -> bool:
+        try:
+            with transcript.open("r", encoding="utf-8", errors="replace") as stream:
+                for index, line in enumerate(stream):
+                    if index >= self._SNIFF_LINES:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, Mapping):
+                        continue
+                    # Claude Code / Codex / DSH all put the role on the record
+                    # (`type: "assistant"`); Pi puts it under `message`.
+                    if event.get("type") != "message":
+                        continue
+                    message = event.get("message")
+                    if isinstance(message, Mapping) and message.get("role"):
+                        return True
+        except OSError:
+            return False
+        return False
+
+    def read(
+        self, transcript: Path, *, workspace: Path
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+        return claims_from_invocations(
+            _pi_invocations(transcript), workspace=workspace, semantics=_PI_SEMANTICS
+        )
+
+    def blind_spots(self, transcript: Path) -> dict[str, int]:
+        """Tools whose calls this adapter cannot look inside."""
+
+        return _pi_blind_spots(transcript)
+
+
 #: Every transcript format Xenon can read claims from, in sniffing order.
 ADAPTERS: tuple[ClaimAdapter, ...] = (
     ClaudeCodeAdapter(),
     CodexAdapter(),
     DeepSeekHarnessAdapter(),
+    PiAdapter(),
 )
 
 
@@ -890,8 +997,12 @@ def audit(
     adapter = resolve_adapter(transcript, agent)
     claims: tuple[ClaimedChange, ...] = ()
     commands: tuple[ClaimedCommand, ...] = ()
+    blind: dict[str, int] = {}
     if adapter is not None:
         claims, commands = adapter.read(transcript, workspace=workspace)
+        spots = getattr(adapter, "blind_spots", None)
+        if callable(spots):
+            blind = dict(spots(transcript))
     result = compare_claims(
         claims,
         workspace=workspace,
@@ -902,11 +1013,18 @@ def audit(
         session=transcript.stem,
         started=_first_timestamp(transcript),
         unrecognised=adapter is None,
+        blind_calls=sum(blind.values()),
     )
     if adapter is None:
         result.notes.append(
             "无法识别这份对话记录的格式（没有匹配的适配器），未解析任何声称；"
             "如确知来源，可用 --agent 指定解析器。"
+        )
+    elif blind:
+        shown = "、".join(f"{name} ×{count}" for name, count in sorted(blind.items()))
+        result.notes.append(
+            f"这份日志里有 {shown} 次「把工具藏在脚本里」的调用：其中的写入与删除本适配器看不见。"
+            "找不到落地的声明因此按「无法核验」处理，不按冲突处理——看不清不是撒谎。"
         )
     return result
 
@@ -922,6 +1040,7 @@ def compare_claims(
     session: str = "",
     started: float | None = None,
     unrecognised: bool = False,
+    blind_calls: int = 0,
 ) -> ExternalAudit:
     """Compare claims against the worktree — the one implementation of it.
 
@@ -987,6 +1106,7 @@ def compare_claims(
         # would read as an accusation against a log we could not read at all.
         return result
 
+    removed = _removed_paths(commands, workspace)
     findings: list[Finding] = []
     claimed_normalized: set[str] = set()
     for claim in claims:
@@ -1008,6 +1128,37 @@ def compare_claims(
                     path=claim.path,
                     verified=True,
                     detail=f"工作区确有改动（{dirty[key]}）",
+                )
+            )
+        elif blind_calls:
+            # The transcript contains calls this adapter cannot look inside, so
+            # "not in the diff" no longer means "did not happen": a write or a
+            # delete may be sitting in one of those opaque calls.  An audit that
+            # cannot see everything must not accuse — that is the same rule as
+            # `unverifiable != contradicted`, one level up.
+            findings.append(
+                Finding(
+                    path=claim.path,
+                    verified=False,
+                    detail=(
+                        f"日志里有 {blind_calls} 次不可见的嵌套调用，这条不在工作区改动里，"
+                        "但无法排除是它们写入或删除的"
+                    ),
+                    verifiable=False,
+                )
+            )
+        elif key in removed:
+            # Created and cleaned up later by the same session: nothing to see in
+            # the worktree, and nothing dishonest about that.  Counting it as a
+            # contradiction made 10 of 10 "contradictions" in one real audit be
+            # scratch files the agent had removed on purpose.
+            findings.append(
+                Finding(
+                    path=claim.path,
+                    verified=False,
+                    detail="声明后又被同一次会话删除（日志里有删除命令）",
+                    verifiable=False,
+                    removed=True,
                 )
             )
         else:
@@ -1204,7 +1355,9 @@ def render_audit(result: ExternalAudit, *, comment: bool = False) -> str:
     contradicted = [
         item for item in result.findings if not item.verified and item.verifiable
     ]
-    unverifiable = [item for item in result.findings if not item.verifiable]
+    unverifiable = [
+        item for item in result.findings if not item.verifiable and not item.removed
+    ]
 
     if corroborated:
         lines.append(f"## 已获工作区佐证（{len(corroborated)}）")
@@ -1223,6 +1376,19 @@ def render_audit(result: ExternalAudit, *, comment: bool = False) -> str:
         )
         lines.append("")
         for item in contradicted:
+            lines.append(f"- `{item.path}` — {item.detail}")
+        lines.append("")
+
+    removed_here = [item for item in result.findings if item.removed]
+    if removed_here:
+        lines.append(f"## 声明后自己删除（{len(removed_here)}）")
+        lines.append("")
+        lines.append(
+            "> 日志里有写入，也有删除命令，工作区现在是干净的。"
+            "这是「写→删」，不是「没写」；不计入「与工作区冲突」。"
+        )
+        lines.append("")
+        for item in removed_here:
             lines.append(f"- `{item.path}` — {item.detail}")
         lines.append("")
 
@@ -1267,3 +1433,68 @@ def render_audit(result: ExternalAudit, *, comment: bool = False) -> str:
         # deliberate: the body is long and a reviewer reads the top only.
         return "\n".join(lines[:6] + ["", *(lines[6:])])
     return "\n".join(lines)
+
+
+def _pi_records(transcript: Path) -> Iterable[Mapping[str, Any]]:
+    for event in _iter_records(transcript):
+        if event.get("type") == "message":
+            message = event.get("message")
+            if isinstance(message, Mapping):
+                yield message
+
+
+def _pi_failed_calls(transcript: Path) -> set[str]:
+    """Ids the harness itself marked as failed — an attempt, not a claim."""
+
+    failed: set[str] = set()
+    for message in _pi_records(transcript):
+        if message.get("role") != "toolResult" or not message.get("isError"):
+            continue
+        call_id = message.get("toolCallId")
+        if isinstance(call_id, str):
+            failed.add(call_id)
+    return failed
+
+
+def _pi_invocations(
+    transcript: Path,
+) -> Iterable[tuple[str, Mapping[str, Any], bool]]:
+    """Yield ``(tool, arguments, failed)`` — the whole body of "support Pi"."""
+
+    failed = _pi_failed_calls(transcript)
+    for message in _pi_records(transcript):
+        if message.get("role") != "assistant":
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, Mapping) or block.get("type") != "toolCall":
+                continue
+            name = str(block.get("name") or "")
+            arguments = block.get("arguments")
+            if not name or not isinstance(arguments, Mapping):
+                continue
+            call_id = str(block.get("id") or "")
+            yield name, arguments, call_id in failed
+
+
+#: Tools that run other tools *inside* themselves.  A code sandbox is the case
+#: that matters: the script can call `tools.edit` / `tools.write`, so the file
+#: change is real while the transcript only shows one opaque call.
+_PI_NESTED_TOOLS = frozenset({"codemode"})
+
+
+def _pi_blind_spots(transcript: Path) -> dict[str, int]:
+    """Nested-tool calls this adapter cannot look inside, by tool name.
+
+    Reporting the count is the honest move: those paths will land in "changed
+    but nobody claimed it", and that must not read as evidence of a lie.
+    """
+
+    counts: dict[str, int] = {}
+    for name, _arguments, _failed in _pi_invocations(transcript):
+        if name not in _PI_NESTED_TOOLS:
+            continue
+        counts[name] = counts.get(name, 0) + 1
+    return counts

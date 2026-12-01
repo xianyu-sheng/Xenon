@@ -56,6 +56,14 @@ INSTRUCTIONS = (
     "append-only ledger. Permission is capped by how the server was started "
     "(read-only by default) and a task that cannot be verified is reported as "
     "debt, not as success."
+    "\n\n"
+    "When it applies: before you tell a human the work is done, pass the base "
+    "commit of the session to xenon_verify and report what it answered — "
+    "matched is evidence, contradicted is a claim the workspace does not "
+    "support, and out_of_scope means it could not look (never read that as a "
+    "lie). When a run stops without an answer, ask xenon_blocking_reason "
+    "instead of retrying the same way. Do not use it to prove the work was "
+    "correct: it compares claims against the workspace, not against intent."
 )
 
 #: What the operator will allow; a request can only ask for less.
