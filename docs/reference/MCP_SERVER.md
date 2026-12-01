@@ -75,6 +75,11 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 决定性事实 + `next_step`），数据来自 `xenon replay --why` 那份投影。一次调用就够，
 不用再补一轮 `xenon_blocking_reason`。
 
+**`proof` 里带分母**：交付的运行的 `proof` 不只给 `claims` / `satisfied` 数字，还给
+`obligations`（`id` / `kind` / `target` / `status` / `fact_ids`）——`evidence: verified` 旁边
+必须有「撑起它的是什么」。一个只绑了 `no_stray_changes` 的运行和一个把改动绑到
+`fact-file-*` 的运行，不该只能从一个词里区分。
+
 **这个 server 用哪个模型**：按 `~/.xenon/models.yaml`（优先 `roles.planner`），与
 `xenon exec` 完全同一条解析路径，见 [HARNESS](HARNESS.md)。换 provider 就是改那份配置——
 `provider` / `base_url` / `api_key` 都是条目字段，代码里没有写死任何一家。

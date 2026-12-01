@@ -2367,3 +2367,21 @@ def test_the_step_review_protocol_documents_the_escalation_option() -> None:
     from xenon.harness.llm import _STEP_REVIEW_PROTOCOL
 
     assert "request_escalation" in _STEP_REVIEW_PROTOCOL
+
+
+def test_the_plan_protocol_pins_what_no_stray_changes_means() -> None:
+    """The model invented a meaning and paid for it.
+
+    A live run wrote "清掉 tmp_deepseek_probe.py 以让工作区干净" into its plan,
+    spent a round on a shell command that read-only refused, and only then
+    delivered — the obligation was already satisfied, because the predicate
+    counts paths *this run* created.  One sentence in the protocol prevents it.
+    """
+
+    from xenon.harness.llm import _PLAN_PROTOCOL
+
+    assert "no_stray_changes` means" in _PLAN_PROTOCOL
+    assert "this run created no path it did not declare" in _PLAN_PROTOCOL
+    # …and explicitly not the reading the model invented.
+    assert "the workspace is" in _PLAN_PROTOCOL
+    assert "baseline, not a" in _PLAN_PROTOCOL

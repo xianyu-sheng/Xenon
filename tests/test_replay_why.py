@@ -593,3 +593,65 @@ def test_a_permission_veto_carries_run_level_advice() -> None:
     # model for an escalation it can no longer act on.
     assert "--permission" in data["next_step"]
     assert "request_escalation" not in data["next_step"]
+
+
+def test_proof_names_the_obligations_that_earned_the_label() -> None:
+    """`evidence: verified` needs a denominator a reader can see.
+
+    Observed live: a run whose only obligation was `no_stray_changes`, satisfied
+    by a workspace probe, reported `evidence=verified` with `claims: 0` — and a
+    reader had no way to tell that from a run whose edits were bound to file
+    facts.  The coverage is already in the ledger; refusing to project it is
+    what made the label over-read.
+    """
+
+    ledger = _ledger()
+    _append(ledger, EventKind.TASK_STARTED, objective="reply with two characters")
+    _append(
+        ledger,
+        EventKind.AUDIT_REPORTED,
+        scope="final",
+        claims=[],
+        coverage=[
+            {
+                "obligation_id": "e1",
+                "kind": "no_stray_changes",
+                "target": ".",
+                "status": "bound",
+                "fact_ids": ["fact-6-workspace"],
+                "source": "binder",
+                "reason": "",
+            }
+        ],
+        gaps=[],
+        debt=[],
+    )
+    _append(
+        ledger,
+        EventKind.DELIVERED,
+        answer="可以",
+        claims=[],
+        verdicts=[],
+        finalize={"commit": None, "verified_paths": []},
+    )
+    _append(ledger, EventKind.FINALIZED, commit=None, evidence_status="verified")
+
+    proof = why(ledger.read())["proof"]
+
+    assert proof["claims"] == 0
+    assert proof["obligations"] == [
+        {
+            "id": "e1",
+            "kind": "no_stray_changes",
+            "target": ".",
+            "status": "bound",
+            "fact_ids": ["fact-6-workspace"],
+        }
+    ]
+
+
+def test_a_delivered_run_without_coverage_says_none() -> None:
+    ledger = _ledger()
+    _append(ledger, EventKind.DELIVERED, answer="x", claims=[], verdicts=[])
+
+    assert why(ledger.read())["proof"]["obligations"] == []

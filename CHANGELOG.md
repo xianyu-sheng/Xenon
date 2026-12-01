@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### feat(evidence)：`verified` 旁边给出分母，并说清 `no_stray_changes` 到底算不算
+
+第三轮狗粮的结尾发现：同一句 objective 连跑两次，`evidence` 一次 `verified`、一次 `unverified`，
+差别只在**模型自己写的计划**（一条 `no_stray_changes` 义务 vs 空计划）。也就是说这个标签的分母
+由被评分者自己定，读者却会读成「你要的事被验证了」。
+
+这一轮不改判定语义（#464 正在等第三方标注，中途改会让标注作废，见 #479），只做两件不改语义的事：
+
+- `replay.why()` 的 `proof` 带 `obligations`（`id` / `kind` / `target` / `status` / `fact_ids`），
+  取自账本 `audit_reported` 的 `coverage`；`xenon_run_task` 与 `xenon replay --why` 都显示。
+  现在 `evidence: verified` 旁边能看见「撑起它的只有 `no_stray_changes`」；
+- planner protocol 写清 `no_stray_changes` 的语义：只算**本次新建**的路径，不是「工作区要干净」。
+  一个真实运行为了让工作区干净去删既有文件，花了一轮 + 一次权限拒绝，而义务本来就已满足。
+
+`verified` 的硬底（至少一条有外部效应的义务）记在 #479，等 #464 的标注收完后带着影响面一起做。
+
 ### fix(mcp)：`blocked` 的那一轮也得自己说清楚，顺带把 provider 换成配置驱动
 
 第三轮狗粮（原文：[`evidence/mcp-dogfood/2026-12-01-provider-switch-and-readonly.md`](docs/evidence/mcp-dogfood/2026-12-01-provider-switch-and-readonly.md)）。先把 `xenon_run_task` 的模型换成能用的 DeepSeek 官方——全是配置

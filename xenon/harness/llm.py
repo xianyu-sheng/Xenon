@@ -755,6 +755,12 @@ Rules:
   Allowed `kind` values: file_changed, file_created, test_passed, commit_created,
   pushed, no_stray_changes. Never use strings, null, or a bare kind in this
   array. If unsure, use `[]`.
+- `no_stray_changes` means **this run created no path it did not declare**,
+  judged against the newest worktree observation.  It is not "the workspace is
+  clean": files that were there before the run are the baseline, not a
+  violation.  Never add a step whose only purpose is tidying them — a live run
+  spent a round and a permission refusal trying to delete a pre-existing scratch
+  file, and the predicate was already satisfied.
 - Use expects only for claims a deterministic receipt can prove; otherwise leave
   them empty and let V2 audit report the gap.
 - Do not name a commit or push step; the finalizer owns delivery commits.
