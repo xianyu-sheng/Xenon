@@ -45,7 +45,7 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 | `xenon_evidence` | 读一份账本，把这一轮发生过什么读回来 | phase、evidence、claims↔receipts、实际运行的调用、完整性 |
 | `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么 | 结论 + 最多 5 条决定性事实 + `next_step`（与 `xenon replay --why` 同源） |
 | `xenon_audit` | **事后**：审计另一个 Agent 的会话日志 | claims / contradictions / out_of_scope / gaps |
-| `xenon_run_task` | 可选：把整个任务交给 Xenon 自己跑 | `task_id` / `phase` / `accepted` / `evidence` / `answer` / `debt` / `ledger` |
+| `xenon_run_task` | 可选：把整个任务交给 Xenon 自己跑 | `task_id` / `phase` / `accepted` / `evidence` / `answer` / `debt` / `ledger`；运行在模型调用里崩掉时给 `phase: failed` + `error`（分类过的信封，含 `retryable`）+ `ledger` + `next_step` |
 
 `xenon_verify` 的边界（写在返回里，不写在文档里让人猜）：
 
@@ -65,6 +65,11 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 
 每个 `xenon_run_task` 都经过内核、都写 append-only 账本；返回的 `ledger` 可直接交给
 `xenon_evidence` 或 `xenon report`。MCP 不会被当成绕过验证的通道。
+
+**运行死在半路也不算无记录**：`task_id` 在跑之前就定下（`mcp-xxxxxxxx`），所以模型调用失败、
+进程异常都能报出账本路径，失败原因也已写进那条账本。之后用 `xenon_blocking_reason`
+读同一份账本，拿到的 `next_step` 与崩溃当时返回的**逐字相同**（`kernel/failure_advice.py`
+一份实现，两个读者）。
 
 ## 4. 接入客户端
 

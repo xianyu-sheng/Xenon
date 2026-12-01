@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from xenon.kernel.contracts import PolicyDecisionKind
-from xenon.kernel.failure_advice import advice_for_failure
+from xenon.kernel.failure_advice import advice_for_failure, advice_for_run_failure
 
 __all__ = [
     "blocking_reason",
@@ -540,6 +540,7 @@ _WHY_WEIGHT = {
     # `_why_fact` splits them — see `_decision_weight`.
     "policy_decision": 2,
     "user_approval": 5,
+    "state_transition": 5,
     "tool_interrupted": 4,
     "tool_receipt": 3,
     "step_verdict": 2,
@@ -548,6 +549,9 @@ _WHY_WEIGHT = {
 }
 
 _WHY_LIMIT = 5
+
+#: Phases that end the run without a delivery and without a failed receipt.
+_WHY_TERMINAL_FAILURES = frozenset({"failed", "aborted"})
 
 _FAILED_STATUSES = frozenset({"failed", "denied", "timeout", "timed_out"})
 
@@ -612,6 +616,30 @@ def _why_fact(event: Any) -> dict[str, Any] | None:
             "weight": weight,
             "advice_input": {},
         }
+    elif kind == "state_transition":
+        # A run that crashes has no failed receipt and no denied policy: the
+        # only witness is the transition itself.  Leaving it out made
+        # `blocking_reason` print the right `reason` next to
+        # "决定性事实 无", which reads as "nothing decided this".
+        target = str(payload.get("to") or "")
+        if target not in _WHY_TERMINAL_FAILURES:
+            return None
+        reason = str(payload.get("reason") or "").strip()
+        if not reason:
+            return None
+        failure = payload.get("failure")
+        text = ("运行失败：" if target == "failed" else "运行中止：") + reason
+        return {
+            "seq": int(getattr(event, "seq", 0) or 0),
+            "kind": kind,
+            "text": _short(text),
+            "weight": _WHY_WEIGHT["state_transition"],
+            "advice_input": (
+                {"run_failure": dict(failure)}
+                if isinstance(failure, dict) and failure
+                else {}
+            ),
+        }
     elif kind == "user_approval":
         reason = str(payload.get("reason") or "")
         if not reason:
@@ -649,8 +677,13 @@ def _next_step(facts: Sequence[dict[str, Any]], debt: Sequence[str]) -> str:
     """The one sentence a reader can act on.  Advice is reused, never rewritten."""
 
     for fact in facts:
-        if fact.get("advice_input"):
-            advice = advice_for_failure(fact["advice_input"])
+        inputs = fact.get("advice_input") or {}
+        if "run_failure" in inputs:
+            advice = advice_for_run_failure(inputs["run_failure"])
+            if advice:
+                return advice
+        elif inputs:
+            advice = advice_for_failure(inputs)
             if advice:
                 return advice
     if debt:

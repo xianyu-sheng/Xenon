@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+### fix(mcp)：`xenon_run_task` 崩在模型调用里时，调用方手里应该剩下的东西
+
+第二轮狗粮（原始输入输出：[`evidence/mcp-dogfood/2026-12-01-run-task-failure.md`](docs/evidence/mcp-dogfood/2026-12-01-run-task-failure.md)）。配置里的 provider 当时欠费（402），于是这一轮测到的正好是最难的那一面：**运行死掉之后，agent 能不能知道发生了什么**。
+
+修之前：返回体是一句 `HTTPStatusError: Client error '402 Payment Required' …`——没有 task id、
+没有账本路径（它其实已经写了 8 条事件）、分不出是任务错还是账号欠费、不知道能不能重试。
+而账本那头也只留了六个字：`strategy error`，异常原文没进账本。
+
+- `utils/errors.envelope()`：HTTP 错误按状态分类（`402/401/400` → `llm` 不可重试，
+  `408/429/5xx` 可重试），不再全部落到 `internal`；
+- `kernel/runtime.py`：strategy 崩溃把原因写进账本（`strategy error (llm): …`，已脱敏），
+  并把结构化信封放进事件的 `failure` 字段（`_transition(..., extra=...)`）——机器可读的事实留在字段里，
+  不靠回头解析句子；
+- `replay.why()`：`failed` / `aborted` 的终止转移算**决定性事实**。在此之前 `reason` 说对了、
+  `facts` 却是「无」、`next_step` 是空串，调用方读结构化字段什么也拿不到；
+- `mcp/server._run_task`：自己先定 `task_id`（`mcp-xxxxxxxx`），所以**死掉也能报出账本路径**；
+  崩溃返回结构化 payload（`error` / `ledger` / `next_step`），不再是 provider 原文；
+- `kernel/failure_advice.advice_for_run_failure()`：运行级失败的建议只有一份实现，
+  `xenon_run_task` 的崩溃分支与 `replay.why()` 的 `next_step` 都读它（实测两处输出逐字一致）；
+- `harness/runner.ledger_path_for()`：账本路径一处实现，报错里指的文件就是 runner 会写的那个。
+
 ### fix(mcp)：一个真实 agent 客户端踩到的三处，修掉的是「它在替事实断言」
 
 不是跑测试发现的，是把 Xenon 接成 Pi 的 MCP server 之后，真用它干活时被卡住的。原始

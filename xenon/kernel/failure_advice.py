@@ -22,7 +22,50 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
-__all__ = ["advice_for_failure"]
+__all__ = ["advice_for_failure", "advice_for_run_failure"]
+
+#: What to tell whoever asked for this run when it died on our side of the
+#: boundary.  Not the same reader as ``advice_for_failure``: that one advises our
+#: model about a failed *tool*; this one answers a caller about a failed *run*,
+#: and the caller is usually another agent or a human who can only choose between
+#: "fix the account" and "try again".
+_RUN_FAILURE_ADVICE: dict[str, str] = {
+    "llm": (
+        "模型调用失败（provider / 账号侧），不是任务本身失败。检查该 provider 的额度与凭据；"
+        "账本已记下原因，用 `xenon_evidence` 可复读。"
+    ),
+    "network": (
+        "网络问题，不是任务本身失败；重试前先确认 provider 是否可达。"
+        "账本已记下原因，用 `xenon_evidence` 可复读。"
+    ),
+    "cancelled": "这次运行被取消了，不是失败；需要的话重新发起。",
+}
+
+_RUN_FAILURE_FALLBACK = (
+    "读 `ledger` 指的那份账本（`xenon_evidence`）看它死在哪一步。"
+)
+
+
+def advice_for_run_failure(failure: Mapping[str, Any] | None) -> str:
+    """One sentence for a run that failed before it could be finalized.
+
+    ``failure`` is an ``ErrorEnvelope.to_dict()`` (or an empty mapping when the
+    record did not carry one).  The kind picks the sentence; the retry flag
+    decides the tail, in so many words — a caller should not have to infer
+    "retry me" from a conditional clause.
+    """
+
+    if not failure:
+        return _RUN_FAILURE_FALLBACK
+    kind = str(failure.get("kind") or "")
+    advice = _RUN_FAILURE_ADVICE.get(kind, _RUN_FAILURE_FALLBACK)
+    if kind in _RUN_FAILURE_ADVICE:
+        advice += (
+            " 这类失败可以重试。"
+            if failure.get("retryable")
+            else " 不可重试：重试只会得到同一个答案。"
+        )
+    return advice
 
 #: (pattern, advice).  Ordered: the first match wins, so put the specific
 #: cases before the generic ones.

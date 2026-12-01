@@ -70,3 +70,42 @@ def test_to_dict_is_stable_and_omits_empty_fields() -> None:
         "retryable": False,
         "cause": "builtins",
     }
+
+
+class _Response:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+
+class _HttpFailure(Exception):
+    """Shaped like httpx.HTTPStatusError, without depending on httpx here."""
+
+    def __init__(self, status_code: int, message: str = "Client error") -> None:
+        super().__init__(message)
+        self.response = _Response(status_code)
+
+
+def test_an_account_refusal_is_an_llm_error_that_must_not_be_retried() -> None:
+    """402 used to classify as `internal` with the raw provider string as text.
+
+    A caller cannot tell "the account has no credit" from "we have a bug" from
+    "retry in a second", so it retries — and pays for the same answer.
+    """
+
+    problem = envelope(_HttpFailure(402, "Client error '402 Payment Required'"))
+
+    assert problem.kind == "llm"
+    assert problem.retryable is False
+
+
+def test_bad_credentials_and_bad_requests_are_not_retryable() -> None:
+    assert envelope(_HttpFailure(401)).retryable is False
+    assert envelope(_HttpFailure(400)).retryable is False
+    assert envelope(_HttpFailure(404)).retryable is False
+
+
+def test_pace_and_availability_are_worth_retrying() -> None:
+    assert envelope(_HttpFailure(429)).retryable is True
+    assert envelope(_HttpFailure(408)).retryable is True
+    assert envelope(_HttpFailure(500)).retryable is True
+    assert envelope(_HttpFailure(503)).retryable is True

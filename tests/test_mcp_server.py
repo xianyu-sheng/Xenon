@@ -631,3 +631,94 @@ def test_verify_with_a_base_keeps_the_complete_sentence(tmp_path: Path) -> None:
     assert payload["baseline_missing"] is False
     assert payload["how_to_fix"] == ""
     assert payload["claims"][0]["verdict"] == "matched"
+
+
+# ── a run that dies mid-flight must still hand back its record ──────────────
+
+
+def test_run_task_reports_a_crashed_run_as_a_record_not_a_provider_string(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The raw ``HTTPStatusError: 402 …`` was the whole answer an agent got.
+
+    It named neither the task, nor the ledger (which exists), nor whether to
+    retry — so the only thing a caller can do with it is guess.
+    """
+
+    import xenon.harness.llm as llm_mod
+    import xenon.harness.runner as runner_mod
+    import xenon.repl.system_config as config_mod
+    import xenon.sandbox.backends as sandbox_mod
+
+    class _Payment(Exception):
+        # Shaped like httpx.HTTPStatusError: a status on a response object.
+        response = types.SimpleNamespace(status_code=402)
+
+    monkeypatch.setattr(
+        llm_mod,
+        "resolve_model_config",
+        lambda *_a, **_k: types.SimpleNamespace(model_id="m"),
+    )
+    monkeypatch.setattr(llm_mod, "build_llm_loop_strategy", lambda *_a, **_k: object())
+
+    def _boom(objective: str, **kwargs):
+        raise _Payment("Client error '402 Payment Required' for url 'https://x/v1/messages'")
+
+    monkeypatch.setattr(runner_mod, "run_task", _boom)
+    monkeypatch.setattr(
+        config_mod, "get_config", lambda: types.SimpleNamespace(sandbox=object())
+    )
+    monkeypatch.setattr(sandbox_mod, "spec_from_config", lambda _cfg: object())
+    monkeypatch.setattr(sandbox_mod, "build_runtime", lambda *_a, **_k: None)
+
+    server = _server(workspace=str(tmp_path), permission="read-only")
+    response = _call(server, "xenon_run_task", {"objective": "do it"})
+
+    assert response["result"]["isError"] is False
+    payload = json.loads(_text(response))
+    assert payload["phase"] == "failed"
+    assert payload["accepted"] is False
+    assert payload["error"]["kind"] == "llm"
+    assert payload["error"]["retryable"] is False
+    # The caller has to be able to find the record, and to name the run.
+    assert payload["task_id"].startswith("mcp-")
+    assert payload["ledger"].endswith(f"{payload['task_id']}.jsonl")
+    assert "额度" in payload["next_step"]
+
+
+def test_run_task_owns_the_task_id_it_reports(tmp_path: Path, monkeypatch) -> None:
+    """A failing run is only findable if the id was chosen before it started."""
+
+    import xenon.harness.llm as llm_mod
+    import xenon.harness.runner as runner_mod
+    import xenon.repl.system_config as config_mod
+    import xenon.sandbox.backends as sandbox_mod
+
+    seen: dict[str, object] = {}
+
+    def _boom(objective: str, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("died")
+
+    monkeypatch.setattr(
+        llm_mod,
+        "resolve_model_config",
+        lambda *_a, **_k: types.SimpleNamespace(model_id="m"),
+    )
+    monkeypatch.setattr(llm_mod, "build_llm_loop_strategy", lambda *_a, **_k: object())
+    monkeypatch.setattr(runner_mod, "run_task", _boom)
+    monkeypatch.setattr(
+        config_mod, "get_config", lambda: types.SimpleNamespace(sandbox=object())
+    )
+    monkeypatch.setattr(sandbox_mod, "spec_from_config", lambda _cfg: object())
+    monkeypatch.setattr(sandbox_mod, "build_runtime", lambda *_a, **_k: None)
+
+    server = _server(workspace=str(tmp_path), permission="read-only")
+    payload = json.loads(
+        _text(_call(server, "xenon_run_task", {"objective": "do it"}))
+    )
+
+    assert seen["task_id"] == payload["task_id"]
+    # …and that id is what the ledger path is built from, so the path we hand
+    # back on failure names the file the runner would have written.
+    assert payload["task_id"] in payload["ledger"]

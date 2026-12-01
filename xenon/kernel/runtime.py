@@ -91,7 +91,8 @@ from xenon.ledger.events import (
     receipt_event_payload,
     receipt_from_payload,
 )
-from xenon.utils.redact import mask_sensitive_params
+from xenon.utils.errors import envelope
+from xenon.utils.redact import mask_sensitive_params, redact_text
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,31 @@ _SKIP_ACTION = object()
 
 
 _POLICY_REFUSED = object()
+
+
+#: A transition reason is one line in a report, not a stack trace.
+_FAILURE_REASON_WIDTH = 180
+
+
+def _strategy_error_reason(exc: BaseException, failure: Any = None) -> str:
+    """The ledger keeps *why* the strategy blew up, not just that it did.
+
+    A run that dies inside the model call used to record "strategy error" and
+    nothing else, so the one question worth asking afterwards — was it the
+    provider, the account, or our code? — was unanswerable from the record.  The
+    classified kind goes in front (it decides retryability); the message is
+    redacted and cut to a readable line.
+    """
+
+    failure = failure if failure is not None else envelope(exc)
+    detail = " ".join(redact_text(str(exc) or type(exc).__name__).split())
+    if len(detail) > _FAILURE_REASON_WIDTH:
+        detail = detail[: _FAILURE_REASON_WIDTH - 1] + "…"
+    return (
+        f"strategy error ({failure.kind}): {detail}"
+        if detail
+        else f"strategy error ({failure.kind})"
+    )
 _MAX_POLICY_REFUSALS = 3
 
 #: Obligation id the delivery layer owns.  Nobody but the finalizer can settle
@@ -852,9 +878,14 @@ class LoopRuntime:
                 return self._result(
                     accepted=False, evidence=EvidenceStatus.UNVERIFIED
                 )
-            except Exception:
+            except Exception as exc:
                 self._stop_signal = "error"
-                self._transition(TaskPhase.FAILED, "strategy error")
+                failure = envelope(exc)
+                self._transition(
+                    TaskPhase.FAILED,
+                    _strategy_error_reason(exc, failure),
+                    extra={"failure": failure.to_dict()},
+                )
                 raise
             self._transition(TaskPhase.RUNNING, "action proposed")
             self._steps += 1
@@ -4238,7 +4269,12 @@ class LoopRuntime:
                 logger.warning("event sink failed", exc_info=True)
         return event
 
-    def _transition(self, target: TaskPhase, reason: str = "") -> None:
+    def _transition(
+        self,
+        target: TaskPhase,
+        reason: str = "",
+        extra: Mapping[str, Any] | None = None,
+    ) -> None:
         source = self._phase
         if source is target:
             # Re-stating the current phase is redundant, not illegal.  Raising
@@ -4247,14 +4283,20 @@ class LoopRuntime:
             # step that had no violation to repair).
             return
         assert_transition(source, target)
+        payload: dict[str, Any] = {
+            "from": source.value,
+            "to": target.value,
+            "reason": reason,
+        }
+        if extra:
+            # Machine-readable facts stay fields, not prose: a reader that has
+            # to re-parse a sentence to learn "was this retryable?" is one
+            # wording change away from being wrong.
+            payload.update(dict(extra))
         self._append(
             EventKind.STATE_TRANSITION,
             EventSource.RUNTIME,
-            {
-                "from": source.value,
-                "to": target.value,
-                "reason": reason,
-            },
+            payload,
         )
         self._phase = target
 

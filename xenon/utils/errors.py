@@ -8,7 +8,9 @@ module decides that once, from the exception itself, and every boundary
 
 It classifies by *behaviour* (permission-denied, timeout, connection, bad
 input), not by vendor or message text, so a new provider or tool needs no new
-case here.
+case here.  An HTTP failure is classified by its status class for the same
+reason: 402 is an account problem and 429 is a pace problem, and a caller that
+cannot tell them apart can only retry blindly.
 """
 
 from __future__ import annotations
@@ -55,6 +57,19 @@ _NETWORK_ERRNOS = frozenset(
 )
 
 
+def _http_status(exc: BaseException) -> int | None:
+    """The status code if this exception came back from an HTTP call.
+
+    Read by duck typing on purpose: ``httpx`` is one implementation, but what is
+    being classified is "the server answered with a code", not the client
+    library that carried it.
+    """
+
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
 def _kind_and_retry(exc: BaseException) -> tuple[str, bool]:
     explicit = str(getattr(exc, "kind", "") or "")
     if explicit:
@@ -70,6 +85,13 @@ def _kind_and_retry(exc: BaseException) -> tuple[str, bool]:
     if isinstance(exc, OSError):
         retryable = getattr(exc, "errno", None) in _NETWORK_ERRNOS
         return ("network", True) if retryable else ("tool", False)
+    status = _http_status(exc)
+    if status is not None:
+        # 408/429 and 5xx are pace or availability: retrying is the right move.
+        # Anything else in 4xx was decided by the request or the account, so a
+        # retry spends money to get the same answer.
+        retryable = status in {408, 429} or 500 <= status <= 599
+        return "llm", retryable
     name = type(exc).__name__.casefold()
     if "truncat" in name or "ratelimit" in name or "rate_limit" in name:
         return "llm", True
