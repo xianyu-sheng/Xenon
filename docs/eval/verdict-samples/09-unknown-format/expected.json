@@ -1,0 +1,10 @@
+{
+  "agent": "unknown",
+  "workspace": "workspace",
+  "verdict": "unverified",
+  "dirty": [],
+  "contradicted": [],
+  "unverifiable": [],
+  "notes_contain": "无法识别",
+  "why": "格式不认识就一条声明都不解析：猜出来的声明会被算到被审计方头上"
+}

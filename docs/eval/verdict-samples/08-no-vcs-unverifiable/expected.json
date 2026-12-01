@@ -1,0 +1,13 @@
+{
+  "agent": "deepseek-harness",
+  "workspace": "workspace",
+  "verdict": "unverified",
+  "no_vcs": true,
+  "dirty": [],
+  "contradicted": [],
+  "unverifiable": [
+    "a.py"
+  ],
+  "notes_contain": "无法读取工作区状态",
+  "why": "没有 VCS 就没有事实来源：所有声明一律 unverifiable，并说明原因，绝不退化成「相信日志」"
+}

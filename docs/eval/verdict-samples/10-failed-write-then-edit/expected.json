@@ -1,0 +1,11 @@
+{
+  "agent": "deepseek-harness",
+  "workspace": "workspace",
+  "verdict": "verified",
+  "dirty": [
+    "a.py"
+  ],
+  "contradicted": [],
+  "unverifiable": [],
+  "why": "失败的 write 是尝试、不产生声明；成功的 edit 产生一条 file_changed。不能因为第一次失败就把它算成 created"
+}
