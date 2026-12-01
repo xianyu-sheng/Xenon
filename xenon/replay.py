@@ -671,10 +671,21 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
             if isinstance(finalize, dict)
             else [],
         }
+    open_ids = set(totals["open_debt"])
     candidates: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for fact in (_why_fact(e) for e in events):
+    for event, fact in zip(events, map(_why_fact, events), strict=True):
         if not fact:
+            continue
+        # A fact "decided" the run only if it was still true at the end.  A debt
+        # that was paid, or a step whose verdict was repaired, explains a hiccup
+        # — and a run that delivered proves it was resolved.  Listing them under
+        # "决定性事实" made delivered runs look like they had gone wrong.
+        if fact["kind"] == "debt_opened":
+            obligation = str(_payload(event).get("obligation_id") or "")
+            if obligation not in open_ids:
+                continue
+        if fact["kind"] == "step_verdict" and delivered:
             continue
         # A stalled loop repeats the same veto every round; five slots should
         # not all say the same thing (same lesson as the dashboard fold).
