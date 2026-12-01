@@ -685,6 +685,20 @@ def _decision_weight(kind: Any) -> int:
     return 0
 
 
+def _obligation_row(item: Any) -> dict[str, Any]:
+    """One coverage entry, only the fields a reader can act on."""
+
+    if not isinstance(item, dict):
+        return {}
+    return {
+        "id": str(item.get("obligation_id") or ""),
+        "kind": str(item.get("kind") or ""),
+        "target": str(item.get("target") or ""),
+        "status": str(item.get("status") or ""),
+        "fact_ids": [str(fact) for fact in (item.get("fact_ids") or ())],
+    }
+
+
 def _next_step(facts: Sequence[dict[str, Any]], debt: Sequence[str]) -> str:
     """The one sentence a reader can act on.  Advice is reused, never rewritten."""
 
@@ -739,8 +753,21 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
             reasons.pop(obligation, None)
     open_debt = [reasons.get(item, item) for item in totals["open_debt"]]
     proof: dict[str, Any] = {}
+    obligations: list[dict[str, Any]] = []
     for event in events:
-        if getattr(getattr(event, "kind", None), "value", "") != "delivered":
+        kind = getattr(getattr(event, "kind", None), "value", "")
+        if kind == "audit_reported":
+            # The *coverage* is what the audit bound each declared obligation to.
+            # Without it, `evidence: verified` is a word with no denominator: a
+            # run whose only obligation was `no_stray_changes` (satisfied by a
+            # workspace probe) reads exactly like one whose edits were bound to
+            # file facts.  Last observation wins: that is the audit the delivery
+            # decision used.
+            items = _payload(event).get("coverage") or ()
+            if items:
+                obligations = [_obligation_row(item) for item in items]
+            continue
+        if kind != "delivered":
             continue
         payload = _payload(event)
         finalize = payload.get("finalize") or {}
@@ -758,6 +785,8 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
             if isinstance(finalize, dict)
             else [],
         }
+    if proof:
+        proof["obligations"] = obligations
     open_ids = set(totals["open_debt"])
     answered = _answered_approvals(events)
     candidates: list[dict[str, Any]] = []

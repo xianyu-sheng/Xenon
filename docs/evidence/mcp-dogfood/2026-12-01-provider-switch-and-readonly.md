@@ -162,3 +162,53 @@ stderr：
 - `context_window` 用的是 128k 默认值，而 Pi 的目录标 1M。这是配置项
   （`context_window: 1000000`），不是本次判断；
 - **有没有「模型用错工具」这类失败**还没系统打过（例如让它做一件事、它挑了 `vcs` 而不是 `edit`）。
+
+---
+
+## 三、顺带查清的一件事：`evidence=verified` 指的是什么
+
+同一句 objective 连跑两次，拿到两个不同标签，所以去翻了两份账本：
+
+| | `mcp-d7eeaa54` → `verified` | `mcp-28f84fd0` → `unverified` |
+| --- | --- | --- |
+| 模型写的计划 | 1 步，`expects: [{kind: no_stray_changes}]` | 空计划 `steps: []` |
+| 绑定 | `v1 satisfied`，`fact_ids: [fact-6-workspace]` | 没有 verdict |
+| 交付 | `accepted=true`，`claims: 0` | `accepted=true`，`claims: 0` |
+
+结论：**这个标签的分母是被评分者自己写的**（义务来自 plan，plan 来自模型）。
+`verified` 说的是「这一轮自己记下的义务都被事实绑定」，不是「你要的事被验证了」。
+
+而且这个空档已经被用上了——`d7eeaa54` 的计划分析原文：
+
+> 「唯一遗留的是上一轮探针留下的未跟踪文件 tmp_deepseek_probe.py，清掉它以让工作区干净，然后直接给出回答」
+
+它为此花了一轮、被 read-only 拒了一次（seq 18），然后照样交付、照样拿 `verified`：
+`no_stray_changes` 只算**本次新建**的路径，那个文件是开工前的 baseline，义务早就满足了。
+模型不知道这件事，于是自己发明了一个更严的意思，并为此付出了成本。
+
+### 这一轮做的两件事
+
+1. `replay.why()` 的 `proof` 带 `obligations`（`id` / `kind` / `target` / `status` / `fact_ids`），
+   来源就是账本里 `audit_reported` 的 `coverage`——不是新判定：
+
+```json
+"proof": {
+  "claims": 0,
+  "satisfied": 0,
+  "verified_paths": [],
+  "obligations": [
+    {"id": "e1", "kind": "no_stray_changes", "target": ".",
+     "status": "bound", "fact_ids": ["fact-6-workspace"]}
+  ]
+}
+```
+
+   现在 `evidence: verified` 旁边有「撑起它的是什么」，读者可以自己判断这个标签值多少。
+
+2. planner protocol 里补了 `no_stray_changes` 的语义（只算本次新建的路径，不是「工作区要干净」；
+   为清理既有文件单独加一步是浪费）。
+
+### 没做的
+
+`verified` 的硬底（至少一条有外部效应的义务，纯卫生谓词只到 `partial`）——那是判定语义变更，
+而 #464 正在等第三方标注，中途改会让标注作废。写成 issue 排队。

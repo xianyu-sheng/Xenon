@@ -826,5 +826,10 @@ def test_a_delivered_run_carries_what_was_actually_verified(
     payload = json.loads(_text(_call(server, "xenon_run_task", {"objective": "write it"})))
 
     assert payload["accepted"] is True
-    assert payload["proof"] == {"claims": 0, "satisfied": 0, "verified_paths": []}
+    assert payload["proof"] == {
+        "claims": 0,
+        "satisfied": 0,
+        "verified_paths": [],
+        "obligations": [],
+    }
     assert "blocking" not in payload
