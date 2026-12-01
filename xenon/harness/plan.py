@@ -20,6 +20,7 @@ from xenon.kernel.contracts import (
     StepKind,
     ToolIntent,
 )
+from xenon.kernel.policies import ScopedGrant, grant_targets
 
 
 class PlanError(ValueError):
@@ -228,3 +229,63 @@ def parse_plan(value: Mapping[str, Any]) -> HarnessPlan:
 
 
 __all__ = ["HarnessPlan", "PlanError", "parse_plan"]
+
+
+#: A plan may authorize *execution* for itself.  It may not authorize writes:
+#: `PermissionMode` owns those, and the policy consults a grant **before** the
+#: edit fence — a grant for EDIT would therefore be a fence bypass, not a
+#: convenience.  REMOTE is excluded for the same reason: a plan that needs the
+#: network should make a human say so.
+PLAN_GRANT_CAPABILITIES = frozenset(
+    {
+        Capability.VERIFY,
+        Capability.SHELL,
+        Capability.VCS,
+    }
+)
+
+
+def plan_grants(
+    proposal: PlanProposal, *, task_id: str = ""
+) -> tuple[ScopedGrant, ...]:
+    """Grants a human-authored plan implies, scoped to what it actually names.
+
+    A plan is written by a person and declares `capability` + `params` per step,
+    so "may this run execute this command?" was already answered when the file
+    was written.  Asking again in a headless run is not a safety feature: nobody
+    is there to answer, so the whole thing fails closed and the operator reaches
+    for `--permission bypass`, which is *less* safe than this.
+
+    What it is not:
+
+    * not capability-wide — one grant per step, naming that step's targets
+      (its command text, its paths). A different command in the same run is
+      still refused;
+    * not a fence bypass — writes and network are excluded above, and the
+      policy checks hard refusals (destructive commands, push) before grants;
+    * not persistent — the grants live in the policy for this run only, and the
+      authorization itself is on the record as the plan (`plan_proposed` /
+      `plan_accepted`), which a replay can read.
+    """
+
+    reason = f"plan:{task_id}" if task_id else "plan"
+    grants: list[ScopedGrant] = []
+    seen: set[tuple[str, str]] = set()
+    for step in proposal.steps:
+        intent = getattr(step, "intent", None)
+        if intent is None:
+            # A free-form step lets an actor decide what to run; the plan did
+            # not say, so it cannot authorize it.
+            continue
+        capability = getattr(intent, "capability", None)
+        if capability not in PLAN_GRANT_CAPABILITIES:
+            continue
+        for target in grant_targets(intent):
+            key = (capability.value, target)
+            if key in seen:
+                continue
+            seen.add(key)
+            grants.append(
+                ScopedGrant(capability=capability, target=target, reason=reason)
+            )
+    return tuple(grants)

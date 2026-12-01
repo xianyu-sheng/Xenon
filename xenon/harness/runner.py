@@ -551,6 +551,21 @@ def run_plan(
             actor=lambda view: Finish("completed"),
             planner=lambda view: plan.proposal,
         )
+    # A human-authored plan already answered "may this command run?": it names
+    # the capability and the command.  Without this, a headless plan stops at
+    # the first `verify` step (nobody can answer the prompt behind it) and the
+    # operator reaches for `--permission bypass`, which authorizes everything.
+    #
+    # Only in AUTO_EDIT: that mode already means "workspace writes run freely".
+    # In READ_ONLY a grant would *upgrade* the mode (grants are consulted before
+    # the read-only branch), and in SCOPED asking is the point.  Free-form steps
+    # are skipped too — the plan did not say what they run.
+    grants: tuple[Any, ...] = ()
+    if permission is PermissionMode.AUTO_EDIT:
+        from xenon.harness.plan import plan_grants
+
+        grants = plan_grants(plan.proposal, task_id=str(task_id or ""))
+
     return run_task(
         plan.objective,
         strategy=strategy,
@@ -562,6 +577,7 @@ def run_plan(
         max_steps=max_steps,
         sink=sink,
         tool_runtime=tool_runtime,
+        session_grants=grants,
     )
 
 
