@@ -39,12 +39,27 @@ A model claim that cannot be resolved from facts blocks delivery.
 ## Deterministic plan task
 
 ```bash
-xenon exec --plan plan.json --workspace . --output result.json
+xenon exec --plan plan.json --workspace . --permission bypass --output result.json
 ```
 
 Plan steps use `kind` + `capability` + `params` + `expects` + optional
 `depends_on`; no step names a concrete tool. This path is intended for
 regression tests, benchmarks, and reproducible delivery checks.
+
+`--permission` is not optional in practice, and the modes are not
+interchangeable. With the defaults (`auto-edit`) a plan that contains a
+`verify` step stops at:
+
+```
+原因      verify requires a grant（范围：verify）
+```
+
+and `scoped` stops one step earlier (`write requires approval`), because
+headless execution has no approval channel to answer either prompt. A plan is
+authored by a human and declares exactly which capabilities and targets it
+needs, so the mode that matches the intent is `bypass` — and that is a real
+grant of trust, worth typing out rather than hiding in a default.
+`xenon exec --plan ... --permission bypass` is what a first delivery looks like.
 
 Example plan shape:
 
