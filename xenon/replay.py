@@ -440,12 +440,48 @@ def blocking_reason(ledger_path: Any, *, task_id: str = "") -> str:
     return _last_blocking(events)
 
 
+def _answered_approvals(events: Sequence[Any]) -> set[int]:
+    """The seqs of ``require_approval`` questions that were answered later.
+
+    A question and its answer are one episode (#469 fixed the same shape for
+    paid debts).  ``user_approval`` already decided nothing when it granted,
+    but the *question* stayed in the list, so a run that asked for approval,
+    got it and then delivered was explained by the question it had answered —
+    ``xenon_blocking_reason`` answered a successful run with a mid-flight
+    approval request and an empty ``next_step``.
+
+    Matching is on the scope the policy asked for: an approval for a different
+    scope does not close this question.
+    """
+
+    pending: dict[tuple[str, ...], list[int]] = {}
+    answered: set[int] = set()
+    for event in events:
+        kind = getattr(getattr(event, "kind", None), "value", "")
+        payload = _payload(event)
+        if kind == "policy_decision":
+            decision = str(
+                getattr(payload.get("kind"), "value", payload.get("kind")) or ""
+            )
+            if decision != PolicyDecisionKind.REQUIRE_APPROVAL.value:
+                continue
+            scope = tuple(str(item) for item in (payload.get("scope") or ()))
+            pending.setdefault(scope, []).append(int(getattr(event, "seq", 0) or 0))
+        elif kind == "user_approval":
+            scope = tuple(str(item) for item in (payload.get("scope") or ()))
+            answered.update(pending.pop(scope, ()))
+    return answered
+
+
 def _last_blocking(events: Sequence[Any]) -> str:
     """Last human-readable reason the run stopped, or an empty string."""
 
+    answered = _answered_approvals(events)
     for event in reversed(events):
         kind = getattr(getattr(event, "kind", None), "value", "")
         if kind not in _BLOCKING_KINDS:
+            continue
+        if int(getattr(event, "seq", 0) or 0) in answered:
             continue
         payload = _payload(event)
         reason = str(payload.get("reason") or "")
@@ -638,7 +674,9 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
     delivered = bool(totals["accepted"])
     # The gate's own words first: a state transition's reason can be a bare
     # token ("test"), which is useless as an answer to "why not delivered?".
-    reason = blocking or str(totals["final_reason"] or "")
+    # A delivered run did not stop for a reason, so printing one — the approval
+    # it asked for and got — reads as a failure that never happened.
+    reason = "" if delivered else (blocking or str(totals["final_reason"] or ""))
     reasons: dict[str, str] = {}
     for event in events:
         kind = getattr(getattr(event, "kind", None), "value", "")
@@ -672,6 +710,7 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
             else [],
         }
     open_ids = set(totals["open_debt"])
+    answered = _answered_approvals(events)
     candidates: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for event, fact in zip(events, map(_why_fact, events), strict=True):
@@ -686,6 +725,8 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
             if obligation not in open_ids:
                 continue
         if fact["kind"] == "step_verdict" and delivered:
+            continue
+        if fact["kind"] == "policy_decision" and fact["seq"] in answered:
             continue
         # A stalled loop repeats the same veto every round; five slots should
         # not all say the same thing (same lesson as the dashboard fold).

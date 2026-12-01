@@ -405,6 +405,42 @@ class McpServer:
                 ) from None
         return candidate
 
+    def _input_path(self, raw: Any, *, kind: str, workspace: Path | None = None) -> Path:
+        """Resolve a file the caller handed us, the way the caller meant it.
+
+        An MCP caller thinks in workspace-relative paths: that is what
+        ``xenon_verify`` accepts for a claim target, and it is what an agent
+        types right after ``xenon_run_task`` returned ``docs/x.ledger.jsonl``.
+        The server process' cwd is a coincidence of how it was started, so it
+        must not be the first guess — resolving there made ``xenon_evidence``
+        answer "ledger not found" for a file that plainly exists, which is
+        worse than an error: it is a false statement about the workspace.
+
+        The error names every candidate that was tried, because a caller that
+        cannot see where we looked can only retry blindly.
+        """
+
+        text = str(raw or "").strip()
+        if not text:
+            raise ToolError(f"{kind} is required")
+        candidate = Path(text).expanduser()
+        if candidate.is_absolute():
+            tried = [candidate]
+        else:
+            tried = []
+            for root in (workspace, self.workspace, Path.cwd()):
+                if root is None:
+                    continue
+                if root not in tried:
+                    tried.append(root)
+            tried = [root / candidate for root in tried]
+        for path in tried:
+            resolved = path.resolve()
+            if resolved.is_file():
+                return resolved
+        shown = " or ".join(str(path) for path in tried)
+        raise ToolError(f"{kind} not found: {shown}")
+
     def _permission_for(self, raw: Any) -> str:
         requested = str(raw or self.permission).strip().lower().replace("_", "-")
         if requested not in PERMISSION_RANK:
@@ -505,6 +541,16 @@ class McpServer:
             target = str(item.get("target") or "").strip()
             if not target:
                 raise ToolError(f"claims[{index}].target is required")
+            probe_path = Path(target).expanduser()
+            if not probe_path.is_absolute():
+                probe_path = workspace / probe_path
+            if probe_path.is_dir():
+                raise ToolError(
+                    f"claims[{index}].target is a directory, not a file: {target}. "
+                    "Name the files instead — a directory cannot be matched "
+                    "against a change set, and answering `contradicted` would "
+                    "be an accusation for a badly formed claim."
+                )
             kind = str(item.get("kind") or "file_changed").strip()
             if kind not in {"file_created", "file_changed"}:
                 raise ToolError(
@@ -536,11 +582,30 @@ class McpServer:
             session="verify",
         )
         status = result.evidence_status
+        # No base means only uncommitted work was compared.  The verdict token
+        # stays what the protocol says (#464 pre-registered it), but the
+        # sentence and the per-claim reason must not claim more than was seen:
+        # "the workspace shows no such change" is false when the change is
+        # sitting in HEAD.
+        baseline_missing = not result.base and bool(result.head)
+        answer = _VERDICT_SENTENCE.get(status, status)
+        if baseline_missing and status in {"contradicted", "partial"}:
+            answer = (
+                "Not found in the uncommitted diff. With no base the committed "
+                "work was never looked at, so this proves nothing on its own."
+            )
         payload = {
             "verdict": status,
-            "answer": _VERDICT_SENTENCE.get(status, status),
+            "answer": answer,
             "workspace": result.workspace,
             "base": result.base,
+            "baseline_missing": baseline_missing,
+            "how_to_fix": (
+                "传 base=<你开工前的 commit>（例如 git rev-parse HEAD~1）再核一次；"
+                "否则只比较了未提交改动。"
+            )
+            if baseline_missing
+            else "",
             "head": result.head,
             "claims": [
                 {
@@ -562,12 +627,7 @@ class McpServer:
         return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
 
     def _blocking_reason(self, arguments: Mapping[str, Any]) -> str:
-        raw = str(arguments.get("ledger") or "").strip()
-        if not raw:
-            raise ToolError("ledger is required")
-        path = Path(raw).expanduser()
-        if not path.is_file():
-            raise ToolError(f"ledger not found: {path}")
+        path = self._input_path(arguments.get("ledger"), kind="ledger")
 
         from xenon.ledger.store import Ledger
         from xenon.replay import why
@@ -578,12 +638,7 @@ class McpServer:
         return json.dumps(why(events), ensure_ascii=False, indent=2, default=str)
 
     def _evidence(self, arguments: Mapping[str, Any]) -> str:
-        raw = str(arguments.get("ledger") or "").strip()
-        if not raw:
-            raise ToolError("ledger is required")
-        path = Path(raw).expanduser()
-        if not path.is_file():
-            raise ToolError(f"ledger not found: {path}")
+        path = self._input_path(arguments.get("ledger"), kind="ledger")
         from xenon.report import build_report
 
         report = build_report(path)
@@ -607,13 +662,10 @@ class McpServer:
         return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
 
     def _audit(self, arguments: Mapping[str, Any]) -> str:
-        raw = str(arguments.get("transcript") or "").strip()
-        if not raw:
-            raise ToolError("transcript is required")
-        transcript = Path(raw).expanduser()
-        if not transcript.is_file():
-            raise ToolError(f"transcript not found: {transcript}")
         workspace = self._workspace_for(arguments.get("workspace"))
+        transcript = self._input_path(
+            arguments.get("transcript"), kind="transcript", workspace=workspace
+        )
         from xenon.external import audit, to_report
 
         result = audit(

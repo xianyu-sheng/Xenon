@@ -407,3 +407,101 @@ def test_an_open_debt_still_shows_on_a_blocked_run() -> None:
     facts = why(ledger.read())["facts"]
 
     assert [fact["text"] for fact in facts] == ["e1: no test run"]
+
+
+def test_an_answered_approval_decides_nothing() -> None:
+    """A question and its answer are one episode, not two facts.
+
+    Found by pointing ``xenon_blocking_reason`` at a real delivered ledger:
+    the run asked for approval, got it, ran the test and delivered — and the
+    report explained that success with the approval request it had already
+    answered, with an empty ``next_step`` beside it.
+    """
+
+    ledger = _ledger()
+    _append(ledger, EventKind.TASK_STARTED, objective="fix and ship")
+    _append(
+        ledger,
+        EventKind.POLICY_DECISION,
+        kind="require_approval",
+        reason="verify requires approval",
+        scope=["verify", "pytest -q"],
+    )
+    _append(
+        ledger,
+        EventKind.USER_APPROVAL,
+        approved=True,
+        reason="verify requires approval",
+        scope=["verify", "pytest -q"],
+        tool="verify",
+    )
+    _append(ledger, EventKind.DELIVERED, answer="done", claims=[], verdicts=[])
+    _append(ledger, EventKind.FINALIZED, commit="abc1234", evidence_status="verified")
+
+    data = why(ledger.read())
+
+    assert data["delivered"] is True
+    assert data["facts"] == []
+    assert data["reason"] == ""
+    assert data["next_step"] == ""
+
+
+def test_a_question_nobody_answered_is_still_the_reason() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.POLICY_DECISION,
+        kind="require_approval",
+        reason="verify requires approval",
+        scope=["verify", "pytest -q"],
+    )
+
+    data = why(ledger.read())
+
+    assert "verify requires approval" in data["reason"]
+    assert data["facts"][0]["kind"] == "policy_decision"
+
+
+def test_an_approval_for_another_scope_does_not_close_the_question() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.POLICY_DECISION,
+        kind="require_approval",
+        reason="shell needs approval",
+        scope=["shell", "rm -rf build"],
+    )
+    _append(
+        ledger,
+        EventKind.USER_APPROVAL,
+        approved=True,
+        reason="ok",
+        scope=["edit"],
+    )
+
+    data = why(ledger.read())
+
+    assert [fact["kind"] for fact in data["facts"]] == ["policy_decision"]
+
+
+def test_a_denied_approval_is_the_reason_not_the_question() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.POLICY_DECISION,
+        kind="require_approval",
+        reason="verify requires approval",
+        scope=["verify"],
+    )
+    _append(
+        ledger,
+        EventKind.USER_APPROVAL,
+        approved=False,
+        reason="verify requires approval",
+        scope=["verify"],
+    )
+
+    data = why(ledger.read())
+
+    assert data["reason"] == "审批未通过：verify requires approval"
+    assert [fact["kind"] for fact in data["facts"]] == ["user_approval"]

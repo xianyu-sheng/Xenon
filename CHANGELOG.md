@@ -4,6 +4,31 @@
 
 ## [Unreleased]
 
+### fix(mcp)：一个真实 agent 客户端踩到的三处，修掉的是「它在替事实断言」
+
+不是跑测试发现的，是把 Xenon 接成 Pi 的 MCP server 之后，真用它干活时被卡住的。原始
+输入输出逐字记在 [`evidence/mcp-dogfood/2026-12-01-three-defects.md`](docs/evidence/mcp-dogfood/2026-12-01-three-defects.md)，修完之后用**新进程**真 stdio 握手复验过一遍。
+
+1. **相对路径被解析到服务进程的 cwd**（`xenon_evidence` / `xenon_blocking_reason` /
+   `xenon_audit`）——而 `xenon_run_task` 返回的就是工作区相对路径，`xenon_verify` 的 `target`
+   也按工作区解析。于是 `ledger not found: docs\...` 成了一个**假陈述**：文件就在那儿。
+   现在三个工具共用 `_input_path()`：先工作区、再 cwd，报错列出全部候选路径。
+2. **已经回答过的审批请求被当成「决定性事实」**：一个**已交付**、`verified` 的账本，
+   `xenon_blocking_reason` 在 `reason` 里给出一条中途的 `require_approval`，而下一行就是
+   `user_approval approved=true`。`xenon replay --why` 同源出错（不是两个实现各错一次）。
+   修法是从根上：一个问题与它的答案是**一段**（和 #469 修的「已结清债务不列」同一形状），
+   按 scope 匹配；没被回答的问题仍然是决定性事实，被拒的审批仍然是理由。已交付的一轮不再
+   给出一个「停止原因」。
+3. **没看过的东西被说成「撒谎」**：不传 `base` 时，已提交的改动会被判成 `contradicted`，
+   `answer` 还写着「工作区没有这个改动」。判定词不变（协议是预注册的），但句子必须诚实：
+   新增 `baseline_missing` / `how_to_fix`，`answer` 与逐条 `reason` 改说「不在未提交改动里
+   （可能已经提交）」。目录声明（`target: "docs/"`）不再拿一个文件夹比对变动集然后回
+   `contradicted`，而是点名第几条声明报错。
+
+顺手修掉一处**文档与代码互相矛盾**：`VERDICT_PROTOCOL.md` 把「没有基线」列进 `unverifiable`，
+而 §三 和样本 01 都是「退化成只看未提交改动、不在其中仍算 `contradicted`」。协议本身没改，
+改的是那一行自相矛盾的表述。
+
 ### docs(contributing)：一张「改动该落在哪」的地图，顺带修掉 MCP 工具数字漂移
 
 [#292](https://github.com/xianyu-sheng/Xenon/issues/292) 说的是「kernel vs legacy」，但这个二分
