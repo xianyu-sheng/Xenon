@@ -58,11 +58,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1796109082,
+          "publishTimestamp": 1796109806,
           "source": {
             "type": "git",
             "url": "https://github.com/xianyu-sheng/Xenon",
-            "commit": "03b9e63acdf85d2fdc3c4e430f691f647ada8ea4",
+            "commit": "904bc5d3d3185c74e2fbdd9749d412be455e82c6",
             "path": "integrations/dsh-plugin-xenon"
           },
           "engines": {
