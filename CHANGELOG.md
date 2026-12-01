@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+### docs：首装到首个交付的实测（37 秒），以及它暴露的两个墙
+
+用一个干净 venv（Python 3.12）从 wheel 装到底、跑一个确定性 plan：
+
+```
+venv 8s + 装 27s + xenon --version 0s + 首次交付 2s  =  37s
+finalized evidence=verified sha=0a57fe1 · 真实提交 1 个文件
+```
+
+但**照着文档走会先撞两次墙**（记录在 `docs/evidence/install/2026-12-01-clean-install.md`）：
+
+- 默认 `--permission auto-edit` 下，含 `verify` 的 plan 直接 `blocked`（`verify requires a grant`）；
+- 换 `scoped` 更早停（`write requires approval`）；
+- headless 没有审批通道，所以 `grant` 没人能批——只有 `bypass` 能过。
+
+文档已改：plan 的例子写 `--permission bypass`，并说明为什么是它、以及这是一次值得明确打出来的信任授予。
+**不改为默认**：那等于取消了审批这个概念。更深的修法（从计划本身派生一次性授权）开成 #467。
+
+其他记录：GitHub Release 直链在国内网络被重置（3 次全失败），文档里的安装命令应改成 PyPI 优先。
+
 ### docs + tests：裁决准确性的协议与第一批可复跑样本（#464）
 
 自报「准确率 92%」没人信也反驳不了。这份协议把口径写死，让任何人能复跑、能反对：
