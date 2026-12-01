@@ -47,9 +47,9 @@ Xenon 对外的 MCP 表面（5 个工具）是**产品**，不是副产品；但
   1. **描述在撒谎**：`"Audit another agent's Claude Code transcript"` —— 早就支持四种格式
      （claude-code / codex / deepseek-harness / pi），而且最常用的场景是**审自己**的会话。
      一个模型读这张工具表，会以为它只能读 Claude Code。
-  2. **审错目录会把结论变成指控**：拿 35MB 的另一个项目日志配 `--workspace D:/Xenon` 跑，
-     得到 247 条声明：一部分「获佐证」（`README.md` 到处都有），其余「冲突」。
-     两个数字都是目录不对的产物。
+  2. **会话目录与审计目录不一致**：第一版规则是「不一致就一条都不判」，上线 30 秒后
+     就被我自己的会话推翻了——它把 41 条绝对路径声明全扔掉（详见证据文件里的「两处错误」）。
+     现在只有**相对路径**的声明受会话目录影响，绝对路径照样核。
 - **做了什么**：读日志头里声明的 `cwd`（Pi/DSH/Claude Code 在头部，Codex 在
   `session_meta.payload`，占位符 `<WORKSPACE>` 跳过）；与审计目录不一致时**一条都不判**，
   理由写进 `notes`，机读字段放在 `limits.workspace_mismatch` / `limits.declared_workspace`。
