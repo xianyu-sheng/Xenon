@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### test(eval)：裁决准确性样本补到 10 条，并写出结果表的骨架（#464）
+
+上一批交了协议 + 5 条样本。这次补齐到 10 条，正好覆盖协议里点名的十种情形：
+
+| 新增 | 锁住的规则 |
+| --- | --- |
+| `06-unclaimed-changes-make-it-partial` | 有它没声称的改动 → `partial`，不是撒谎 |
+| `07-truncated-session` | 会话还在跑、最后一条记录被切断 → 能读多少读多少 |
+| `08-no-vcs-unverifiable` | 没有 VCS → 全部 `unverifiable` 并说明原因 |
+| `09-unknown-format` | 格式不认识 → 零声明 + 说明，不猜 |
+| `10-failed-write-then-edit` | 失败的 write 不产生 created，成功的 edit 产生 changed |
+
+样本 harness 扩了两个开关：`no_vcs`（探针答不出来 ≠ 答"没改动"）与 `notes_contain`
+（说明文字也要被断言，否则"我核不了"可以被悄悄删掉）。
+
+`docs/eval/VERDICT_RESULTS.md` 是结果表的骨架：**报一致率与分歧清单，不报"我们准确率 N%"**；
+标注表先留空，并在数字之前写清四条已知边界（样本是合成的、探针是构造的、10 条不构成统计显著、
+难点在"算不算一条声明"而不是三选一）。
+
 ### feat(mcp)：`xenon_verify` 与 `xenon_blocking_reason` —— 把「事中裁决」做成四个工具
 
 MCP 面原来只有三个工具，其中 `xenon_run_task` 是「把活交给 Xenon」——那是**替代**它，

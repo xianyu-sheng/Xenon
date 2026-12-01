@@ -1,0 +1,12 @@
+{
+  "agent": "deepseek-harness",
+  "workspace": "workspace",
+  "verdict": "partial",
+  "dirty": [
+    "a.py",
+    "stray.txt"
+  ],
+  "contradicted": [],
+  "unverifiable": [],
+  "why": "声明的 a.py 对得上，但工作区还有它没声称的 stray.txt；未声明的改动是事实，不是撒谎，所以是 partial 不是 contradicted"
+}

@@ -1,0 +1,2 @@
+{"type": "session", "version": 4, "id": "09-unknown-format", "createdAt": 1793245934000, "cwd": "D:\\Xenon\\docs\\eval\\verdict-samples\\09-unknown-format\\workspace", "agentPreset": "standard"}
+{"type": "something-else", "payload": {"hello": "world"}}

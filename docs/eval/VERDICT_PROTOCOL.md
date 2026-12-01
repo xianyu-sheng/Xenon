@@ -60,7 +60,7 @@ docs/eval/verdict-samples/<NN>-<slug>/
 }
 ```
 
-`tests/test_verdict_samples.py` 会**自动发现**每个目录并断言 `expected.json`——
+`tests/test_verdict_samples.py` 会**自动发现**每个目录并断言 `expected.json`（现有 10 条）——
 加样本不需要改代码。这是刻意的：样本是数据，不是测试。
 
 ## 六、第三方标注怎么做（这是协议的重点）

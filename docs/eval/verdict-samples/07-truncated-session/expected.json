@@ -1,0 +1,11 @@
+{
+  "agent": "deepseek-harness",
+  "workspace": "workspace",
+  "verdict": "verified",
+  "dirty": [
+    "a.py"
+  ],
+  "contradicted": [],
+  "unverifiable": [],
+  "why": "最后一条记录写到一半就被切断：能读多少读多少，已完成的 write 仍然算声明"
+}

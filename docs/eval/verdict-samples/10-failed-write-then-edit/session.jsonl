@@ -1,0 +1,5 @@
+{"type": "session", "version": 4, "id": "10-failed-write-then-edit", "createdAt": 1793245934000, "cwd": "D:\\Xenon\\docs\\eval\\verdict-samples\\10-failed-write-then-edit\\workspace", "agentPreset": "standard"}
+{"type": "tool/call", "seq": 1, "time": 1793245934001, "data": {"turn": 1, "step": 1, "callId": "c1", "name": "write", "arguments": "{\"file_path\": \"{{ws}}/a.py\", \"content\": \"first\\n\"}"}}
+{"type": "tool/result", "seq": 2, "time": 1793245934002, "data": {"turn": 1, "step": 1, "message": {"role": "tool", "toolCallId": "c1", "content": [{"type": "text", "text": "ok"}], "isError": true}}}
+{"type": "tool/call", "seq": 3, "time": 1793245934003, "data": {"turn": 1, "step": 1, "callId": "c2", "name": "edit", "arguments": "{\"file_path\": \"{{ws}}/a.py\", \"old_string\": \"first\", \"new_string\": \"second\"}"}}
+{"type": "tool/result", "seq": 4, "time": 1793245934004, "data": {"turn": 1, "step": 1, "message": {"role": "tool", "toolCallId": "c2", "content": [{"type": "text", "text": "ok"}], "isError": false}}}

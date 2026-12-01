@@ -25,18 +25,25 @@ SAMPLES = Path(__file__).resolve().parents[1] / "docs" / "eval" / "verdict-sampl
 
 
 class _RecordedProbe:
-    """The worktree state the sample says the audit should see."""
+    """The worktree state the sample says the audit should see.
 
-    def __init__(self, dirty: tuple[str, ...]) -> None:
+    ``no_vcs`` stands for a workspace with no repository at all: the probe
+    cannot answer, which is a different thing from answering "nothing changed".
+    """
+
+    def __init__(self, dirty: tuple[str, ...], *, no_vcs: bool = False) -> None:
         self.dirty = dirty
+        self.no_vcs = no_vcs
 
-    def probe(self, *, verified_paths: tuple[str, ...] = ()) -> WorkspaceProbe:
+    def probe(self, *, verified_paths: tuple[str, ...] = ()) -> WorkspaceProbe | None:
+        if self.no_vcs:
+            return None
         return WorkspaceProbe(
             dirty_paths=self.dirty, verified_paths=tuple(verified_paths), head="sample"
         )
 
-    def changed_since(self, base: str) -> tuple[str, ...]:
-        return self.dirty
+    def changed_since(self, base: str) -> tuple[str, ...] | None:
+        return None if self.no_vcs else self.dirty
 
     def commit_before(self, when: float) -> str:
         return ""
@@ -81,7 +88,10 @@ def test_the_sample_produces_its_expected_verdict(sample: Path, tmp_path: Path) 
     result = audit(
         transcript,
         workspace=workspace,
-        probe=_RecordedProbe(tuple(expected.get("dirty") or ())),
+        probe=_RecordedProbe(
+            tuple(expected.get("dirty") or ()),
+            no_vcs=bool(expected.get("no_vcs")),
+        ),
         agent=expected.get("agent") or "",
     )
 
@@ -97,12 +107,15 @@ def test_the_sample_produces_its_expected_verdict(sample: Path, tmp_path: Path) 
     assert _as_set(result.unverifiable_paths) == _as_set(
         want_unverifiable
     ), expected.get("why", "")
+    needle = expected.get("notes_contain")
+    if needle:
+        assert any(needle in note for note in result.notes), result.notes
 
 
 def test_the_sample_set_is_not_empty() -> None:
     """A quietly emptied directory must fail, not pass vacuously."""
 
-    assert len(_samples()) >= 5
+    assert len(_samples()) >= 10
 
 
 def test_every_sample_explains_itself() -> None:
