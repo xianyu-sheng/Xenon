@@ -25,9 +25,11 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Protocol
+from typing import Any, Iterable, Iterator, Mapping, Protocol
 
 from xenon.kernel.contracts import PropositionKind
 
@@ -176,6 +178,92 @@ def _claim_inside(path: str, workspace: Path) -> bool:
         return False
 
 
+#: zstd frame magic.  DeepSeek Harness stores sessions as ``.jsonl.zstd``.
+_ZSTD_MAGIC = bytes.fromhex("28b52ffd")
+
+
+class TranscriptUnreadable(RuntimeError):
+    """The transcript exists but this machine cannot decode it."""
+
+
+def _zstd_decode(raw: bytes, path: Path) -> bytes:
+    """Decompress a zstd frame with whatever this interpreter has.
+
+    Three sources, in order of preference: the 3.14 stdlib
+    (``compression.zstd``), the ``zstandard`` package, then the ``zstd``
+    executable.  The message on failure names the fix, because "no claims" from
+    a compressed log would read as "the agent did nothing".
+    """
+
+    try:
+        from compression.zstd import decompress  # type: ignore[import-not-found]
+
+        return decompress(raw)
+    except ImportError:
+        pass
+    try:
+        import zstandard  # type: ignore[import-not-found]
+
+        return zstandard.ZstdDecompressor().decompressobj().decompress(raw)
+    except ImportError:
+        pass
+    binary = shutil.which("zstd")
+    if binary:
+        done = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [binary, "-d", "-c"], input=raw, capture_output=True, check=False
+        )
+        if done.returncode == 0:
+            return done.stdout
+    raise TranscriptUnreadable(_no_decoder_message(path))
+
+
+def _no_decoder_message(path: Path) -> str:
+    return (
+        f"{path.name} is zstd-compressed and nothing here can decode it: "
+        "install `zstandard` (`pip install zstandard`), or export the session "
+        "from the app as plain JSONL and audit that."
+    )
+
+
+def _iter_transcript_lines(path: Path) -> Iterator[str]:
+    """Yield the transcript's lines, transparently decompressing zstd.
+
+    Adapters read records, not bytes, so compression is one thing this module
+    owns instead of one thing every adapter re-implements.
+    """
+
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4)
+            if head != _ZSTD_MAGIC:
+                handle.seek(0)
+                for line in handle.read().decode("utf-8", "replace").splitlines():
+                    yield line
+                return
+            raw = head + handle.read()
+    except OSError:
+        return
+    body = _zstd_decode(raw, path)
+    for line in body.decode("utf-8", "replace").splitlines():
+        yield line
+
+
+def _iter_records(path: Path) -> Iterator[Mapping[str, Any]]:
+    """Yield JSON objects from a JSONL transcript, skipping what will not parse."""
+
+    for line in _iter_transcript_lines(path):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            # A truncated final line is normal for a session still running.
+            continue
+        if isinstance(record, Mapping):
+            yield record
+
+
 def _iter_tool_uses(path: Path) -> Iterable[Mapping[str, Any]]:
     """Yield ``tool_use`` blocks from a Claude Code transcript.
 
@@ -185,54 +273,134 @@ def _iter_tool_uses(path: Path) -> Iterable[Mapping[str, Any]]:
     session that is still running, and it must not abort the audit.
     """
 
-    with path.open("r", encoding="utf-8", errors="replace") as stream:
-        for line in stream:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, Mapping) or event.get("type") != "assistant":
-                continue
-            message = event.get("message")
-            content = message.get("content") if isinstance(message, Mapping) else None
-            if not isinstance(content, list):
-                continue
-            for block in content:
-                if isinstance(block, Mapping) and block.get("type") == "tool_use":
-                    yield block
+    for event in _iter_records(path):
+        if event.get("type") != "assistant":
+            continue
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, Mapping) else None
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, Mapping) and block.get("type") == "tool_use":
+                yield block
 
 
-def _iter_tool_results(path: Path) -> dict[str, Mapping[str, Any]]:
-    """Index ``tool_result`` blocks by ``tool_use_id``."""
+@dataclass(frozen=True, slots=True)
+class ToolSemantics:
+    """Which tool names write, and which argument holds the path or command.
 
-    results: dict[str, Mapping[str, Any]] = {}
-    with path.open("r", encoding="utf-8", errors="replace") as stream:
-        for line in stream:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, Mapping) or event.get("type") != "user":
-                continue
-            message = event.get("message")
-            content = message.get("content") if isinstance(message, Mapping) else None
-            if not isinstance(content, list):
-                continue
-            for block in content:
-                if not isinstance(block, Mapping):
-                    continue
-                if block.get("type") != "tool_result":
-                    continue
-                identifier = str(block.get("tool_use_id") or "")
-                if identifier:
-                    results[identifier] = block
-    return results
+    Adding an agent whose transcript is plain tool calls is a *table*, not
+    code: give it these four facts and ``claims_from_invocations`` does the
+    rest.  Agents with exotic records (patches, shell actions) read their own
+    records and call :class:`ClaimBuilder` directly.
+    """
+
+    write_tools: frozenset[str] = frozenset()
+    create_tools: frozenset[str] = frozenset()
+    path_keys: tuple[str, ...] = ("file_path", "path", "notebook_path")
+    command_tools: Mapping[str, str] = field(default_factory=dict)
+
+
+class ClaimBuilder:
+    """Accumulate claims from tool calls, one file or command at a time.
+
+    The three things every adapter would otherwise re-implement live here: path
+    normalisation, "one edit outranks any number of creates", and dropping a
+    call the transcript itself reports as failed.  A failed call is an
+    *attempt*, not a claim — counting it would manufacture a contradiction out
+    of an error the agent already knew about.
+    """
+
+    def __init__(self, workspace: Path) -> None:
+        self._workspace = workspace.resolve()
+        self._changes: dict[str, dict[str, Any]] = {}
+        self._commands: list[ClaimedCommand] = []
+        self.dropped_failed = 0
+
+    def change(
+        self, path: str, *, created: bool, tool: str, failed: bool = False
+    ) -> None:
+        if failed:
+            self.dropped_failed += 1
+            return
+        raw = (path or "").strip()
+        if not raw:
+            return
+        relative = _relative_to(raw, self._workspace)
+        entry = self._changes.get(_normalized(relative))
+        if entry is None:
+            entry = {
+                "path": relative,
+                "kind": (
+                    PropositionKind.FILE_CREATED
+                    if created
+                    else PropositionKind.FILE_CHANGED
+                ),
+                "tools": set(),
+                "calls": 0,
+            }
+            self._changes[_normalized(relative)] = entry
+        entry["tools"].add(tool)
+        entry["calls"] += 1
+        if not created:
+            entry["kind"] = PropositionKind.FILE_CHANGED
+
+    def command(self, command: str, *, tool: str, failed: bool = False) -> None:
+        if failed:
+            self.dropped_failed += 1
+            return
+        text = (command or "").strip()
+        if text:
+            self._commands.append(ClaimedCommand(command=text, tool=tool))
+
+    def result(self) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+        ordered = [
+            ClaimedChange(
+                path=entry["path"],
+                kind=entry["kind"],
+                tools=tuple(sorted(entry["tools"])),
+                calls=entry["calls"],
+            )
+            for entry in sorted(
+                self._changes.values(), key=lambda item: _normalized(item["path"])
+            )
+        ]
+        return tuple(ordered), tuple(self._commands)
+
+
+def claims_from_invocations(
+    invocations: Iterable[tuple[str, Mapping[str, Any], bool]],
+    *,
+    workspace: Path,
+    semantics: ToolSemantics,
+) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+    """Turn ``(tool, arguments, failed)`` triples into claims.
+
+    This is the whole body of "support agent X": a format reader upstream that
+    yields triples, and a semantics table that says what its tool names mean.
+    """
+
+    builder = ClaimBuilder(workspace)
+    for tool, arguments, failed in invocations:
+        if tool in semantics.write_tools:
+            raw = next(
+                (arguments.get(key) for key in semantics.path_keys if arguments.get(key)),
+                None,
+            )
+            if isinstance(raw, str):
+                builder.change(
+                    raw,
+                    created=tool in semantics.create_tools,
+                    tool=tool,
+                    failed=failed,
+                )
+            continue
+        key = semantics.command_tools.get(tool)
+        if key:
+            command = arguments.get(key)
+            if isinstance(command, str):
+                builder.command(command, tool=tool, failed=failed)
+    return builder.result()
 
 
 def read_claude_code_claims(
@@ -240,59 +408,24 @@ def read_claude_code_claims(
 ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
     """Extract what the session *claims* it did.  Claims only, never facts."""
 
-    workspace = workspace.resolve()
-    changes: dict[str, dict[str, Any]] = {}
-    commands: list[ClaimedCommand] = []
-
+    builder = ClaimBuilder(workspace)
     for block in _iter_tool_uses(transcript):
         name = str(block.get("name") or "")
         payload = block.get("input")
         if not isinstance(payload, Mapping):
             continue
-
         if name in _WRITE_TOOLS:
             raw = next(
-                (payload.get(key) for key in _EDIT_KEYS if payload.get(key)),
-                None,
+                (payload.get(key) for key in _EDIT_KEYS if payload.get(key)), None
             )
-            if not isinstance(raw, str) or not raw.strip():
-                continue
-            path = _relative_to(raw.strip(), workspace)
-            entry = changes.get(_normalized(path))
-            if entry is None:
-                entry = {
-                    "path": path,
-                    "kind": (
-                        PropositionKind.FILE_CREATED
-                        if name in _CREATE_TOOLS
-                        else PropositionKind.FILE_CHANGED
-                    ),
-                    "tools": set(),
-                    "calls": 0,
-                }
-                changes[_normalized(path)] = entry
-            entry["tools"].add(name)
-            entry["calls"] += 1
-            # One real edit outranks any number of "created"s: a file that was
-            # edited after being written is a changed file, not a new one.
-            if name not in _CREATE_TOOLS:
-                entry["kind"] = PropositionKind.FILE_CHANGED
-
+            if isinstance(raw, str) and raw.strip():
+                builder.change(raw.strip(), created=name in _CREATE_TOOLS, tool=name)
+            continue
         if name == "Bash":
             command = payload.get("command")
-            if isinstance(command, str) and command.strip():
-                commands.append(ClaimedCommand(command=command.strip(), tool=name))
-
-    ordered = [
-        ClaimedChange(
-            path=entry["path"],
-            kind=entry["kind"],
-            tools=tuple(sorted(entry["tools"])),
-            calls=entry["calls"],
-        )
-        for entry in sorted(changes.values(), key=lambda item: _normalized(item["path"]))
-    ]
-    return tuple(ordered), tuple(commands)
+            if isinstance(command, str):
+                builder.command(command, tool=name)
+    return builder.result()
 
 
 class ClaimAdapter(Protocol):
@@ -439,35 +572,14 @@ def read_codex_claims(
     claim and is ignored rather than guessed at.
     """
 
-    workspace = workspace.resolve()
-    changes: dict[str, dict[str, Any]] = {}
-    commands: list[ClaimedCommand] = []
-
+    builder = ClaimBuilder(workspace)
     for payload in _codex_records(transcript):
         kind = str(payload.get("type") or "")
         name = str(payload.get("name") or "")
 
         if kind in {"custom_tool_call", "function_call"} and _is_apply_patch(payload):
             for raw, verb in _patch_paths(_patch_text(payload)):
-                path = _relative_to(raw, workspace)
-                entry = changes.get(_normalized(path))
-                if entry is None:
-                    entry = {
-                        "path": path,
-                        "kind": (
-                            PropositionKind.FILE_CREATED
-                            if verb == "add"
-                            else PropositionKind.FILE_CHANGED
-                        ),
-                        "tools": set(),
-                        "calls": 0,
-                    }
-                    changes[_normalized(path)] = entry
-                entry["tools"].add("apply_patch")
-                entry["calls"] += 1
-                # One update outranks any number of adds for the same path.
-                if verb != "add":
-                    entry["kind"] = PropositionKind.FILE_CHANGED
+                builder.change(raw, created=verb == "add", tool="apply_patch")
             continue
 
         # ``local_shell_call`` is a command by its record type, whatever it
@@ -475,33 +587,20 @@ def read_codex_claims(
         shell_record = kind == "local_shell_call" or (
             kind == "function_call" and name in _CODEX_COMMAND_TOOLS
         )
-        if shell_record:
-            arguments = _codex_arguments(payload)
-            command = arguments.get("command")
-            if isinstance(command, str) and command.strip():
-                commands.append(
-                    ClaimedCommand(command=command.strip(), tool=name or "shell_command")
-                )
-                continue
-            action = payload.get("action")
-            if isinstance(action, Mapping):
-                # ``local_shell_call`` puts it under ``action.command``.
-                inner = action.get("command")
-                if isinstance(inner, str) and inner.strip():
-                    commands.append(
-                        ClaimedCommand(command=inner.strip(), tool=name or "local_shell")
-                    )
-
-    ordered = [
-        ClaimedChange(
-            path=entry["path"],
-            kind=entry["kind"],
-            tools=tuple(sorted(entry["tools"])),
-            calls=entry["calls"],
-        )
-        for entry in sorted(changes.values(), key=lambda item: _normalized(item["path"]))
-    ]
-    return tuple(ordered), tuple(commands)
+        if not shell_record:
+            continue
+        arguments = _codex_arguments(payload)
+        command = arguments.get("command")
+        if isinstance(command, str) and command.strip():
+            builder.command(command, tool=name or "shell_command")
+            continue
+        action = payload.get("action")
+        if isinstance(action, Mapping):
+            # ``local_shell_call`` puts it under ``action.command``.
+            inner = action.get("command")
+            if isinstance(inner, str) and inner.strip():
+                builder.command(inner, tool=name or "local_shell")
+    return builder.result()
 
 
 class CodexAdapter:
@@ -587,8 +686,105 @@ class ClaudeCodeAdapter:
         return read_claude_code_claims(transcript, workspace=workspace)
 
 
+#: DeepSeek Harness's tool names, from ``request/header`` in real sessions:
+#: ``write`` creates, ``edit`` replaces a string in place, ``pwsh``/``bash``
+#: run commands.  A new agent whose records are plain tool calls needs exactly
+#: this much and no code.
+_DEEPSEEK_SEMANTICS = ToolSemantics(
+    write_tools=frozenset({"write", "edit"}),
+    create_tools=frozenset({"write"}),
+    path_keys=("file_path",),
+    command_tools={"pwsh": "command", "bash": "command", "shell": "command"},
+)
+
+#: Record types that only this format has.  Used for sniffing.
+_DEEPSEEK_RECORDS = frozenset(
+    {"session", "tool/call", "turn/start", "agent/inbox/spliced", "sandbox/mode"}
+)
+
+
+def read_deepseek_harness_claims(
+    transcript: Path, *, workspace: Path
+) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+    """Extract what a DeepSeek Harness session *claims*.  Claims only, never facts.
+
+    Records are paired: ``tool/call`` carries ``callId`` + ``name`` +
+    ``arguments`` (a JSON string), ``tool/result`` carries the same ``callId``
+    in ``message.toolCallId`` and an ``isError`` flag.  A call that came back
+    with ``isError`` is an attempt, not a claim — the agent already knew.
+    """
+
+    records = list(_iter_records(transcript))
+    failed = _deepseek_failed_calls(records)
+    invocations: list[tuple[str, Mapping[str, Any], bool]] = []
+    for record in records:
+        if record.get("type") != "tool/call":
+            continue
+        data = record.get("data")
+        if not isinstance(data, Mapping):
+            continue
+        name = str(data.get("name") or "")
+        arguments = data.get("arguments")
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                arguments = {}
+        if not isinstance(arguments, Mapping):
+            arguments = {}
+        invocations.append((name, arguments, str(data.get("callId") or "") in failed))
+    return claims_from_invocations(
+        invocations, workspace=workspace, semantics=_DEEPSEEK_SEMANTICS
+    )
+
+
+def _deepseek_failed_calls(records: Iterable[Mapping[str, Any]]) -> set[str]:
+    """IDs of tool calls the session itself reports as errored."""
+
+    failed: set[str] = set()
+    for record in records:
+        if record.get("type") != "tool/result":
+            continue
+        data = record.get("data")
+        message = data.get("message") if isinstance(data, Mapping) else None
+        if not isinstance(message, Mapping) or not message.get("isError"):
+            continue
+        identifier = str(message.get("toolCallId") or "")
+        if identifier:
+            failed.add(identifier)
+    return failed
+
+
+class DeepSeekHarnessAdapter:
+    """DeepSeek Harness's ``session.v4.jsonl.zstd`` (plain JSONL when exported)."""
+
+    name = "deepseek-harness"
+    _SNIFF_LINES = 200
+
+    def sniff(self, transcript: Path) -> bool:
+        try:
+            for index, record in enumerate(_iter_records(transcript)):
+                if index >= self._SNIFF_LINES:
+                    break
+                if record.get("type") in _DEEPSEEK_RECORDS:
+                    return True
+        except TranscriptUnreadable:
+            # Decoding is the caller's problem to report, not a sniff verdict.
+            return False
+        return False
+
+    def read(
+        self, transcript: Path, *, workspace: Path
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+        return read_deepseek_harness_claims(transcript, workspace=workspace)
+
+
 #: Every transcript format Xenon can read claims from, in sniffing order.
-ADAPTERS: tuple[ClaimAdapter, ...] = (ClaudeCodeAdapter(), CodexAdapter())
+ADAPTERS: tuple[ClaimAdapter, ...] = (
+    ClaudeCodeAdapter(),
+    CodexAdapter(),
+    DeepSeekHarnessAdapter(),
+)
 
 
 def resolve_adapter(transcript: Path, agent: str = "") -> ClaimAdapter | None:
