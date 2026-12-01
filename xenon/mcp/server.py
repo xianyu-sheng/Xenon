@@ -212,10 +212,12 @@ TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "xenon_audit",
         "description": (
-            "Audit another agent's Claude Code transcript against a workspace. "
-            "The transcript only provides claims; Xenon's own probe provides the "
-            "facts. Claims outside the workspace are reported as out_of_scope, "
-            "not as contradictions."
+            "Audit a session transcript against a workspace — another agent's, or "
+            "your own (Claude Code, Codex, DeepSeek Harness, Pi). The transcript "
+            "only provides claims; Xenon's own probe provides the facts. Claims "
+            "outside the workspace, writes hidden inside code sandboxes, and "
+            "transcripts whose recorded cwd is a different directory are reported "
+            "as out_of_scope, never as contradictions."
         ),
         "inputSchema": {
             "type": "object",
@@ -234,7 +236,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
                 },
                 "agent": {
                     "type": "string",
-                    "description": "Adapter name when the format is not auto-detected.",
+                    "description": (
+                        "Adapter name when the format is not auto-detected: "
+                        "claude-code, codex, deepseek-harness or pi."
+                    ),
                 },
             },
             "required": ["transcript"],

@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+### fix(audit)：审错目录时不再给结论，`xenon_audit` 的说明书改成实话
+
+证据：[`evidence/mcp-dogfood/2026-12-01-wrong-workspace.md`](docs/evidence/mcp-dogfood/2026-12-01-wrong-workspace.md)。
+
+拿一份 35MB、**另一个项目**的 Pi 日志配 `--workspace D:/Xenon` 跑，得到 247 条声明：
+一部分「获佐证」（`README.md` 这种名字到处都有），其余「与工作区冲突」。两个数字都是
+目录不对的产物。日志头里其实写着它自己在哪跑（Pi / DSH 在头部、Claude Code 每条记录、
+Codex 在 `session_meta.payload`），但审计从来没读过。
+
+现在：声明的目录与 `--workspace` 不一致时**一条都不判**（同名巧合也不是证据），
+全部 `unverifiable`，报告顶部写明「日志说的是另一个目录」，机读字段在
+`limits.workspace_mismatch` / `limits.declared_workspace`。同一份日志修后是
+`unverified`：0 条佐证、0 条冲突、247 条无法核验。
+
+同时修 `xenon_audit` 的工具描述：它写着「Claude Code transcript」，实际支持四种格式，
+而且最常用的用法是审**自己**这一场会话。一个模型读那张表只会以为它读不了 Pi。
+
+顺带量到：35MB / 6931 条命令 / 247 个文件声明 → 1.7 秒，大日志不是瓶颈，
+所以「加大小上限」现在没有理由做。
+
+
 ### fix(audit)：审计一个真实会话时暴露的两处「自信的错」
 
 不是造样本，是拿 Xenon 去审**当天那个 664 条记录的 Pi 会话**（写这批 PR 的那一场）。

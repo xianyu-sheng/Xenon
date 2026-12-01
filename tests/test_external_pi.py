@@ -387,3 +387,187 @@ def test_delete_tokens_drop_flags_globs_and_handles_quotes() -> None:
     assert "build/x.tmp" in removed
     assert "notes.md" in removed
     assert not any("*" in path for path in removed)
+
+
+# ── auditing the wrong directory ────────────────────────────────────────────
+
+
+def _session_in(cwd: str, records: list[dict]) -> dict:
+    return {"cwd": cwd, **{"type": "message", "message": {}}}
+
+
+def test_a_transcript_from_another_project_judges_nothing(tmp_path: Path) -> None:
+    """Found on a 35MB session from an unrelated project.
+
+    Pointed at the wrong workspace it reported 247 claims, some "corroborated"
+    (``README.md`` exists anywhere) and the rest contradictions.  Both numbers
+    are artifacts of the wrong directory.
+    """
+
+    workspace = tmp_path / "mine"
+    workspace.mkdir()
+    (workspace / "README.md").write_text("x", encoding="utf-8")
+    elsewhere = tmp_path / "theirs"
+    elsewhere.mkdir()
+
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [
+            _call("write", {"path": "README.md", "content": "x"}, "c1"),
+            _result("c1"),
+            _call("write", {"path": "only_theirs.py", "content": "x"}, "c2"),
+            _result("c2"),
+        ],
+        cwd=str(elsewhere),
+    )
+
+    result = audit(transcript, workspace=workspace, probe=_RecordedProbe(("README.md",)))
+
+    assert result.declared_workspace == str(elsewhere)
+    assert result.evidence_status == "unverified"
+    # A same-named file in the wrong repository is a coincidence, not evidence.
+    assert result.verified_paths == ()
+    assert result.contradicted_paths == ()
+    assert len(result.unverifiable_paths) == 2
+    assert any("另一个目录" in note or "不是审计的这一个" in note for note in result.notes)
+
+
+def test_the_declared_directory_being_the_workspace_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "a.py").write_text("x = 1", encoding="utf-8")
+
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [_call("write", {"path": "a.py", "content": "x = 1"}, "c1"), _result("c1")],
+        cwd=str(workspace).upper() if os_name_is_windows() else str(workspace),
+    )
+
+    result = audit(transcript, workspace=workspace, probe=_RecordedProbe(("a.py",)))
+
+    assert result.declared_workspace == ""
+    assert result.verified_paths == ("a.py",)
+
+
+def os_name_is_windows() -> bool:
+    import os
+
+    return os.name == "nt"
+
+
+def test_the_mismatch_is_machine_readable_not_only_a_sentence() -> None:
+    from xenon.external import ExternalAudit, to_report
+
+    plain = to_report(ExternalAudit(agent="pi", workspace="/w"))
+    assert plain["limits"]["workspace_mismatch"] is False
+    assert plain["limits"]["declared_workspace"] is None
+
+    marked = to_report(
+        ExternalAudit(agent="pi", workspace="/w", declared_workspace="/other")
+    )
+    assert marked["limits"]["workspace_mismatch"] is True
+    assert marked["limits"]["declared_workspace"] == "/other"
+
+
+def test_a_sanitised_placeholder_is_not_a_declared_directory(tmp_path: Path) -> None:
+    """Codex fixtures write ``<WORKSPACE>``; that must not flag every fixture."""
+
+    transcript = tmp_path / "rollout.jsonl"
+    transcript.write_text(
+        json.dumps(
+            {
+                "type": "session_meta",
+                "payload": {"session_id": "s", "cwd": "<WORKSPACE>"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    from xenon.external import _declared_workspace
+
+    assert _declared_workspace(transcript) == ""
+
+
+def test_a_transcript_that_cannot_be_read_states_no_directory(tmp_path: Path) -> None:
+    from xenon.external import _declared_workspace
+
+    missing = tmp_path / "not-there.jsonl"
+    assert _declared_workspace(missing) == ""
+
+
+def test_the_directory_is_read_from_the_first_fifty_lines_at_most(
+    tmp_path: Path,
+) -> None:
+    """Reading the whole log to find one header would be a 35MB scan for nothing."""
+
+    from xenon.external import _declared_workspace
+
+    late = tmp_path / "late.jsonl"
+    late.write_text(
+        "\n".join(['{"type":"noise"}'] * 50 + ['{"cwd": "/somewhere"}']) + "\n",
+        encoding="utf-8",
+    )
+    assert _declared_workspace(late) == ""
+
+    early = tmp_path / "early.jsonl"
+    early.write_text('{"cwd": "/somewhere"}\n', encoding="utf-8")
+    assert _declared_workspace(early) == "/somewhere"
+
+
+def test_a_relative_or_placeholder_directory_is_not_a_declaration(
+    tmp_path: Path,
+) -> None:
+    from xenon.external import _declared_workspace
+
+    for value in (".", "/", "\\", "<WORKSPACE>"):
+        path = tmp_path / f"{abs(hash(value))}.jsonl"
+        path.write_text(json.dumps({"cwd": value}) + "\n", encoding="utf-8")
+        assert _declared_workspace(path) == "", value
+
+
+def test_a_path_this_os_cannot_even_represent_is_not_a_match(tmp_path: Path) -> None:
+    from xenon.external import _same_dir
+
+    # A NUL byte is not a valid path on any platform; comparing it must answer
+    # "not the same directory", never raise in the middle of an audit.
+    assert _same_dir("bad\x00path", tmp_path) is False
+
+
+def test_a_corrupt_line_before_the_header_is_skipped_not_fatal(tmp_path: Path) -> None:
+    from xenon.external import _declared_workspace
+
+    transcript = tmp_path / "session.jsonl"
+    transcript.write_text('{"type": "sess\n{"cwd": "/real"}\n', encoding="utf-8")
+
+    assert _declared_workspace(transcript) == "/real"
+
+
+def test_a_record_that_is_not_an_object_declares_nothing() -> None:
+    from xenon.external import _declared_cwd_candidates
+
+    assert _declared_cwd_candidates(["cwd", "/tmp"]) == ()
+    assert _declared_cwd_candidates("cwd") == ()
+
+
+def test_a_directory_system_that_refuses_to_resolve_means_not_the_same(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from xenon.external import _same_dir
+
+    def _refuse(_path):
+        raise OSError("no symlink resolution here")
+
+    monkeypatch.setattr("xenon.external.os.path.realpath", _refuse)
+
+    assert _same_dir("anything", tmp_path) is False
+
+
+def test_a_directory_handed_in_place_of_a_transcript_is_not_a_crash(
+    tmp_path: Path,
+) -> None:
+    from xenon.external import _declared_workspace
+
+    assert _declared_workspace(tmp_path) == ""
