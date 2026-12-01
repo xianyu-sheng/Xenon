@@ -45,7 +45,7 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 | `xenon_evidence` | 读一份账本，把这一轮发生过什么读回来 | phase、evidence、claims↔receipts、实际运行的调用、完整性 |
 | `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么 | 结论 + 最多 5 条决定性事实 + `next_step`（与 `xenon replay --why` 同源） |
 | `xenon_audit` | **事后**：审计另一个 Agent 的会话日志 | claims / contradictions / out_of_scope / gaps |
-| `xenon_run_task` | 可选：把整个任务交给 Xenon 自己跑 | `task_id` / `phase` / `accepted` / `evidence` / `answer` / `debt` / `ledger`；运行在模型调用里崩掉时给 `phase: failed` + `error`（分类过的信封，含 `retryable`）+ `ledger` + `next_step` |
+| `xenon_run_task` | 可选：把整个任务交给 Xenon 自己跑 | `task_id` / `phase` / `accepted` / `evidence` / `answer` / `debt` / `ledger` / `proof`（`claims` · `satisfied` · `verified_paths`）；未交付时额外给 `blocking`（`reason` + ≤5 条事实 + `next_step`）；模型调用崩掉时给 `phase: failed` + `error`（分类过的信封，含 `retryable`） |
 
 `xenon_verify` 的边界（写在返回里，不写在文档里让人猜）：
 
@@ -70,6 +70,14 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 进程异常都能报出账本路径，失败原因也已写进那条账本。之后用 `xenon_blocking_reason`
 读同一份账本，拿到的 `next_step` 与崩溃当时返回的**逐字相同**（`kernel/failure_advice.py`
 一份实现，两个读者）。
+
+**`blocked` 也有话说**：未交付的运行直接在同一个返回体里带 `blocking`（原因 + 最多 5 条
+决定性事实 + `next_step`），数据来自 `xenon replay --why` 那份投影。一次调用就够，
+不用再补一轮 `xenon_blocking_reason`。
+
+**这个 server 用哪个模型**：按 `~/.xenon/models.yaml`（优先 `roles.planner`），与
+`xenon exec` 完全同一条解析路径，见 [HARNESS](HARNESS.md)。换 provider 就是改那份配置——
+`provider` / `base_url` / `api_key` 都是条目字段，代码里没有写死任何一家。
 
 ## 4. 接入客户端
 

@@ -17,7 +17,11 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from xenon.kernel.contracts import PolicyDecisionKind
-from xenon.kernel.failure_advice import advice_for_failure, advice_for_run_failure
+from xenon.kernel.failure_advice import (
+    advice_for_blocked_run,
+    advice_for_failure,
+    advice_for_run_failure,
+)
 
 __all__ = [
     "blocking_reason",
@@ -614,7 +618,15 @@ def _why_fact(event: Any) -> dict[str, Any] | None:
             "kind": kind,
             "text": _short(text),
             "weight": weight,
-            "advice_input": {},
+            # A veto is a *run-level* refusal: the sentence a caller needs is
+            # "raise the permission or do it yourself", not the loop's advice
+            # to a model that no longer gets a turn.
+            "advice_input": (
+                {"run_blocked": reason}
+                if str(getattr(payload.get("kind"), "value", payload.get("kind")))
+                == PolicyDecisionKind.VETO.value
+                else {}
+            ),
         }
     elif kind == "state_transition":
         # A run that crashes has no failed receipt and no denied policy: the
@@ -680,6 +692,10 @@ def _next_step(facts: Sequence[dict[str, Any]], debt: Sequence[str]) -> str:
         inputs = fact.get("advice_input") or {}
         if "run_failure" in inputs:
             advice = advice_for_run_failure(inputs["run_failure"])
+            if advice:
+                return advice
+        elif "run_blocked" in inputs:
+            advice = advice_for_blocked_run(str(inputs["run_blocked"]))
             if advice:
                 return advice
         elif inputs:
