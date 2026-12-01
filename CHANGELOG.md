@@ -4,6 +4,31 @@
 
 ## [Unreleased]
 
+### fix(mcp)：`blocked` 的那一轮也得自己说清楚，顺带把 provider 换成配置驱动
+
+第三轮狗粮（原文：[`evidence/mcp-dogfood/2026-12-01-provider-switch-and-readonly.md`](docs/evidence/mcp-dogfood/2026-12-01-provider-switch-and-readonly.md)）。先把 `xenon_run_task` 的模型换成能用的 DeepSeek 官方——全是配置
+（`~/.xenon/models.yaml` 的 `provider` / `base_url` / `api_key` + `roles.planner`），
+代码里本来就没有写死哪一家；然后继续打上一轮测不到的分支：**read-only 服务上跑真需要写的任务**。
+
+返回体当时是这样：
+
+```json
+{"phase": "blocked", "accepted": false, "evidence": "abstained",
+ "answer": "", "stop_signal": "", "debt": []}
+```
+
+六个字段没一个能解释发生了什么。而账本里有两行 veto（`read-only mode`、
+`escalation needs an approver …`），`xenon replay --why` 也能答对。同一个投影，
+一个工具说得很好，另一个一个字不说——调用方得额外跑一次才知道，而它没有理由知道要跑哪一次。
+
+- `mcp/server._run_task`：未交付的运行在**同一个返回体**里带 `blocking`
+  （`reason` / `facts` / `next_step` / `hidden_facts`），数据来自 `why()`；交付的运行带 `proof`
+  数字（`claims` / `satisfied` / `verified_paths`）——`evidence: verified` 旁边应有 `claims: 0`，
+  否则读起来像「活儿被验过了」；
+- `replay._why_fact`：`veto` 的 `advice_input` 记 `{"run_blocked": reason}`（结构化字段）；
+- `kernel/failure_advice.advice_for_blocked_run()`：权限边界类拒绝的**运行级**建议，
+  与模型侧的 `advice_for_failure()` 分开——读者不同，但都在同一个模块里（失败建议仍只有一处）。
+
 ### fix(mcp)：`xenon_run_task` 崩在模型调用里时，调用方手里应该剩下的东西
 
 第二轮狗粮（原始输入输出：[`evidence/mcp-dogfood/2026-12-01-run-task-failure.md`](docs/evidence/mcp-dogfood/2026-12-01-run-task-failure.md)）。配置里的 provider 当时欠费（402），于是这一轮测到的正好是最难的那一面：**运行死掉之后，agent 能不能知道发生了什么**。

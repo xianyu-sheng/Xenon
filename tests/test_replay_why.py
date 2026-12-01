@@ -564,3 +564,32 @@ def test_an_ordinary_phase_change_is_not_a_fact() -> None:
     )
 
     assert why(ledger.read())["facts"] == []
+
+
+def test_a_permission_veto_carries_run_level_advice() -> None:
+    """Observed live on a read-only MCP server: the veto facts were right and
+    `next_step` was empty, because the veto never reached the advice table.
+    """
+
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.POLICY_DECISION,
+        kind="veto",
+        reason="read-only mode",
+        scope=["edit", "probe.txt"],
+    )
+    _append(
+        ledger,
+        EventKind.STATE_TRANSITION,
+        **{"from": "running", "to": "blocked", "reason": "read-only mode"},
+    )
+
+    data = why(ledger.read())
+
+    veto = next(fact for fact in data["facts"] if fact["kind"] == "policy_decision")
+    assert veto["advice_input"] == {"run_blocked": "read-only mode"}
+    # The caller needs "raise the permission", not the loop's advice to ask the
+    # model for an escalation it can no longer act on.
+    assert "--permission" in data["next_step"]
+    assert "request_escalation" not in data["next_step"]

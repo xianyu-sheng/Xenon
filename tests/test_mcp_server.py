@@ -722,3 +722,109 @@ def test_run_task_owns_the_task_id_it_reports(tmp_path: Path, monkeypatch) -> No
     # …and that id is what the ledger path is built from, so the path we hand
     # back on failure names the file the runner would have written.
     assert payload["task_id"] in payload["ledger"]
+
+
+# ── a blocked run explains itself in the same call ──────────────────────────
+
+
+def _refused_ledger(path: Path) -> None:
+    """A ledger shaped like a read-only refusal: veto, then blocked."""
+
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    ledger = Ledger(path, "t")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "write it"})
+    ledger.append(
+        EventKind.POLICY_DECISION,
+        EventSource.GATE,
+        {
+            "kind": "veto",
+            "reason": "read-only mode",
+            "scope": ["edit", "probe.txt"],
+        },
+    )
+    ledger.append(
+        EventKind.STATE_TRANSITION,
+        EventSource.RUNTIME,
+        {"from": "running", "to": "blocked", "reason": "read-only mode"},
+    )
+
+
+def _stub_run(tmp_path: Path, monkeypatch, *, accepted: bool, phase: str, evidence: str):
+    import xenon.harness.llm as llm_mod
+    import xenon.harness.runner as runner_mod
+    import xenon.repl.system_config as config_mod
+    import xenon.sandbox.backends as sandbox_mod
+
+    ledger = tmp_path / "task.jsonl"
+    _refused_ledger(ledger)
+
+    class _Run:
+        ledger_path = ledger
+        result = types.SimpleNamespace(
+            task_id="t-1",
+            phase=types.SimpleNamespace(value=phase),
+            accepted=accepted,
+            evidence_status=types.SimpleNamespace(value=evidence),
+            answer="",
+            stop_signal="",
+            debt=(),
+        )
+
+    monkeypatch.setattr(
+        llm_mod, "resolve_model_config", lambda *_a, **_k: types.SimpleNamespace(model_id="m")
+    )
+    monkeypatch.setattr(llm_mod, "build_llm_loop_strategy", lambda *_a, **_k: object())
+    monkeypatch.setattr(runner_mod, "run_task", lambda objective, **kwargs: _Run())
+    monkeypatch.setattr(
+        config_mod, "get_config", lambda: types.SimpleNamespace(sandbox=object())
+    )
+    monkeypatch.setattr(sandbox_mod, "spec_from_config", lambda _cfg: object())
+    monkeypatch.setattr(sandbox_mod, "build_runtime", lambda *_a, **_k: None)
+    return _server(workspace=str(tmp_path), permission="read-only"), ledger
+
+
+def test_a_blocked_run_says_why_and_what_to_do(tmp_path: Path, monkeypatch) -> None:
+    """Observed live: `phase=blocked, answer="", debt=[], stop_signal=""`.
+
+    Every field that could explain a failure was empty, while the ledger had
+    the refusal in it all along.  A caller should not need a second round trip
+    to learn "the server was read-only".
+    """
+
+    server, _ledger = _stub_run(
+        tmp_path, monkeypatch, accepted=False, phase="blocked", evidence="abstained"
+    )
+
+    payload = json.loads(_text(_call(server, "xenon_run_task", {"objective": "write it"})))
+
+    assert payload["accepted"] is False
+    blocking = payload["blocking"]
+    assert "read-only" in blocking["reason"]
+    assert blocking["facts"], "the decisive fact has to travel with the answer"
+    assert "--permission" in blocking["next_step"]
+
+
+def test_a_delivered_run_carries_what_was_actually_verified(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """`evidence: verified` next to `claims: 0` needs the number to be visible."""
+
+    server, ledger = _stub_run(
+        tmp_path, monkeypatch, accepted=True, phase="finalized", evidence="verified"
+    )
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    Ledger(ledger, "t").append(
+        EventKind.DELIVERED,
+        EventSource.RUNTIME,
+        {"answer": "done", "claims": [], "verdicts": [], "finalize": {"verified_paths": []}},
+    )
+
+    payload = json.loads(_text(_call(server, "xenon_run_task", {"objective": "write it"})))
+
+    assert payload["accepted"] is True
+    assert payload["proof"] == {"claims": 0, "satisfied": 0, "verified_paths": []}
+    assert "blocking" not in payload

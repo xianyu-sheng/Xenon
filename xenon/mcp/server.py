@@ -546,7 +546,38 @@ class McpServer:
                 for item in result.debt
             ],
         }
+        # `blocked` with an empty answer, an empty debt list and an empty
+        # stop_signal is not a result a caller can act on: the reason existed
+        # all along, in this very ledger.  Reading it back is the difference
+        # between "it didn't work" and "it was refused, here is why and what
+        # to do" — and `why()` is the same projection `xenon_blocking_reason`
+        # and `xenon replay --why` use, so there is no second judgement here.
+        diagnosis = self._diagnose(run.ledger_path, result.task_id)
+        payload["proof"] = diagnosis.get("proof") or {}
+        if not result.accepted and diagnosis:
+            payload["blocking"] = {
+                "reason": diagnosis.get("reason") or "",
+                "facts": list(diagnosis.get("facts") or ()),
+                "next_step": diagnosis.get("next_step") or "",
+                "hidden_facts": int(diagnosis.get("hidden_facts") or 0),
+            }
         return json.dumps(payload, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def _diagnose(ledger_path: Any, task_id: str) -> dict[str, Any]:
+        """The `why` projection of a ledger we just wrote.
+
+        Best effort on purpose: a diagnosis that cannot be read must not turn a
+        finished task into a failed tool call.
+        """
+
+        from xenon.ledger.store import Ledger
+        from xenon.replay import why
+
+        try:
+            return dict(why(list(Ledger(ledger_path, task_id).read())))
+        except Exception:  # noqa: BLE001 — the result above is still true
+            return {}
 
     def _verify(self, arguments: Mapping[str, Any]) -> str:
         """Answer per claim: matched / contradicted / out_of_scope.

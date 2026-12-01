@@ -22,7 +22,36 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
-__all__ = ["advice_for_failure", "advice_for_run_failure"]
+__all__ = [
+    "advice_for_blocked_run",
+    "advice_for_failure",
+    "advice_for_run_failure",
+]
+
+#: A run that stopped because the *turn* was not allowed to do something.  The
+#: reader here is whoever asked for the run (another agent, or the human), not
+#: our model: retrying inside the loop is already over, so "ask for escalation"
+#: would be advice to a process that no longer exists.
+_BOUNDARY_REFUSAL = re.compile(
+    r"read[- ]only mode|只读模式|boundary refuses|requires approval|needs an approver",
+    re.I,
+)
+
+_BOUNDARY_REFUSAL_ADVICE = (
+    "这一轮是被权限边界拒的，不是工具坏了：任务需要写或执行权限。"
+    "以更高的 `--permission`（例如 auto-edit）启动 MCP server / 在 Terminal 里交互式跑，"
+    "或者由调用方自己完成这一步——同一个任务在只读服务里重试不会变。"
+)
+
+
+def advice_for_blocked_run(reason: str) -> str:
+    """One sentence for a run that a boundary stopped, or ``""``."""
+
+    if not reason:
+        return ""
+    if _BOUNDARY_REFUSAL.search(str(reason)):
+        return _BOUNDARY_REFUSAL_ADVICE
+    return ""
 
 #: What to tell whoever asked for this run when it died on our side of the
 #: boundary.  Not the same reader as ``advice_for_failure``: that one advises our

@@ -262,3 +262,17 @@ def test_a_command_precheck_refusal_is_not_a_missing_parameter() -> None:
     assert "Nothing ran" in advice
     assert "run_script" in advice
     assert "required parameter" not in advice
+
+
+def test_a_boundary_refusal_gets_run_level_advice() -> None:
+    from xenon.kernel.failure_advice import advice_for_blocked_run
+
+    assert "--permission" in advice_for_blocked_run("read-only mode")
+    assert "--permission" in advice_for_blocked_run("只读模式")
+
+
+def test_an_ordinary_veto_gets_no_run_level_advice() -> None:
+    from xenon.kernel.failure_advice import advice_for_blocked_run
+
+    assert advice_for_blocked_run("stalled: 180s without new information") == ""
+    assert advice_for_blocked_run("") == ""
