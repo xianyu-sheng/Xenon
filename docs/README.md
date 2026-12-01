@@ -73,6 +73,7 @@
 | [EVAL_RESULTS](notes/EVAL_RESULTS.md) | 旧架构上的评测结果 |
 | [PLAN_PANEL_TTY](notes/PLAN_PANEL_TTY.md) · [TTY_TRANSCRIPT_174](notes/TTY_TRANSCRIPT_174.md) · [TTY_TRANSCRIPT_189](notes/TTY_TRANSCRIPT_189.md) · [TTY_TRANSCRIPT_190_CORE](notes/TTY_TRANSCRIPT_190_CORE.md) | 特定 issue 的真实 TTY 记录 |
 | [ISSUE_165](notes/ISSUE_165.md) | 「简单查询回答成技术文档」的根因分析 |
+| [session-handoff/2026-12-01](notes/session-handoff/2026-12-01.md) | 一次长会话的交接页：现状、不变量、未完成项、下一步 |
 
 ## 维护规则
 
