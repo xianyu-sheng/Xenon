@@ -469,3 +469,165 @@ def test_blocking_reason_on_an_empty_ledger_is_an_error(tmp_path: Path) -> None:
 
     assert response["result"]["isError"] is True
     assert "empty" in response["result"]["content"][0]["text"]
+
+
+# ── the caller thinks in workspace-relative paths ───────────────────────────
+
+
+def _ledger_file(tmp_path: Path, name: str = "task.jsonl"):
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ledger = Ledger(path, "t")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+    ledger.append(
+        EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "unverified"}
+    )
+    return path
+
+
+def test_evidence_accepts_a_workspace_relative_ledger(tmp_path: Path, monkeypatch) -> None:
+    """The path ``xenon_run_task`` returned is relative to the workspace.
+
+    Resolving it against the server process' cwd answered "ledger not found" for
+    a file that exists — a false statement, not a bad error message.  A caller
+    then retries blindly, because the error never said where we looked.
+    """
+
+    path = _ledger_file(tmp_path / "docs")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+    server = _server(workspace=str(tmp_path))
+
+    report = json.loads(
+        _text(_call(server, "xenon_evidence", {"ledger": "docs/task.jsonl"}))
+    )
+
+    assert report["task"]["id"] == "t"
+    assert path.is_file()
+
+
+def test_blocking_reason_accepts_a_workspace_relative_ledger(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _ledger_file(tmp_path)
+    monkeypatch.chdir(tmp_path.parent)
+    server = _server(workspace=str(tmp_path))
+
+    payload = json.loads(
+        _text(_call(server, "xenon_blocking_reason", {"ledger": "task.jsonl"}))
+    )
+
+    assert payload["status"] in {"delivered", "not delivered"}
+
+
+def test_audit_accepts_a_workspace_relative_transcript(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "calc.py").write_text("x", encoding="utf-8")
+    transcript = workspace / "session.jsonl"
+    transcript.write_text(
+        json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "name": "Edit",
+                            "input": {"file_path": str(workspace / "calc.py")},
+                        }
+                    ]
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    server = _server(workspace=str(workspace))
+
+    payload = json.loads(
+        _text(_call(server, "xenon_audit", {"transcript": "session.jsonl"}))
+    )
+
+    assert payload["claims"][0]["target"] == "calc.py"
+
+
+def test_a_missing_file_error_says_where_it_looked(tmp_path: Path) -> None:
+    server = _server(workspace=str(tmp_path))
+
+    response = _call(server, "xenon_evidence", {"ledger": "docs/nope.jsonl"})
+
+    text = _text(response)
+    assert response["result"]["isError"] is True
+    # Both candidates, so the caller can tell "wrong directory" from "no file".
+    assert str(tmp_path / "docs" / "nope.jsonl") in text
+    assert " or " in text
+
+
+# ── a claim that could not have been checked is not an accusation ───────────
+
+
+def test_verify_rejects_a_directory_target(tmp_path: Path) -> None:
+    workspace = _repo(tmp_path)
+    (workspace / "pkg").mkdir()
+
+    response = _call(
+        _server(workspace=str(workspace)),
+        "xenon_verify",
+        {"claims": [{"kind": "file_changed", "target": "pkg"}]},
+    )
+
+    text = _text(response)
+    assert response["result"]["isError"] is True
+    assert "directory" in text
+    # Answering `contradicted` here would accuse the caller of a lie for a
+    # malformed claim; the tool has to say what it wants instead.
+    assert "pkg" in text
+
+
+def test_verify_without_a_base_says_the_comparison_was_incomplete(
+    tmp_path: Path,
+) -> None:
+    workspace = _repo(tmp_path, dirty=("real.py",))
+
+    payload = _verify(
+        workspace,
+        {
+            "claims": [
+                {"kind": "file_changed", "target": "real.py"},
+                {"kind": "file_changed", "target": "already_committed.py"},
+            ]
+        },
+    )
+
+    assert payload["baseline_missing"] is True
+    assert payload["how_to_fix"]
+    # The verdict token is the pre-registered one; the sentence must not claim
+    # the workspace was checked when only the uncommitted diff was.
+    assert payload["verdict"] == "contradicted"
+    assert "shows no such change" not in payload["answer"]
+    assert "base" in payload["answer"]
+    missing = next(
+        item for item in payload["claims"] if item["path"] == "already_committed.py"
+    )
+    assert "不在未提交改动里" in missing["reason"]
+    # A claim that *is* in the diff is still an unambiguous match.
+    assert next(item for item in payload["claims"] if item["path"] == "real.py")[
+        "verdict"
+    ] == "matched"
+
+
+def test_verify_with_a_base_keeps_the_complete_sentence(tmp_path: Path) -> None:
+    workspace = _repo(tmp_path, dirty=("real.py",))
+
+    payload = _verify(
+        workspace, {"claims": [{"target": "real.py"}], "base": "HEAD"}
+    )
+
+    assert payload["baseline_missing"] is False
+    assert payload["how_to_fix"] == ""
+    assert payload["claims"][0]["verdict"] == "matched"

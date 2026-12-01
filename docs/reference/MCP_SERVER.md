@@ -41,7 +41,7 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 
 | 工具 | 什么时候用 | 返回 |
 |---|---|---|
-| `xenon_verify` | **事中**：我改了这几个文件 / 跑了这条命令——算数吗？ | 逐条 `matched` / `contradicted` / `out_of_scope`，外加 `unclaimed_changes`（改了却没声称的） |
+| `xenon_verify` | **事中**：我改了这几个文件 / 跑了这条命令——算数吗？ | 逐条 `matched` / `contradicted` / `out_of_scope`，外加 `unclaimed_changes`（改了却没声称的）；没有基线时给 `baseline_missing` + `how_to_fix` |
 | `xenon_evidence` | 读一份账本，把这一轮发生过什么读回来 | phase、evidence、claims↔receipts、实际运行的调用、完整性 |
 | `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么 | 结论 + 最多 5 条决定性事实 + `next_step`（与 `xenon replay --why` 同源） |
 | `xenon_audit` | **事后**：审计另一个 Agent 的会话日志 | claims / contradictions / out_of_scope / gaps |
@@ -51,8 +51,17 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 
 - 声明在工作区外 → `out_of_scope`，**不是** `contradicted`（"我核不了" ≠ "你撒谎了"）；
 - 没有 VCS → 全部 `unverifiable` 并说明原因；
-- 不传 `base` → 只比较未提交改动，返回里会带一条 note 提醒「已提交的改动会漏掉」；
+- 不传 `base` → 只比较未提交改动：返回体里 `baseline_missing: true`、
+  `how_to_fix` 给出该传什么。判定词仍照协议（协议把「不在未提交改动里」算成 `contradicted`，
+  见 `docs/eval/VERDICT_PROTOCOL.md` §三），但句子改说真话：`answer` 和逐条 `reason`
+  不再断言「工作区没有这个改动」（它可能已经提交了）；
+- `target` 是目录 → 直接报错并点名第几条声明，而不是拿一个文件夹去比对变动集
+  再回一句 `contradicted`；
 - 命令只**原样回显**在 `commands_not_verified` 里：一份对话记录没有对应回执，不构成证据。
+
+**路径怎么解释**：`xenon_evidence` / `xenon_blocking_reason` / `xenon_audit` 的文件参数
+先按工作区解析，再退回服务器进程的 cwd——调用方写的是工作区相对路径（`xenon_run_task`
+返回的就是），不是它猜不到的服务端 cwd。找不到时报错会把**两个候选路径**都列出来。
 
 每个 `xenon_run_task` 都经过内核、都写 append-only 账本；返回的 `ledger` 可直接交给
 `xenon_evidence` 或 `xenon report`。MCP 不会被当成绕过验证的通道。

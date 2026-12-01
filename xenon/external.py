@@ -955,6 +955,11 @@ def compare_claims(
             "没有基线：只比较了未提交改动。若这些改动已经提交，这份结论会漏掉它们——"
             "传入起始 commit 再核一次。"
         )
+    # Did the comparison cover everything the caller might have done, or only
+    # what is still uncommitted?  "Not in the set I looked at" is a weaker
+    # statement than "the workspace says otherwise", and the wording of a
+    # finding has to say which one it is.
+    uncommitted_only = not resolved_base
     if changed is None:
         # No VCS, or git refused.  Every claim stays unproven — and saying so
         # is the honest answer, not a reason to fall back to trusting the log.
@@ -1010,7 +1015,11 @@ def compare_claims(
                 Finding(
                     path=claim.path,
                     verified=False,
-                    detail="日志声称改过，工作区没有对应改动",
+                    detail=(
+                        "不在未提交改动里（可能已经提交）——传 base 再核一次"
+                        if uncommitted_only
+                        else "日志声称改过，工作区没有对应改动"
+                    ),
                 )
             )
     result.findings = tuple(findings)
