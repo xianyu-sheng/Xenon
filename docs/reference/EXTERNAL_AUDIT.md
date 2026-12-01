@@ -66,12 +66,19 @@ JSON 产物的 `out_of_scope` 自己加更严的策略）。
 
 ## 已知边界
 
-- **支持两种会话格式**（按格式嗅探，也可用 `--agent` 显式指定，避免误归属）：
+- **支持四种会话格式**（按格式嗅探，也可用 `--agent` 显式指定，避免误归属）：
 
   | `--agent` | 格式 | 声明来源 |
   |---|---|---|
   | `claude-code` | Claude Code 的 JSONL 会话日志 | `assistant.message.content[].tool_use`（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`str_replace_editor` → 文件；`Bash` → 命令） |
   | `codex` | Codex CLI 的 `rollout-*.jsonl` | `response_item` 里的 `function_call`（`shell_command` 等 → 命令）与 `custom_tool_call` 的 `apply_patch`（`*** Add/Update/Delete File:` → 文件） |
+  | `deepseek-harness` | DSH 的 `session.v4.jsonl`（或导出后的 JSONL） | `tool/call` + `tool/result` 配对，`isError` 的调用不算声明 |
+  | `pi` | Pi 的 `~/.pi/agent/sessions/**/*.jsonl` | `message.content[].toolCall`（`write` → 文件、`edit` → 文件、`bash` → 命令），`role: toolResult` 的 `isError` 算失败 |
+
+  Pi 的日志以 `{"type": "session", "version": 3, …}` 开头，而 DSH 的也是 `"session"`——
+  所以嗅探**不能只看记录名**：DSH 要求 `session` 记录带 `agentPreset` / `createdAt`，
+  或出现 `tool/call` 这类 DSH 专属记录。这个修复来自一次真实审计：Pi 会话曾被当成
+  DSH 读，解析出 0 条声明，于是 30 个改过的文件全被报成「有改动但无人声明」。
 
   Codex 的 `event_msg`（`item_completed` 等）是进度通知，会重复已经出现过的调用，
   **不重复计数**；`reasoning` / `message` / `web_search_call` 不产生文件声明。
@@ -80,6 +87,13 @@ JSON 产物的 `out_of_scope` 自己加更严的策略）。
 - **只看文件级改动。** 不比较内容，因此「改了这个文件」可证，「改对了」不可证。
 - **未声明的改动不是指控。** 格式化工具、构建脚本、另一个会话都可能造成它；
   报告只陈述事实，由人判断。
+- **写一笔再删掉，不是谎。** 日志里同时有写入和删除命令时，该声明列为
+  「声明后自己删除」（`removed`），不计入冲突：临时文件用完就清是正常操作。
+  真正做不到的是证明那次写入发生过，所以它不是「核实」，也不是「反驳」。
+- **看不清就不下结论。** 有些 harness 把工具藏在脚本里（例如 Pi 的 `codemode`）：
+  一次调用里可以写或删任意文件。适配器会数出这类调用，并把这些声明降为
+  「无法核验」而不是「冲突」——如果一个审计看不见全部写入，它就不能把「路径不在
+  改动里」当成证据。这条硬规则比“准确率”重要：假阳性一次，报告就失去全部可信度。
 
 ## CI：把审计跑在 PR 上
 

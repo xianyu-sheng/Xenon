@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+### fix(audit)：审计一个真实会话时暴露的两处「自信的错」
+
+不是造样本，是拿 Xenon 去审**当天那个 664 条记录的 Pi 会话**（写这批 PR 的那一场）。
+原文：[`evidence/mcp-dogfood/2026-12-01-auditing-a-real-session.md`](docs/evidence/mcp-dogfood/2026-12-01-auditing-a-real-session.md)。
+
+1. **格式嗅探把 Pi 当成了 DeepSeek Harness。** 两边的会话头都是 `{"type": "session", …}`，
+   而 DSH 的嗅探规则把通用的 `session` 也算作格式信号。结果：解析出 0 条声明，然后
+   把 30 个改过的文件全报成「有改动但无人声明」——**指控了它根本没读的那份日志**。
+   现在 DSH 要求 `agentPreset` / `createdAt` 或 DSH 专属记录；新增 `pi` 适配器
+   （`write` / `edit` → 文件、`bash` → 命令、`toolResult.isError` 不算声明）。
+2. **「写→删」被判成撒谎。** 10 条「与工作区冲突」全是我写完就删的临时文件。
+   现在日志里同时有写入和删除命令时归入「声明后自己删除」，不计入冲突。
+
+还补了第三条，因为它比前两条更重要：**看不清就不下结论**。Pi 的 `codemode` 会把工具
+藏在脚本里（一次调用可以写或删任意文件），所以日志里存在不可见调用时，找不到落地的声明
+一律降为「无法核验」。一个看不见全部写入的审计，不能把「路径不在改动里」当成证据。
+
+同一份日志、同一个基线，结论从「❌ 你在撒谎」变成「⚠️ 25 条证实 / 8 条写后自删 /
+3 条看不清 / 5 条来自盲区」。
+
 ### feat(evidence)：`verified` 旁边给出分母，并说清 `no_stray_changes` 到底算不算
 
 第三轮狗粮的结尾发现：同一句 objective 连跑两次，`evidence` 一次 `verified`、一次 `unverified`，
