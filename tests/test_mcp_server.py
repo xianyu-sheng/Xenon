@@ -833,3 +833,28 @@ def test_a_delivered_run_carries_what_was_actually_verified(
         "obligations": [],
     }
     assert "blocking" not in payload
+
+
+def test_an_unreadable_ledger_does_not_turn_a_finished_task_into_a_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """`_run_task` reads the diagnosis back best-effort; a bad read is not a crash."""
+
+    server, ledger = _stub_run(
+        tmp_path, monkeypatch, accepted=False, phase="blocked", evidence="abstained"
+    )
+
+    import xenon.replay as replay_mod
+
+    def _boom(_events):
+        raise RuntimeError("ledger is unreadable")
+
+    monkeypatch.setattr(replay_mod, "why", _boom)
+
+    payload = json.loads(
+        _text(_call(server, "xenon_run_task", {"objective": "write it"}))
+    )
+
+    assert payload["phase"] == "blocked"
+    assert payload["proof"] == {}
+    assert "blocking" not in payload

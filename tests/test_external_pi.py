@@ -274,3 +274,116 @@ def test_a_shell_redirect_is_not_a_delete_command() -> None:
     assert _DELETE_RE.search("cat > notes.md") is None
     assert _DELETE_RE.search("git status --short") is None
     assert _DELETE_RE.search("rm -f scratch.py") is not None
+
+
+# ── the guards that keep a messy log from crashing the audit ────────────────
+
+
+def test_pi_sniff_survives_noise_before_the_first_message(tmp_path: Path) -> None:
+    """A real log has blank lines, half-written tails and non-object lines."""
+
+    transcript = tmp_path / "session.jsonl"
+    transcript.write_text(
+        "\n".join(
+            [
+                "",
+                "   ",
+                '{"type":"session","version":3}',
+                "not json at all",
+                '["a", "list"]',
+                '{"type":"message","message":{"role":"assistant","content":"text"}}',
+                '{"type":"message","message":{"role":"assistant","content":[]}}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    assert PiAdapter().sniff(transcript) is True
+
+
+def test_a_dsh_log_is_recognised_by_its_own_records_too(tmp_path: Path) -> None:
+    """The header is only one of the ways a DSH session announces itself."""
+
+    transcript = tmp_path / "session.v4.jsonl"
+    transcript.write_text(
+        json.dumps({"type": "tool/call", "data": {"name": "edit", "arguments": "{}"}}) + "\n",
+        encoding="utf-8",
+    )
+
+    assert resolve_adapter(transcript).name == "deepseek-harness"
+
+
+def test_malformed_tool_calls_are_skipped_not_counted(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [
+            _call("write", {}, "c1"),                      # no path
+            {"type": "message", "message": {"role": "assistant", "content": "text"}},
+            {
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "text", "text": "no tool call here"},
+                        {"type": "toolCall", "name": "write", "arguments": "not-an-object"},
+                        {"type": "toolCall", "name": "", "arguments": {"path": "x.py"}},
+                    ],
+                },
+            },
+            _call("bash", {"command": "echo hi"}, "c2"),
+        ],
+    )
+
+    changes, commands = PiAdapter().read(transcript, workspace=workspace)
+
+    assert changes == ()
+    assert [item.command for item in commands] == ["echo hi"]
+
+
+def test_the_removed_section_is_rendered_with_its_reason(tmp_path: Path) -> None:
+    from xenon.external import render_audit
+
+    transcript = _created_then_removed(tmp_path)
+    workspace = (tmp_path / "ws").resolve()
+    result = audit(transcript, workspace=workspace, probe=_RecordedProbe(()))
+
+    report = render_audit(result)
+
+    assert "## 声明后自己删除（1）" in report
+    assert "`tmp_probe.py`" in report
+    assert "写→删" in report
+    # …and it does not appear under the accusation heading.
+    assert "## 与工作区冲突" not in report
+
+
+def test_a_very_long_log_stops_sniffing_at_the_limit(tmp_path: Path) -> None:
+    """Sniffing reads a prefix, not the whole file: a 24MB log exists on this box."""
+
+    transcript = tmp_path / "session.jsonl"
+    transcript.write_text(
+        "\n".join(['{"type":"session","version":3}'] * 250) + "\n", encoding="utf-8"
+    )
+
+    assert PiAdapter().sniff(transcript) is False
+
+
+def test_delete_tokens_drop_flags_globs_and_handles_quotes() -> None:
+    from pathlib import Path
+
+    from xenon.external import ClaimedCommand, _removed_paths
+
+    commands = (
+        ClaimedCommand(command="rm -f -r 'build/x.tmp'", tool="bash"),
+        ClaimedCommand(command="rm -rf dist/*", tool="bash"),
+        ClaimedCommand(command="rm /absolute/path.txt", tool="bash"),
+        ClaimedCommand(command="Remove-Item \"notes.md\"", tool="bash"),
+    )
+
+    removed = _removed_paths(commands, Path.cwd())
+
+    assert "build/x.tmp" in removed
+    assert "notes.md" in removed
+    assert not any("*" in path for path in removed)

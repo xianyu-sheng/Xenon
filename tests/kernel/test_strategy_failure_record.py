@@ -125,3 +125,19 @@ def test_a_credential_in_the_message_never_reaches_the_ledger(tmp_path: Path) ->
     reason = _failed_reason(ledger)
     assert "sk-abcdef0123456789" not in reason
     assert "redacted" in reason.lower()
+
+
+def test_a_very_long_failure_message_is_cut_to_one_line(tmp_path: Path) -> None:
+    runtime, ledger = _runtime(tmp_path)
+
+    class _Verbose:
+        def propose(self, view: Any) -> Any:
+            raise RuntimeError("boom " * 200)
+
+    with pytest.raises(RuntimeError):
+        runtime.run(_spec(tmp_path), _Verbose())
+
+    reason = _failed_reason(ledger)
+    assert reason.startswith("strategy error (internal)")
+    assert reason.endswith("…")
+    assert len(reason) < 240

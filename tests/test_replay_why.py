@@ -655,3 +655,33 @@ def test_a_delivered_run_without_coverage_says_none() -> None:
     _append(ledger, EventKind.DELIVERED, answer="x", claims=[], verdicts=[])
 
     assert why(ledger.read())["proof"]["obligations"] == []
+
+
+def test_a_failure_transition_without_a_reason_decides_nothing() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.STATE_TRANSITION,
+        **{"from": "thinking", "to": "failed", "reason": ""},
+    )
+
+    assert why(ledger.read())["facts"] == []
+
+
+def test_a_malformed_coverage_entry_does_not_break_the_proof() -> None:
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.AUDIT_REPORTED,
+        scope="final",
+        claims=[],
+        coverage=["not-an-object", {"obligation_id": "e1", "kind": "file_changed"}],
+        gaps=[],
+        debt=[],
+    )
+    _append(ledger, EventKind.DELIVERED, answer="x", claims=[], verdicts=[])
+
+    rows = why(ledger.read())["proof"]["obligations"]
+
+    assert rows[0] == {}
+    assert rows[1]["id"] == "e1"

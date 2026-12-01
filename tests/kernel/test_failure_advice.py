@@ -276,3 +276,10 @@ def test_an_ordinary_veto_gets_no_run_level_advice() -> None:
 
     assert advice_for_blocked_run("stalled: 180s without new information") == ""
     assert advice_for_blocked_run("") == ""
+
+
+def test_a_run_failure_without_an_envelope_still_gets_one_sentence() -> None:
+    from xenon.kernel.failure_advice import advice_for_run_failure
+
+    assert "ledger" in advice_for_run_failure(None)
+    assert "ledger" in advice_for_run_failure({})
