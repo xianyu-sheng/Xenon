@@ -56,6 +56,12 @@ jobs:
       - name: Docs reference guard
         run: python scripts/check_docs_refs.py
 
+      # The surface is a ratchet: adding a tool / command group / entry doc is
+      # allowed, but the budget must be raised in the same commit so review can
+      # ask what was retired (docs/DIRECTION.md, section 3 rule 3).
+      - name: Direction guard
+        run: python scripts/check_direction.py
+
       - name: Offline tests + coverage
         run: |
           python -m pytest tests \
