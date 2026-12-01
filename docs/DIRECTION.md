@@ -34,7 +34,7 @@ DeepSeek Harness / Claude Code / Codex / 第 N 个 agent
 | 接缝 | 机制 | 成本 | 状态 |
 | --- | --- | --- | --- |
 | **S2 事后审计** | `ClaimAdapter`：读它的会话日志，把「它说做了什么」拿去和工作区对账 | 一个读取器 + 一张表 | **已通**：Claude Code / Codex / DeepSeek Harness |
-| **S1 事中裁决** | `xenon mcp-serve`：它把工具调用交给 Xenon，回执与债当场产生 | 把对外工具面收口到 4 个 | 能力已有，接口未收口 |
+| **S1 事中裁决** | `xenon mcp-serve`：它把工具调用交给 Xenon，回执与债当场产生 | 把对外工具面收口到 4 个 | **已收口**：`xenon_verify` / `xenon_evidence` / `xenon_blocking_reason` / `xenon_audit` |
 | **S3 原生插件** | 挂进它的工具管线（例如 Cordis 插件） | 大，跟随上游版本 | **不承诺时间** |
 
 **S2 与 S1 的区别是「事后 / 事中」**：事后只能出报告，事中才能「带领它改好」——
@@ -82,7 +82,7 @@ DeepSeek Harness / Claude Code / Codex / 第 N 个 agent
 
 | 已落地 | 在 1.2 里 | 之后 |
 | --- | --- | --- |
-| 账本 + 裁决 + 债 + `replay --why`；三个 agent 的事后审计；`mcp-serve` 基础 | 首装到首个交付 < 5 分钟；裁决准确性样本与协议；`--redact` | S1 工具面收口；评测重跑（#425） |
+| 账本 + 裁决 + 债 + `replay --why`；三个 agent 的事后审计；`mcp-serve` 收口到 4 个核对工具；首装→首个交付 37s/76s | 裁决准确性样本补到 10 条 + 第三方标注；`--redact` | 评测重跑（#425） |
 
 配套文档：路线与不做清单见 [ROADMAP_1.2](ROADMAP_1.2.md)，安全边界见 [THREAT_MODEL](THREAT_MODEL.md)，
 事后审计手册见 [EXTERNAL_AUDIT](reference/EXTERNAL_AUDIT.md)。
