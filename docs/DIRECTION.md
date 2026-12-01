@@ -53,7 +53,7 @@ DeepSeek Harness / Claude Code / Codex / 第 N 个 agent
 
 | # | 产出 | 判据 |
 | --- | --- | --- |
-| 1 | **一个别人没有的数字**：裁决准确性（不是 agent 能力分） | 公开协议 + 可复跑命令 + 第三方独立标注的一致率 |
+| 1 | **一个别人没有的数字**：裁决准确性（不是 agent 能力分） | 公开协议（[VERDICT_PROTOCOL](eval/VERDICT_PROTOCOL.md)）+ 可复跑样本 + 第三方独立标注的一致率 |
 | 2 | **一个两分钟能演示的动作**：`xenon audit-external <它的日志>` | 已能跑：真实会话声明 3 处改动，工作区只证实 2 处 |
 | 3 | **一个真的在用的外部集成**：某个 harness 接上 `xenon mcp-serve` | 不是「支持」，是「有人天天在用」 |
 

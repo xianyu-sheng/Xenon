@@ -1,0 +1,11 @@
+{
+  "agent": "deepseek-harness",
+  "verdict": "unverified",
+  "dirty": [],
+  "contradicted": [],
+  "unverifiable": [
+    "{{outside}}/notes.md"
+  ],
+  "why": "路径在工作区外：核不了，所以既不算证实也不算冲突",
+  "workspace": "workspace"
+}
