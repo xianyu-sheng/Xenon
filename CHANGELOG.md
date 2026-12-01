@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+### chore(direction)：方向里那条「表面冻结」变成会红的东西 + DeepSeek Harness 接入手册
+
+方向文档只有在有人读的时候才起作用。`scripts/check_direction.py` 把它变成 CI 里会失败的四条：
+
+1. **表面棘轮**：MCP 工具 5 / 模型可见 core spec 8 / REPL 命令组 18 / 顶层文档 11，
+   要加就得在同一个提交里改 `BUDGET` —— 增加会出现在 diff 里，review 才有机会问「退役了什么」；
+2. **MCP 工具必须一眼看懂**：描述 ≤ 420 字符，且 `inputSchema` 必须 `additionalProperties: false`
+   （开放输入的工具，harness 不敢调）；
+3. **文档入口只有那 6 个概念**：`docs/` 顶层出现新名字就失败；
+4. **该只有一份实现的就只有一份**：`SYSTEM_WRITE_BLACKLIST` / `CREDENTIAL_NAME_PATTERNS`
+   / `advice_for_failure` 出现在别处即失败（这条规则本来能提前抓到 #453 之前的重复）。
+
+守卫本身有用例（`tests/test_direction_guard.py`）——**不会失败的守卫比没有守卫更糟**，
+它看起来像覆盖。
+
+### docs：`reference/DEEPSEEK_HARNESS.md`
+
+从它自己的安装包（`app.asar` 里的 `@deepseek-ai/dsh-mcp-client` README）读出并记下的接入方式：
+`cordis.patch.yml` 里一条 `mcp-xenon` 配置、工具名 `mcp__xenon__xenon_verify`、
+以及为什么这条路不需要给它写权限。含一段两分钟可复跑的「自己再核一遍」脚本。
+
 ### fix(harness)：`--plan` 的授权从计划本身派生，不再默认要 `--permission bypass`（#467）
 
 计划是人写的，每一步都声明了 `capability` 与 `params`——「这条命令能不能跑」在写文件时就答过了。

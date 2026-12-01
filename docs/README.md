@@ -29,7 +29,8 @@
 | 文档 | 管什么 |
 | --- | --- |
 | [MCP_SERVER](reference/MCP_SERVER.md) | Xenon 作为 MCP server 被别人调用：安装、注册、权限、排障 |
-| [EXTERNAL_AUDIT](reference/EXTERNAL_AUDIT.md) | 审查别的 Agent（Claude Code / Codex）的产出 |
+| [EXTERNAL_AUDIT](reference/EXTERNAL_AUDIT.md) | 审查别的 Agent（Claude Code / Codex / DeepSeek Harness）的产出 |
+| [DEEPSEEK_HARNESS](reference/DEEPSEEK_HARNESS.md) | 接进 DeepSeek Harness（或任何 agent）：事后审计 + MCP 事中裁决，含已核实的配置 |
 | [HARNESS](reference/HARNESS.md) | `xenon exec` 无头入口：真实工作区、真实工具层、真实账本 |
 | [OBSERVABILITY](reference/OBSERVABILITY.md) | 观测层设计（AgentOps）与维护者裁决 |
 | [TUI](reference/TUI.md) | 交互界面：TS/Ink 前端与 Python 侧的分工 |
