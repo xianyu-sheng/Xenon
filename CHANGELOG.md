@@ -4,6 +4,31 @@
 
 ## [Unreleased]
 
+### fix(harness)：`--plan` 的授权从计划本身派生，不再默认要 `--permission bypass`（#467）
+
+计划是人写的，每一步都声明了 `capability` 与 `params`——「这条命令能不能跑」在写文件时就答过了。
+可 headless 没有审批通道，于是默认模式下任何含 `verify` 的计划都停在：
+
+```
+原因      verify requires a grant（范围：verify）
+```
+
+nobody 能批准它，人的自然反应是加 `--permission bypass`——**那比派生授权更不安全**。
+
+现在从计划派生**一次运行有效**的授权，边界写死：
+
+- 只覆盖计划逐条声明的 capability 与命令/路径，换一条命令仍然被拒（有用例）；
+- **只派生 `verify` / `shell` / `vcs`**：`edit` 不派生——策略里授权先于写入围栏，派生 `edit` 等于绕过围栏；
+  `remote` 也不派生；
+- **只在 `auto-edit` 下生效**：`read-only` 不派生（否则是偷偷升级权限，有用例），
+  `scoped` 不派生（那个模式的意义就是"问我"）；
+- 硬规则先于授权，`rm -rf` / push 仍是拒或问（有用例）；
+- 自由文本步骤（没有 `capability`）不派生——计划没说跑什么，就没资格替它授权；
+- 不写 `grant_added` 事件：授权是内存，**记录就是计划本身**（`plan_proposed` / `plan_accepted`）。
+
+`docs/reference/HARNESS.md` 的计划示例回到不带 `--permission` 的样子，并把上述边界写清；
+`kill` 掉之前为了让例子跑通而加的 `bypass` 说明。
+
 ### test(eval)：裁决准确性样本补到 10 条，并写出结果表的骨架（#464）
 
 上一批交了协议 + 5 条样本。这次补齐到 10 条，正好覆盖协议里点名的十种情形：

@@ -39,27 +39,39 @@ A model claim that cannot be resolved from facts blocks delivery.
 ## Deterministic plan task
 
 ```bash
-xenon exec --plan plan.json --workspace . --permission bypass --output result.json
+xenon exec --plan plan.json --workspace . --output result.json
 ```
 
 Plan steps use `kind` + `capability` + `params` + `expects` + optional
 `depends_on`; no step names a concrete tool. This path is intended for
 regression tests, benchmarks, and reproducible delivery checks.
 
-`--permission` is not optional in practice, and the modes are not
-interchangeable. With the defaults (`auto-edit`) a plan that contains a
-`verify` step stops at:
+A plan is written by a human and declares its own capabilities, so the run
+authorizes exactly what the plan names — see 「授权从哪来」 below. `--permission`
+is still the outer ceiling and still wins when it is stricter.
+
+### 授权从哪来
+
+计划里每一步都写了 `capability` 与 `params`，所以「这条命令能不能跑」在**人写下这份文件时**就答过了。
+headless 没有审批通道，于是默认模式下 `verify` 步骤会停在：
 
 ```
 原因      verify requires a grant（范围：verify）
 ```
 
-and `scoped` stops one step earlier (`write requires approval`), because
-headless execution has no approval channel to answer either prompt. A plan is
-authored by a human and declares exactly which capabilities and targets it
-needs, so the mode that matches the intent is `bypass` — and that is a real
-grant of trust, worth typing out rather than hiding in a default.
-`xenon exec --plan ... --permission bypass` is what a first delivery looks like.
+现在这个授权**从计划本身派生**，一次运行有效（`docs/ROADMAP_1.2.md` 第 3 项）：
+
+- 只覆盖计划**逐条声明**的 capability 与命令/路径——同一轮里换一条命令仍然被拒；
+- **只派生 `verify` / `shell` / `vcs`**：`edit` 不派生（授权在策略里先于写入围栏，派生 `edit` 等于绕过围栏），
+  `remote` 也不派生（要联网就让人明确说一句）；
+- **只在 `auto-edit` 下生效**：`read-only` 不派生（否则等于偷偷升级权限），`scoped` 不派生
+  （那个模式的意义就是"问我"）；
+- 硬规则先于授权：`rm -rf`、push 这类仍然是拒/问；
+- 不写 `grant_added` 事件：授权是内存，**记录就是计划本身**（`plan_proposed` / `plan_accepted`），
+  replay 读得到。
+
+**自由文本步骤**（没有 `capability` 的那种）不派生授权——计划没说跑什么，就没资格替它授权。
+这类计划仍然需要 `--permission bypass`（或交互式批准）。
 
 Example plan shape:
 

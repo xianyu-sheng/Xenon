@@ -194,6 +194,19 @@ def _normalize(value: str) -> str:
     return value.replace("\\", "/").strip().casefold()
 
 
+def grant_targets(intent: ToolIntent) -> tuple[str, ...]:
+    """The execution paths a grant would have to name for this intent.
+
+    Public because authorizing a call is a contract, not an implementation
+    detail: a plan (or a front-end) that wants to pre-authorize something has
+    to name exactly what it is authorizing, and this is the function the policy
+    compares against.  Two spellings of "the target" is how a grant quietly
+    stops matching (or, worse, matches more than it should).
+    """
+
+    return _targets(intent)
+
+
 def _targets(intent: ToolIntent) -> tuple[str, ...]:
     params = intent.params
     found: list[str] = []
