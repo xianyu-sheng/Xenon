@@ -1,0 +1,26 @@
+# Xenon as an MCP server for DeepSeek Harness.
+#
+# One row. The model gets `mcp__xenon__xenon_verify` (and three more), and uses
+# it to check its own claims before saying "done".
+#
+# Two environment variables, both optional:
+#   XENON_BIN        absolute path to the xenon executable (required on Windows,
+#                    e.g. D:/Xenon/.venv/Scripts/xenon.exe)
+#   XENON_WORKSPACE  workspace to audit; defaults to the process working directory
+#
+# `--permission read-only` is enough on purpose: xenon_verify/evidence/
+# blocking_reason only read a ledger or probe a worktree, they never write.
+- insert:
+    - id: mcp-xenon
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: xenon
+        transport: stdio
+        command: !!js "process.env.XENON_BIN || 'xenon'"
+        args: !!js "['mcp-serve', '--workspace', process.env.XENON_WORKSPACE || process.cwd(), '--permission', 'read-only']"
+        # Probing a large worktree (git status on a mono-repo) takes longer than
+        # the 60s default.
+        toolCallTimeoutMs: 120000
+        # A harness that silently loses four tools is harder to debug than a
+        # startup error; say it out loud.
+        failOnStartupError: true

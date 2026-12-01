@@ -1,0 +1,33 @@
+{
+  "name": "dsh-plugin-xenon",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness bundle: registers Xenon as an MCP server so the model can ask `xenon_verify` whether what it claims is actually true",
+  "keywords": ["dsh", "dsh-plugin", "mcp", "xenon", "verification", "evidence"],
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": ["lib/index.js", "cordis.patch.yml", "README.md"],
+  "license": "MIT",
+  "author": "xianyu-sheng",
+  "homepage": "https://github.com/xianyu-sheng/Xenon",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xianyu-sheng/Xenon.git",
+    "directory": "integrations/dsh-plugin-xenon"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-mcp-client": "^0.2.1-rc.5"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.0.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

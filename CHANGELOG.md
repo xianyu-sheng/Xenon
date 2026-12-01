@@ -4,6 +4,36 @@
 
 ## [Unreleased]
 
+### feat(integrations)：`dsh-plugin-xenon` + 插件市场索引，和「先接 Pi」的实测
+
+**接 Pi（已实测）**：一条命令，Pi 直接看到 5 个工具。
+
+```
+$ pi mcp add xenon -- ".../xenon.exe" mcp-serve --workspace D:/Xenon --permission read-only
+$ pi mcp list
+xenon: connected, 5 tools (codemode, global)
+  tools: xenon_run_task, xenon_verify, xenon_evidence, xenon_blocking_reason, xenon_audit
+```
+
+先接 Pi 的理由很实际：它是我们**日常开发 Xenon 的那个 harness**，接上之后每一轮改动都能被 Xenon
+自己核一遍，反馈回路最短；这也是「有外部 harness 在用」的第一个真实数据点。
+
+**接 DeepSeek Harness（按它的插件市场方式）**——先说清一件事：它的市场不是封闭商店。
+从它自己的安装包里读出来的事实是：市场 = 一个 **format 1 的 JSON 索引**（用户自己「Add index source」），
+安装目标是 npm 或 **commit-pinned 的 `git+https`**。所以我们不需要谁批准上架：
+
+- `integrations/dsh-plugin-xenon/`：一个 **bundle，零运行时代码**（`lib/index.js` 就一句 `export {}`）。
+  全部内容是 `cordis.patch.yml` 里一行 `@deepseek-ai/dsh-mcp-client`，把 `xenon mcp-serve` 注册进去。
+  没有代码就没有「跟随上游升级」的负担；
+- `integrations/dsh-market/index.json`：市场索引，由 `make_index.py` 从 HEAD 生成（git 源必须钉 40 位
+  commit，所以发版要重跑）；
+- **格式用他们自己的校验器验过**（`@deepseek-ai/dsh-plugin-market-index` 0.2.1-rc.5，从 app.asar 解出来跑）：
+  `OK format 1 plugins: dsh-plugin-xenon@0.1.0`；
+- `tests/test_dsh_market_index.py` 用 Python 复核同一批约束，CI 不依赖 node。
+
+文档合并成一篇 [`reference/AGENT_HARNESSES.md`](docs/reference/AGENT_HARNESSES.md)（Pi / Claude Code /
+Codex / DeepSeek Harness），原来的 `DEEPSEEK_HARNESS.md` 删掉——加一个表面，退役一个。
+
 ### chore(direction)：方向里那条「表面冻结」变成会红的东西 + DeepSeek Harness 接入手册
 
 方向文档只有在有人读的时候才起作用。`scripts/check_direction.py` 把它变成 CI 里会失败的四条：
@@ -19,11 +49,13 @@
 守卫本身有用例（`tests/test_direction_guard.py`）——**不会失败的守卫比没有守卫更糟**，
 它看起来像覆盖。
 
-### docs：`reference/DEEPSEEK_HARNESS.md`
+### docs：接进别的 agent 的手册（`reference/AGENT_HARNESSES.md`）
 
-从它自己的安装包（`app.asar` 里的 `@deepseek-ai/dsh-mcp-client` README）读出并记下的接入方式：
-`cordis.patch.yml` 里一条 `mcp-xenon` 配置、工具名 `mcp__xenon__xenon_verify`、
-以及为什么这条路不需要给它写权限。含一段两分钟可复跑的「自己再核一遍」脚本。
+从 DeepSeek Harness 自己的安装包（`app.asar` 里的 `@deepseek-ai/dsh-mcp-client` 与
+`@deepseek-ai/dsh-plugin-market-index`）读出并记下的接入方式：`cordis.patch.yml` 里一条
+`mcp-xenon` 配置、工具名 `mcp__xenon__xenon_verify`、以及为什么这条路不需要给它写权限。
+含一段两分钟可复跑的「自己再核一遍」脚本。（后来并入了 Pi / Claude Code / Codex，
+见上面那条 integrations 条目。）
 
 ### fix(harness)：`--plan` 的授权从计划本身派生，不再默认要 `--permission bypass`（#467）
 
