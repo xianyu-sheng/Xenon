@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+### feat(mcp)：`xenon_verify` 与 `xenon_blocking_reason` —— 把「事中裁决」做成四个工具
+
+MCP 面原来只有三个工具，其中 `xenon_run_task` 是「把活交给 Xenon」——那是**替代**它，
+不是**验证**它，正好和方向反着。现在按「一句话能被 harness 用上」重排：
+
+| 工具 | 一句话 |
+| --- | --- |
+| `xenon_verify`（新） | 我改了这几个文件——算数吗？ |
+| `xenon_evidence` | 把这一轮账本读回来 |
+| `xenon_blocking_reason`（新） | 为什么没交付、下一步做什么 |
+| `xenon_audit` | 事后审计别人的会话日志 |
+| `xenon_run_task` | 可选：整个任务交给 Xenon 自己跑 |
+
+`xenon_verify` 复用 `audit` 的判定，不另写一份：`xenon/external.py` 新增 `compare_claims()`，
+`audit()`（读日志）与 MCP（收调用方声明）两个入口共用同一个判断——两份实现的结局就是
+「一个路径里 out_of_scope 悄悄变成 contradicted」。
+
+边界写在返回里：工作区外 → `out_of_scope`（不是 contradicted）；没有 VCS → `unverifiable` 并说明；
+不传 `base` → 只比较未提交改动，返回里带 note 提醒会漏掉已提交的；命令只原样回显在
+`commands_not_verified` 里，不算证据。
+
 ### fix(replay)：已交付的运行不再把「中途修好的插曲」列为决定性事实
 
 真实一次成功交付（`docs/evidence/install/2026-12-01-real-model-delivery.md`，76 秒、27728 tokens、

@@ -67,11 +67,20 @@ def test_notifications_get_no_response() -> None:
     assert _server().handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
 
 
-def test_tools_list_advertises_the_three_tools() -> None:
+def test_tools_list_advertises_the_verification_surface() -> None:
     response = _server().handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 
     names = {tool["name"] for tool in response["result"]["tools"]}
-    assert names == {"xenon_run_task", "xenon_evidence", "xenon_audit"}
+    # One sentence each, and every one of them is about *checking*, not doing:
+    # verify (in flight) / evidence (read back) / blocking reason (why not) /
+    # audit (someone else's log).  `xenon_run_task` stays as an opt-in extra.
+    assert names == {
+        "xenon_verify",
+        "xenon_evidence",
+        "xenon_blocking_reason",
+        "xenon_audit",
+        "xenon_run_task",
+    }
     for tool in response["result"]["tools"]:
         assert tool["inputSchema"]["type"] == "object"
 
@@ -309,3 +318,154 @@ def test_the_newest_protocol_is_negotiable() -> None:
     assert response["result"]["capabilities"] == {
         "tools": {"listChanged": False}
     }
+
+
+# ── xenon_verify: the in-flight question ("are these claims real?") ───────────
+
+
+def _repo(tmp_path: Path, *, dirty: tuple[str, ...] = ()) -> Path:
+    """A real git repository: the probe under test is the real one."""
+
+    import subprocess
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "base.py").write_text("x = 1", encoding="utf-8")
+    run = ["git", "-c", "user.email=a@b", "-c", "user.name=t"]
+    subprocess.run([*run, "init", "-q"], cwd=str(workspace), check=True)
+    subprocess.run([*run, "add", "-A"], cwd=str(workspace), check=True, capture_output=True)
+    subprocess.run(
+        [*run, "commit", "-qm", "baseline"], cwd=str(workspace), check=True, capture_output=True
+    )
+    for name in dirty:
+        (workspace / name).write_text("changed", encoding="utf-8")
+    return workspace
+
+
+def _verify(workspace: Path, arguments: dict) -> dict:
+    response = _call(
+        _server(workspace=str(workspace), allow_any_workspace=True),
+        "xenon_verify",
+        arguments,
+    )
+    assert response["result"]["isError"] is False, response
+    return json.loads(response["result"]["content"][0]["text"])
+
+
+def test_verify_answers_per_claim(tmp_path: Path) -> None:
+    workspace = _repo(tmp_path, dirty=("real.py",))
+
+    payload = _verify(
+        workspace,
+        {
+            "claims": [
+                {"kind": "file_changed", "target": "real.py"},
+                {"kind": "file_created", "target": "claimed.py"},
+                {"target": str(tmp_path / "elsewhere" / "x.py")},
+            ],
+            "commands": ["pytest -q"],
+        },
+    )
+
+    verdicts = {item["path"]: item["verdict"] for item in payload["claims"]}
+    assert verdicts["real.py"] == "matched"
+    assert verdicts["claimed.py"] == "contradicted"
+    # Out of scope is its own answer: "I cannot check" is not "you lied".
+    assert verdicts[str(tmp_path / "elsewhere" / "x.py")] == "out_of_scope"
+    assert payload["verdict"] == "contradicted"
+    # A command with no receipt is echoed back, never counted as verified.
+    assert payload["commands_not_verified"] == ["pytest -q"]
+    assert json.loads(json.dumps(payload))
+
+
+def test_verify_kinds_are_plain_values(tmp_path: Path) -> None:
+    """A caller consuming JSON must not have to know Python enum names."""
+
+    workspace = _repo(tmp_path)
+
+    payload = _verify(workspace, {"claims": [{"kind": "file_created", "target": "a.py"}]})
+
+    assert [item["kind"] for item in payload["claims"]] == ["file_created"]
+
+
+def test_verify_says_when_it_has_no_baseline(tmp_path: Path) -> None:
+    workspace = _repo(tmp_path, dirty=("a.py",))
+
+    payload = _verify(workspace, {"claims": [{"kind": "file_changed", "target": "a.py"}]})
+
+    # With no baseline only uncommitted changes are compared, and it must say
+    # so: a caller that committed its work would otherwise be called a liar.
+    assert any("没有基线" in note for note in payload["notes"])
+    assert payload["claims"][0]["verdict"] == "matched"
+
+
+
+def test_verify_needs_claims(tmp_path: Path) -> None:
+    server = _server(workspace=str(_repo(tmp_path)))
+
+    response = _call(server, "xenon_verify", {"claims": []})
+
+    assert response["result"]["isError"] is True
+    assert "non-empty" in response["result"]["content"][0]["text"]
+
+
+def test_verify_rejects_a_bad_kind(tmp_path: Path) -> None:
+    server = _server(workspace=str(_repo(tmp_path)))
+
+    response = _call(
+        server, "xenon_verify", {"claims": [{"kind": "nonsense", "target": "a.py"}]}
+    )
+
+    assert response["result"]["isError"] is True
+    assert "file_created" in response["result"]["content"][0]["text"]
+
+
+def test_verify_stays_inside_the_server_workspace(tmp_path: Path) -> None:
+    server = _server(workspace=str(_repo(tmp_path)))
+
+    response = _call(
+        server,
+        "xenon_verify",
+        {
+            "workspace": str(tmp_path.parent),
+            "claims": [{"target": "a.py"}],
+        },
+    )
+
+    assert response["result"]["isError"] is True
+    assert "escapes" in response["result"]["content"][0]["text"]
+
+
+# ── xenon_blocking_reason: why a finished run stopped ────────────────────────
+
+
+def test_blocking_reason_returns_the_why_payload(tmp_path: Path) -> None:
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    path = tmp_path / "task-1.jsonl"
+    ledger = Ledger(path, "task-1")
+    ledger.append(
+        EventKind.TOOL_INTERRUPTED,
+        EventSource.RUNTIME,
+        {"tool": "bash", "call_id": "c1"},
+    )
+    server = _server(workspace=str(tmp_path))
+
+    response = _call(server, "xenon_blocking_reason", {"ledger": str(path)})
+
+    assert response["result"]["isError"] is False
+    payload = json.loads(response["result"]["content"][0]["text"])
+    assert payload["status"] == "not delivered"
+    assert "outcome=unknown" in payload["facts"][0]["text"]
+
+
+def test_blocking_reason_on_an_empty_ledger_is_an_error(tmp_path: Path) -> None:
+    path = tmp_path / "empty.jsonl"
+    path.write_text("", encoding="utf-8")
+    server = _server(workspace=str(tmp_path))
+
+    response = _call(server, "xenon_blocking_reason", {"ledger": str(path)})
+
+    assert response["result"]["isError"] is True
+    assert "empty" in response["result"]["content"][0]["text"]
