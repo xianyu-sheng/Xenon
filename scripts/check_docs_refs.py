@@ -9,6 +9,8 @@ guard makes the drift impossible to merge.
 Rules:
 
 1. A reference to ``xenon/<path>.py`` in a **live** document must resolve.
+   ``CONTRIBUTING.md`` is scanned too: a contributor map that points at a module
+   that no longer exists sends newcomers to the wrong layer.
 2. A document that *declares itself* archival with ``历史文档（归档）`` in its
    header is skipped: its paths describe the past on purpose (that marker is the
    only escape hatch).  The declaration has to be in the header — a passing
@@ -29,7 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SCAN = [Path("README.md"), *sorted(Path("docs").rglob("*.md"))]
+SCAN = [Path("README.md"), Path("CONTRIBUTING.md"), *sorted(Path("docs").rglob("*.md"))]
 SKIP_DIRS = {"docs/evidence"}
 
 # A document declaring this marker up front is describing history, not the code.

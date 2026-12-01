@@ -21,7 +21,7 @@
 | **看懂内核** | [ARCHITECTURE](ARCHITECTURE.md)（[English](ARCHITECTURE.en.md)）· [ADR 0001 单一循环内核](adr/0001-single-loop-kernel.md) |
 | **安全边界在哪** | [THREAT_MODEL](THREAT_MODEL.md)（工具输出当数据、沙箱后端、敏感路径三消费者） |
 | **扩展它** | [EXTENDING](EXTENDING.md)（[English](EXTENDING.en.md)） |
-| **改它** | [DEVELOPMENT](DEVELOPMENT.md) |
+| **改它** | [DEVELOPMENT](DEVELOPMENT.md) · [CONTRIBUTING](../CONTRIBUTING.md)（改动该落在哪、三个扩展点、可认领任务） |
 | **接下来做什么、不做什么** | [ROADMAP_1.2](ROADMAP_1.2.md) |
 
 ## reference/ — 用一个能力

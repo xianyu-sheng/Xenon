@@ -182,7 +182,7 @@ cd frontend && npm ci && npm run build:release && cd ..
 
 ## As an MCP server
 
-Xenon exposes "run a task / read the evidence / audit someone else's transcript" to other agents:
+Xenon exposes one way to run a task and four ways to answer "does that claim count?" for other agents:
 
 ```bash
 xenon mcp-serve --workspace /path/to/repo --permission read-only
@@ -196,7 +196,9 @@ claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission r
 | Tool | What it does |
 |---|---|
 | `xenon_run_task` | runs one kernel turn in the workspace; returns the ledger pointer and evidence |
+| `xenon_verify` | did these file changes actually happen? per claim `matched` / `contradicted` / `out_of_scope`, plus changes nobody claimed |
 | `xenon_evidence` | reads a ledger: phase, evidence, claims ↔ receipts, calls actually made |
+| `xenon_blocking_reason` | why this turn did not deliver, and what to do next (at most five decisive facts) |
 | `xenon_audit` | audits another agent's transcript; separates contradictions from unverifiable claims |
 
 Read-only and **fail-closed** by default: without an interactive approval channel, a call that
@@ -271,6 +273,7 @@ TaskSpec
 - [Component matrix (real tasks, per-scenario ledgers)](docs/evidence/component-matrix/) · [Dashboard design](docs/design/dashboard.md)
 - [Extending](docs/EXTENDING.en.md)
 - [Evaluation](docs/eval/XENON_EVAL_PROTOCOL.md) · [Results](docs/notes/EVAL_RESULTS.md)
+- [Contributing](CONTRIBUTING.md) — where a change belongs, the three seams, claimable tasks
 - [Changelog](CHANGELOG.md)
 
 ## Honest boundaries
