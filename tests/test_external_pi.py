@@ -429,7 +429,8 @@ def test_a_transcript_from_another_project_judges_nothing(tmp_path: Path) -> Non
     assert result.verified_paths == ()
     assert result.contradicted_paths == ()
     assert len(result.unverifiable_paths) == 2
-    assert any("另一个目录" in note or "不是审计的这一个" in note for note in result.notes)
+    assert any("会话自己的目录" in note for note in result.notes)
+    assert all("相对路径" in item.detail for item in result.findings)
 
 
 def test_the_declared_directory_being_the_workspace_changes_nothing(
@@ -571,3 +572,76 @@ def test_a_directory_handed_in_place_of_a_transcript_is_not_a_crash(
     from xenon.external import _declared_workspace
 
     assert _declared_workspace(tmp_path) == ""
+
+
+def test_absolute_claims_are_judged_even_when_the_session_ran_elsewhere(
+    tmp_path: Path,
+) -> None:
+    """My own session: cwd is `D:\`, the repo is `D:\Xenon`, paths are absolute.
+
+    Refusing to judge it — which the first version of this rule did — throws away
+    every real finding for the sake of a cwd that never mattered.
+    """
+
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "a.py").write_text("x = 1", encoding="utf-8")
+    elsewhere = tmp_path / "home"
+    elsewhere.mkdir()
+
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [
+            _call("write", {"path": str(workspace / "a.py"), "content": "x = 1"}, "c1"),
+            _result("c1"),
+            _call("bash", {"command": "rm -f scratch.tmp"}, "c2"),
+            _result("c2"),
+        ],
+        cwd=str(elsewhere),
+    )
+
+    result = audit(transcript, workspace=workspace, probe=_RecordedProbe(("a.py",)))
+
+    assert result.declared_workspace == str(elsewhere)
+    assert result.verified_paths == ("a.py",)
+    assert result.evidence_status == "verified"
+    assert any("绝对路径" in note for note in result.notes)
+
+
+def test_a_relative_claim_is_not_judged_when_the_session_ran_elsewhere(
+    tmp_path: Path,
+) -> None:
+    """Mixed: an absolute path and a relative one in the same log."""
+
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "a.py").write_text("x = 1", encoding="utf-8")
+    (workspace / "README.md").write_text("readme", encoding="utf-8")
+    elsewhere = tmp_path / "home"
+    elsewhere.mkdir()
+
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [
+            _call("write", {"path": str(workspace / "a.py"), "content": "x = 1"}, "c1"),
+            _result("c1"),
+            _call("write", {"path": "README.md", "content": "readme"}, "c2"),
+            _result("c2"),
+        ],
+        cwd=str(elsewhere),
+    )
+
+    result = audit(transcript, workspace=workspace, probe=_RecordedProbe(("a.py",)))
+
+    assert result.verified_paths == ("a.py",)
+    assert result.unverifiable_paths == ("README.md",)
+    assert result.contradicted_paths == ()
+
+
+def test_a_windows_path_counted_as_absolute_on_any_os() -> None:
+    from xenon.external import _is_absolute
+
+    assert _is_absolute("C:/repo/x.py") is True
+    assert _is_absolute("c:\\repo\\x.py") is True
+    assert _is_absolute("repo/x.py") is False
+    assert _is_absolute("") is False

@@ -55,6 +55,10 @@ class ClaimedChange:
     kind: PropositionKind
     tools: tuple[str, ...]
     calls: int
+    #: True when the log named an absolute path.  Then the claim is anchored to
+    #: that location no matter which directory the session ran in — a relative
+    #: path is only meaningful beside the session's own `cwd`.
+    absolute: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +151,25 @@ class ExternalAudit:
 
 def _normalized(path: str) -> str:
     return path.replace("\\", "/").strip().lower().lstrip("./").rstrip("/")
+
+
+_WIN_ABSOLUTE = re.compile(r"^[A-Za-z]:[/\\]")
+
+
+def _is_absolute(path: str) -> bool:
+    """Whether the log anchored this path to a location, on this OS or another.
+
+    A Windows log audited on Linux carries ``C:\\repo\\x.py``; ``Path`` there does
+    not call that absolute, but it is: the claim points at a place, not at
+    wherever the session happened to be standing.
+    """
+
+    text = (path or "").strip()
+    if not text:
+        return False
+    if Path(text).is_absolute():
+        return True
+    return bool(_WIN_ABSOLUTE.match(text))
 
 
 def _relative_to(path: str, workspace: Path) -> str:
@@ -363,10 +386,12 @@ class ClaimBuilder:
         if not raw:
             return
         relative = _relative_to(raw, self._workspace)
+        anchored = _is_absolute(raw)
         entry = self._changes.get(_normalized(relative))
         if entry is None:
             entry = {
                 "path": relative,
+                "absolute": anchored,
                 "kind": (
                     PropositionKind.FILE_CREATED
                     if created
@@ -378,6 +403,7 @@ class ClaimBuilder:
             self._changes[_normalized(relative)] = entry
         entry["tools"].add(tool)
         entry["calls"] += 1
+        entry["absolute"] = entry.get("absolute", False) or anchored
         if not created:
             entry["kind"] = PropositionKind.FILE_CHANGED
 
@@ -396,6 +422,7 @@ class ClaimBuilder:
                 kind=entry["kind"],
                 tools=tuple(sorted(entry["tools"])),
                 calls=entry["calls"],
+                absolute=entry.get("absolute", False),
             )
             for entry in sorted(
                 self._changes.values(), key=lambda item: _normalized(item["path"])
@@ -1129,16 +1156,16 @@ def compare_claims(
         claimed_changes=tuple(claims),
         claimed_commands=tuple(commands),
     )
-    # The transcript names the directory it ran in.  If that is not the
-    # directory we are about to probe, every path in it is relative to
-    # somewhere else: comparing anyway manufactures contradictions.
+    # The transcript names the directory it ran in.  When that is not the
+    # directory we are about to probe, a *relative* claim in it points at
+    # another tree — but an absolute one still points where it says.
     mismatch = bool(declared_workspace) and not _same_dir(declared_workspace, workspace)
     if mismatch:
         result.declared_workspace = declared_workspace
         result.notes.append(
             f"日志声明它在 {declared_workspace} 里工作，而这次审计的是 {workspace}。"
-            "两者不同，声明里的相对路径指向另一个目录树，因此所有声明一律按「无法核验」处理——"
-            "把 --workspace 指向日志里的那个目录再核一次。"
+            "绝对路径的声明照样核；相对路径只相对于会话自己的目录才有意义，"
+            "所以那些一律按「无法核验」处理。"
         )
 
     if probe is None:
@@ -1188,17 +1215,18 @@ def compare_claims(
         # would read as an accusation against a log we could not read at all.
         return result
 
-    if mismatch:
-        # Probing the wrong tree judges nothing — not even a match.  A claim of
-        # `README.md` against an unrelated repository "matches" by coincidence,
-        # and that coincidence is no more evidence than the absences are proof.
+    if mismatch and not any(item.absolute for item in claims):
+        # Every claim is relative, so all of them are relative to *that* cwd and
+        # there is nothing here to probe.  A claim of `README.md` against an
+        # unrelated repository "matches" by coincidence, and a coincidence is no
+        # more evidence than an absence is proof.
         result.findings = tuple(
             Finding(
                 path=item.path,
                 verified=False,
                 detail=(
                     f"日志声明的工作区是 {declared_workspace}，不是审计的这一个；"
-                    "路径对不上，任何一条都不判定"
+                    "相对路径只相对于会话自己的目录才有意义"
                 ),
                 verifiable=False,
             )
@@ -1228,6 +1256,18 @@ def compare_claims(
                     path=claim.path,
                     verified=True,
                     detail=f"工作区确有改动（{dirty[key]}）",
+                )
+            )
+        elif mismatch and not claim.absolute:
+            findings.append(
+                Finding(
+                    path=claim.path,
+                    verified=False,
+                    detail=(
+                        f"日志声明的工作区是 {declared_workspace}，不是审计的这一个；"
+                        "这条是相对路径，无法对应到磁盘"
+                    ),
+                    verifiable=False,
                 )
             )
         elif blind_calls:

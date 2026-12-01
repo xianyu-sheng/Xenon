@@ -212,12 +212,12 @@ TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "xenon_audit",
         "description": (
-            "Audit a session transcript against a workspace — another agent's, or "
-            "your own (Claude Code, Codex, DeepSeek Harness, Pi). The transcript "
-            "only provides claims; Xenon's own probe provides the facts. Claims "
-            "outside the workspace, writes hidden inside code sandboxes, and "
-            "transcripts whose recorded cwd is a different directory are reported "
-            "as out_of_scope, never as contradictions."
+            "Audit a session transcript (yours or another agent's) against a "
+            "workspace; supports Claude Code, Codex, DeepSeek Harness and Pi. The "
+            "transcript supplies claims, Xenon's probe supplies facts. What it "
+            "cannot see — paths outside the workspace, writes hidden in a code "
+            "sandbox, relative claims made from another directory — is "
+            "out_of_scope, never a contradiction."
         ),
         "inputSchema": {
             "type": "object",
