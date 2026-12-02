@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+### fix(audit)：`未声明` 不再把「命令写过的文件」算成「没人提过」
+
+计划 B2：拿一个**别人的仓库**（SmartBench，158 条写入声明）做第二个数据点。结果 0 条冲突，
+但 32 条「有改动但无人声明」里有 26 条其实被日志里的命令点名过——会话跑
+`python -m smartbench benchmark run --manifest benchmarks/negative/manifest.yaml` 生成了它们。
+同一个形状在本会话自己的日志里也出现过（bash heredoc 打补丁）。
+
+现在这个桶按**实际检查过的东西**分两组：`命令里出现过`（路径或某个 ≥2 段上级目录出现在命令文本里，
+可能是命令写的，仍未核实）与 `命令里没有出现`（路径文本没出现过）。第一版写成「日志完全没有提及」，
+被实测打脸：一个模块名被提到、路径没出现，就落错了桶，所以标题改成检查手段本身。
+
+证据：[`evidence/mcp-dogfood/2026-12-01-second-data-point.md`](docs/evidence/mcp-dogfood/2026-12-01-second-data-point.md)。
+
+
 ### feat(mcp)：`xenon_verify` 支持 `base: "auto"`
 
 计划 A3。客户端通常不知道本场开工前是哪个 commit，于是 `xenon_verify` 永远只比较未提交改动，

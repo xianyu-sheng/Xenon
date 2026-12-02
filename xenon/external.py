@@ -110,6 +110,12 @@ class ExternalAudit:
     #: Paths the agent changed that no claim accounts for.  Not an accusation:
     #: a formatter, a build, or a prior session can dirty a worktree.
     unclaimed_paths: tuple[str, ...] = ()
+    #: Unclaimed paths that a shell command in the log names (directly or by
+    #: directory).  Not evidence that the command wrote them — evidence that the
+    #: session *did* talk about them, so "nobody mentioned this" would be false.
+    unclaimed_named_in_commands: tuple[str, ...] = ()
+    #: Unclaimed paths no command and no claim mentions anywhere in the log.
+    unclaimed_silent: tuple[str, ...] = ()
     #: The workspace the transcript says it ran in, when it says one.  A
     #: transcript from another project compared against this one turns every
     #: claim into a contradiction, which is the same false accusation as a
@@ -1317,7 +1323,50 @@ def compare_claims(
     result.unclaimed_paths = tuple(
         path for key, path in sorted(dirty.items()) if key not in claimed_normalized
     )
+    # A shell command can write: `python -m tool --output benchmarks/` creates
+    # files no `write` call ever names.  Two real sessions did exactly that, and
+    # both looked like "changed but never mentioned" until the commands were
+    # read.  Saying which paths the log *did* mention keeps the bucket honest
+    # without counting them as verified.
+    named, silent = _split_by_command(result.unclaimed_paths, commands)
+    result.unclaimed_named_in_commands = named
+    result.unclaimed_silent = silent
     return result
+
+
+def _split_by_command(
+    paths: Sequence[str], commands: Sequence[ClaimedCommand]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Which unclaimed paths the log's commands actually name.
+
+    Deliberately literal: the command text has to contain the path, or the
+    directory that holds it.  A fuzzy guess ("this looks like a build command,
+    so it probably wrote everything") would put an opinion where a fact belongs.
+    """
+
+    def _haystack() -> str:
+        joined = chr(10).join(item.command or "" for item in commands)
+        return joined.replace(chr(92), "/").lower()
+
+    hay = _haystack()
+    named: list[str] = []
+    silent: list[str] = []
+    for path in paths:
+        needle = _normalized(path)
+        if not needle:
+            silent.append(path)
+            continue
+        # `benchmarks/negative/x/main.py` is named by a command that mentions
+        # `benchmarks/negative/manifest.yaml`: an ancestor directory is the
+        # evidence.  Only ancestors of two or more segments count — `docs/`
+        # alone appears in commands that never touch a given file under it.
+        parts = needle.split("/")[:-1]
+        prefixes = ["/".join(parts[:depth]) for depth in range(len(parts), 0, -1)]
+        if needle in hay or any(len(p.split("/")) >= 2 and p + "/" in hay for p in prefixes):
+            named.append(path)
+        else:
+            silent.append(path)
+    return tuple(named), tuple(silent)
 
 
 def to_report(result: ExternalAudit) -> dict[str, Any]:
@@ -1404,7 +1453,11 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
                 "stage": "v0",
                 "kind": "file_changed",
                 "target": path,
-                "reason": "工作区有改动，但日志没有对应声明",
+                "reason": (
+                    "工作区有改动；日志的命令提到过这个路径，可能是命令写的（未核实）"
+                    if path in result.unclaimed_named_in_commands
+                    else "工作区有改动，但日志没有对应声明"
+                ),
                 "attempts": 0,
             }
             for index, path in enumerate(result.unclaimed_paths, start=1)
@@ -1556,16 +1609,41 @@ def render_audit(result: ExternalAudit, *, comment: bool = False) -> str:
             lines.append(f"- `{item.path}` — {item.detail}")
         lines.append("")
 
-    if result.unclaimed_paths:
-        lines.append(f"## 有改动但无人声明（{len(result.unclaimed_paths)}）")
-        lines.append("")
+    if result.unclaimed_silent or result.unclaimed_named_in_commands:
         lines.append(
-            "> 这些路径相对基线有变动，但会话日志里没有对应的写入操作。"
-            "可能是脚本、格式化工具或另一个会话造成的——这里只陈述事实。"
+            f"## 有改动但无人声明（{len(result.unclaimed_paths)}）"
         )
         lines.append("")
-        for path in result.unclaimed_paths[:40]:
-            lines.append(f"- `{path}`")
+        lines.append(
+            "> 这些路径相对基线有变动，但日志里没有对应的 `write`/`edit`。"
+            "命令也能写文件（重定向、脚本、构建），所以下面按「命令文本里出现过这个路径"
+            "或它的上级目录」分开列。分组只做字符串包含，不推断意图：一个模块名被提到、"
+            "但路径没出现，也会落在第二组。两类都**不是**已核实的改动。"
+        )
+        lines.append("")
+        if result.unclaimed_named_in_commands:
+            lines.append(
+                f"### 命令里出现过（{len(result.unclaimed_named_in_commands)}）"
+                "——可能是命令写入的，仍未核实"
+            )
+            lines.append("")
+            for path in result.unclaimed_named_in_commands[:40]:
+                lines.append(f"- `{path}`")
+            extra = len(result.unclaimed_named_in_commands) - 40
+            if extra > 0:
+                lines.append(f"- …另 {extra} 个")
+            lines.append("")
+        if result.unclaimed_silent:
+            lines.append(
+                f"### 命令里没有出现（{len(result.unclaimed_silent)}）"
+                "——这条路径的文本没出现在任何命令里"
+            )
+            lines.append("")
+            for path in result.unclaimed_silent[:40]:
+                lines.append(f"- `{path}`")
+            extra = len(result.unclaimed_silent) - 40
+            if extra > 0:
+                lines.append(f"- …另 {extra} 个")
         if len(result.unclaimed_paths) > 40:
             lines.append(f"- …另 {len(result.unclaimed_paths) - 40} 个")
         lines.append("")
