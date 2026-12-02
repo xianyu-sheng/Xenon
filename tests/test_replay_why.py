@@ -692,3 +692,22 @@ def test_a_malformed_coverage_entry_does_not_break_the_proof() -> None:
 
     assert rows[0] == {}
     assert rows[1]["id"] == "e1"
+
+
+def test_an_aborted_run_carries_its_own_code_not_a_failure_kind() -> None:
+    """`aborted` has no failure envelope; its cause is whatever wrote it."""
+
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.STATE_TRANSITION,
+        **{"from": "running", "to": "aborted", "reason": "model call cancelled",
+           "cause": "needs_user_input"},
+    )
+
+    data = why(ledger.read())
+
+    assert data["code"] == "needs_user_input"
+    fact = data["facts"][0]
+    assert fact["advice_input"]["cause"] == "needs_user_input"
+    assert "run_failure" not in fact["advice_input"]
