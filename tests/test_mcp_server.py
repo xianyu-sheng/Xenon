@@ -1177,3 +1177,45 @@ def test_scope_rejects_anything_but_task_or_session(tmp_path: Path) -> None:
 
     assert response["result"]["isError"] is True
     assert "task" in response["result"]["content"][0]["text"]
+
+
+def test_session_scope_rejects_a_limit_that_is_not_a_number(tmp_path: Path) -> None:
+    _ledger_with(tmp_path, "mcp-x.jsonl", delivered=True)
+
+    response = _call(
+        _server(),
+        "xenon_evidence",
+        {
+            "scope": "session",
+            "ledger_dir": str(tmp_path / "ledgers"),
+            "limit": "many",
+        },
+    )
+
+    assert response["result"]["isError"] is True
+    assert "limit must be an integer" in response["result"]["content"][0]["text"]
+
+
+def test_an_empty_ledger_is_a_row_not_a_crash(tmp_path: Path) -> None:
+    """A zero-byte ledger is what a crashed run leaves behind."""
+
+    _ledger_with(tmp_path, "mcp-real.jsonl", delivered=True)
+    (tmp_path / "ledgers" / "mcp-empty.jsonl").write_bytes(b"")
+
+    payload = json.loads(
+        _text(
+            _call(
+                _server(),
+                "xenon_evidence",
+                {"scope": "session", "ledger_dir": str(tmp_path / "ledgers")},
+            )
+        )
+    )
+
+    rows = {row["ledger"]: row for row in payload["turns"]}
+    assert rows["mcp-empty.jsonl"] == {
+        "ledger": "mcp-empty.jsonl",
+        "readable": True,
+        "events": 0,
+    }
+    assert rows["mcp-real.jsonl"]["delivered"] is True
