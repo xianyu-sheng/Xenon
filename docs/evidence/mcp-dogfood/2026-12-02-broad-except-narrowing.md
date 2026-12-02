@@ -21,7 +21,7 @@
 373 → 361    （12 条收窄：ast_analyzer 2、code_index 2、lsp_provider 5、deepseek_cache 1、llm_client 1、refactor 1）
 ```
 
-## 一次被测试拦下的收窄（这条比数字重要）
+## 两次被测试拦下的收窄（这条比数字重要）
 
 我把 `weather.py` 的 curl 回退从 `except Exception` 收窄成
 `except (OSError, subprocess.SubprocessError)`，看起来完全合理——它包的就是 `subprocess.run`。
@@ -39,6 +39,14 @@ except Exception as e:
 
 这个例子说明「宽 = 坏」是错的判断方式。**宽只有当没人说得清为什么宽的时候才是坏**，
 而说得清的方式就是那句注释——或者一条会失败的测试。
+
+第二条：`deepseek_cache._load_pricing` 从 `except Exception` 收到
+`(OSError, ValueError, TypeError)`，读一个写坏的 YAML 配置时测试直接炸出
+`yaml.parser.ParserError` —— **PyYAML 的错误不是 ValueError**。补上 `yaml.YAMLError`
+（parser / scanner / reader 各自成类），行为恢复成「坏配置 → 用默认定价」。
+
+两次都是同一个形状：**收窄的方向对，例外类型猜错**。测试是唯一能告诉我这件事的地方，
+因为没人会记得 PyYAML 的异常层级。
 
 ## 棘轮现在会自己说话
 

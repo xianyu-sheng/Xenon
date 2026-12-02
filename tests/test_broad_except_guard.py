@@ -231,3 +231,68 @@ def test_pricing_load_ignores_a_broken_file(tmp_path: Path) -> None:
     tracker._load_pricing(path)  # must not raise
 
     assert tracker._custom_pricing == {}
+
+
+def test_ast_analyzer_reports_a_generic_oserror(tmp_path: Path) -> None:
+    """The final `except OSError` is not the PermissionError branch above it."""
+
+    from xenon.utils.ast_analyzer import ASTAnalyzer
+
+    target = tmp_path / "x.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    real_read = Path.read_text
+
+    def _read(self, *args, **kwargs):
+        if self == target:
+            raise OSError("device not ready")
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch = __import__("pytest").MonkeyPatch()
+    try:
+        monkeypatch.setattr(Path, "read_text", _read)
+        result = ASTAnalyzer().analyze_file(target)
+    finally:
+        monkeypatch.undo()
+
+    assert result.syntax_errors
+    assert "device not ready" in result.syntax_errors[0]
+
+
+def test_index_file_returns_empty_when_the_read_fails(tmp_path: Path) -> None:
+    from xenon.utils.code_index import CodeIndex
+
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    real_read = Path.read_text
+
+    def _read(self, *args, **kwargs):
+        if self == target.resolve():
+            raise OSError("gone")
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch = __import__("pytest").MonkeyPatch()
+    try:
+        monkeypatch.setattr(Path, "read_text", _read)
+        indexed = CodeIndex(tmp_path).index_file(target)
+    finally:
+        monkeypatch.undo()
+
+    assert indexed == []
+
+
+def test_marking_a_truncated_plain_text_reply_appends_the_marker() -> None:
+    from xenon.utils.llm_client import _mark_truncated
+
+    out = _mark_truncated("just a sentence, not json")
+
+    assert out.startswith("just a sentence")
+    assert "被截断" in out
+
+
+def test_marking_a_truncated_json_reply_marks_the_field() -> None:
+    from xenon.utils.llm_client import _mark_truncated
+
+    out = _mark_truncated('{"final_answer": "partial"}')
+
+    assert "partial" in out
+    assert "被截断" in out

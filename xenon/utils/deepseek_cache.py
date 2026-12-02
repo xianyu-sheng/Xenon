@@ -231,7 +231,9 @@ class CacheTracker:
                         "input_cache_miss": float(p.get("input_cache_miss", 3.0)),
                         "output": float(p.get("output", 6.0)),
                     }
-        except (OSError, ValueError, TypeError):
+        # PyYAML 的错误不是 ValueError（parser/scanner 各自成类），漏掉它会让
+        # 一个写错的定价文件把整轮跑挂掉。
+        except (OSError, ValueError, TypeError, yaml.YAMLError):
             pass  # 配置文件不存在或格式错误时使用默认定价
 
     def get_pricing(self, model_id: str) -> dict[str, float]:
