@@ -68,6 +68,11 @@ jobs:
       - name: Direction guard
         run: python scripts/check_direction.py
 
+      # #122: a broad catch is allowed, an unexplained one is not. Core must
+      # carry the reason inline; the rest is a ratchet that may only shrink.
+      - name: Broad-except guard
+        run: python scripts/check_broad_except.py
+
       - name: Offline tests + coverage
         run: |
           python -m pytest tests \

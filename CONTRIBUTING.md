@@ -54,6 +54,7 @@ python -m pytest tests -q -m "not live"
 python -m ruff check xenon tests scripts
 python scripts/check_docs_refs.py      # 文档引用不能指向已删除的文件
 python scripts/check_direction.py      # 表面预算 / 单一实现守卫
+python scripts/check_broad_except.py   # 核心里的宽 except 必须写理由（#122）
 python scripts/check_kernel_purity.py  # 内核不认识具体工具名
 ```
 

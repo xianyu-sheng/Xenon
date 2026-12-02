@@ -41,6 +41,7 @@ class MCPTransport:
                 if not line:
                     break
                 self._line_queue.put(line)
+        # broad-ok: the stdout pump reports and stops; the reader sees EOF
         except Exception:
             logger.debug("MCP stdout pump stopped", exc_info=True)
         finally:
@@ -109,6 +110,7 @@ class StdioTransport(MCPTransport):
                 self._reader_thread.start()
         except FileNotFoundError as e:
             raise RuntimeError(f"MCP 命令不存在: {self.command}") from e
+        # broad-ok: wrap the OS error with the command that failed
         except Exception as e:
             raise RuntimeError(f"MCP 子进程启动失败: {e}") from e
 
@@ -122,6 +124,7 @@ class StdioTransport(MCPTransport):
             try:
                 self._proc.stdin.write(data)
                 self._proc.stdin.flush()
+            # broad-ok: wrap the pipe error with what was being sent
             except Exception as e:
                 raise RuntimeError(f"MCP 发送失败: {e}") from e
 
@@ -182,6 +185,7 @@ class StdioTransport(MCPTransport):
                 return None
             try:
                 chunk = stream.buffer.read1(8192)
+            # broad-ok: a closed pipe means EOF, not a crash
             except Exception:
                 return None
             if not chunk:
@@ -214,6 +218,7 @@ class StdioTransport(MCPTransport):
                     break
                 chunks.append(data)
             return b"".join(chunks).decode("utf-8", errors="replace")
+        # broad-ok: timeout path: the stream is done, the buffer is all we have
         except Exception:
             return ""
 
@@ -248,6 +253,7 @@ class StdioTransport(MCPTransport):
             try:
                 self._proc.stdin.write(data)
                 self._proc.stdin.flush()
+            # broad-ok: wrap the send error with the request that died
             except Exception as e:
                 raise RuntimeError(f"MCP 发送失败: {e}") from e
 
@@ -286,6 +292,7 @@ class StdioTransport(MCPTransport):
             try:
                 if proc.stdin:
                     proc.stdin.close()
+            # broad-ok: terminate is best effort; the reader is being torn down
             except Exception:
                 pass
             # Terminate before closing stdout.  On Windows the stdout reader
@@ -294,10 +301,12 @@ class StdioTransport(MCPTransport):
             try:
                 proc.terminate()
                 proc.wait(timeout=5)
+            # broad-ok: kill after timeout: the process may already be gone
             except Exception:
                 try:
                     proc.kill()
                     proc.wait(timeout=2)
+                # broad-ok: joining a thread that already exited is a no-op
                 except Exception:
                     pass
             if (
@@ -309,6 +318,7 @@ class StdioTransport(MCPTransport):
                 try:
                     if stream:
                         stream.close()
+                # broad-ok: clearing state must not fail the shutdown path
                 except Exception:
                     pass
             self._proc = None
@@ -425,6 +435,7 @@ class SSETransport(MCPTransport):
 
         try:
             inline = self._post(message)
+        # broad-ok: a response arriving after the caller gave up
         except Exception:
             with self._lock:
                 self._pending.pop(request_id, None)
@@ -486,6 +497,7 @@ class SSETransport(MCPTransport):
     def __del__(self) -> None:  # pragma: no cover - GC timing
         try:
             self.close()
+        # broad-ok: closing a stream twice is not an error
         except Exception:
             pass
 

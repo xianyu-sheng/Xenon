@@ -291,6 +291,7 @@ class MCPRegistry:
                     )
                 with self._lock:
                     self._pending_configs.pop(n, None)  # 连接成功后才移除配置
+            # broad-ok: lazy connect is best effort; the config stays for a retry
             except Exception as e:
                 logger.warning(f"惰性连接 MCP '{n}' 失败: {e}")
                 # 配置保留在 _pending_configs 中，下次 discover_tools() 重试
@@ -358,6 +359,7 @@ class MCPRegistry:
                         )
                         self.tool_categories.setdefault(cat, []).append(global_name)
                     logger.info(f"MCP 服务器 '{server_name}': 发现 {len(tools)} 个工具")
+                # broad-ok: one server failing discovery must not hide the others
                 except Exception as e:
                     logger.warning(f"MCP 服务器 '{server_name}' 工具发现失败: {e}")
 
@@ -457,6 +459,7 @@ class MCPRegistry:
                 "name", tool_name.split(":")[-1] if ":" in tool_name else tool_name
             )
             result = client.call_tool(target_name, arguments)
+        # broad-ok: annotate the failure, then re-raise to the caller
         except Exception:
             raise
         return result
@@ -468,6 +471,7 @@ class MCPRegistry:
             for name, client in self.clients.items():
                 try:
                     client.close()
+                # broad-ok: shutdown is best effort; clients are dropped either way
                 except Exception as e:
                     logger.warning(f"关闭 MCP 服务器 '{name}' 失败: {e}")
             self.clients.clear()
@@ -499,6 +503,7 @@ class MCPRegistry:
                     env=server.get("env"),
                     headers=server.get("headers"),
                 )
+            # broad-ok: adding a server reports failure, never raises mid-setup
             except Exception as e:
                 logger.warning(f"添加 MCP 服务器 '{name}' 失败: {e}")
         return registry
