@@ -323,6 +323,22 @@ def cli() -> None:
         "(default: newest commit at or before its first event)",
     )
     parser.add_argument(
+        "--session",
+        default=None,
+        help="record/closure: harness session id (the trace ledger's name)",
+    )
+    parser.add_argument(
+        "--root",
+        default=None,
+        help="closure: workspace root to compare against (default: cwd)",
+    )
+    parser.add_argument(
+        "--trace-dir",
+        dest="trace_dir",
+        default=None,
+        help="record/closure: trace ledger directory (default: ~/.xenon/ledger)",
+    )
+    parser.add_argument(
         "--agent",
         default=None,
         help="audit-external: transcript format adapter "
@@ -522,6 +538,12 @@ def cli() -> None:
         if args.resume is None:
             args.resume = _interactive_session_picker()
         _cmd_chat(args)
+
+    elif cmd == "record":
+        raise SystemExit(_cmd_record(args))
+
+    elif cmd == "closure":
+        raise SystemExit(_cmd_closure(args))
 
     elif cmd == "stats":
         raise SystemExit(_cmd_stats(args))
@@ -931,6 +953,97 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
     else:
         console.print(render_timeline(rows))
     return 0
+
+
+def _cmd_record(args: argparse.Namespace) -> int:
+    """Tee stdin (JSONL) into a trace ledger.  One process per session (#496).
+
+    The adapter keeps this process alive and writes one line per tool event, so
+    the hot path is a pipe write rather than a process spawn.  Silence on stdout
+    is deliberate: stdout may belong to the harness.
+    """
+
+    import json as _json
+    import sys as _sys
+
+    from xenon.trace import TraceRecorder
+
+    session = str(getattr(args, "session", None) or "")
+    if not session:
+        print("record: --session is required", file=_sys.stderr)
+        return 2
+    try:
+        recorder = TraceRecorder(session, directory=getattr(args, "trace_dir", None))
+    except OSError as exc:
+        print(f"record: {exc}", file=_sys.stderr)
+        return 2
+
+    for line in _sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = _json.loads(line)
+        except ValueError:
+            print("record: ignoring a line that is not JSON", file=_sys.stderr)
+            continue
+        try:
+            op = str(event.get("op") or "")
+            if op == "start":
+                recorder.start(
+                    str(event.get("call_id") or ""),
+                    str(event.get("tool") or "?"),
+                    event.get("args") or {},
+                    parent_id=event.get("parent_id"),
+                    actor=str(event.get("actor") or "harness"),
+                )
+            elif op == "end":
+                recorder.end(
+                    str(event.get("call_id") or ""),
+                    tool=str(event.get("tool") or "?"),
+                    status=str(event.get("status") or "ok"),
+                    exit_code=event.get("exit_code"),
+                    observation=str(event.get("observation") or ""),
+                    error=str(event.get("error") or ""),
+                    started_at=event.get("started_at"),
+                    ended_at=event.get("ended_at"),
+                )
+            elif op == "gap":
+                recorder.gap(
+                    str(event.get("reason") or "unspecified"),
+                    missed=int(event.get("missed") or 0),
+                    from_ts=event.get("from"),
+                    to_ts=event.get("to"),
+                )
+            else:
+                print(f"record: unknown op {op!r}", file=_sys.stderr)
+        except (OSError, ValueError) as exc:
+            # Fail-open by design: the adapter's tool call must not die because
+            # the record could not be written.  It reports a gap instead.
+            print(f"record: {exc}", file=_sys.stderr)
+    return 0
+
+
+def _cmd_closure(args: argparse.Namespace) -> int:
+    """Cross-check the call record against the workspace (#496)."""
+
+    from xenon.trace import closure, render_closure, to_json
+
+    session = str(getattr(args, "session", None) or "")
+    if not session:
+        console.print("[red]用法: xenon closure <session>[/red]")
+        return 2
+    report = closure(
+        session,
+        workspace=str(getattr(args, "root", None) or "."),
+        base=getattr(args, "base", None),
+        directory=getattr(args, "trace_dir", None),
+    )
+    if getattr(args, "json", False):
+        print(to_json(report))
+    else:
+        console.print(render_closure(report))
+    return 0 if report.consistent else 1
 
 
 def _cmd_stats(args: argparse.Namespace) -> int:

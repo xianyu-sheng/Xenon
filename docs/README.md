@@ -34,6 +34,7 @@
 | [AGENT_HARNESSES](reference/AGENT_HARNESSES.md) | 接进别的 agent：Pi（已实测）/ Claude Code / Codex / DeepSeek Harness（含插件市场，一条命令安装） |
 | [HARNESS](reference/HARNESS.md) | `xenon exec` 无头入口：真实工作区、真实工具层、真实账本 |
 | [OBSERVABILITY](reference/OBSERVABILITY.md) | 观测层设计（AgentOps）与维护者裁决 |
+| [TRACE_TEE](reference/TRACE_TEE.md) | 留痕层：站在 harness 边界抄一份（不替换执行层），`xenon record` / `xenon closure` |
 | [TUI](reference/TUI.md) | 交互界面：TS/Ink 前端与 Python 侧的分工 |
 | [INTEGRATIONS](reference/INTEGRATIONS.md) | 给 Ark CLI / 安装脚本的稳定 CLI 契约（`--json`） |
 | [AGENT_SKILLS](reference/AGENT_SKILLS.md) | 目录式 Skill 与旧 YAML 配方的兼容 |
