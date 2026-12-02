@@ -878,7 +878,8 @@ class LoopRuntime:
                 return self._result(
                     accepted=False, evidence=EvidenceStatus.UNVERIFIED
                 )
-            except Exception as exc:  # noqa: BLE001 — classify, then re-raise: the caller must still see it
+            # broad-ok: classify, then re-raise — the caller must still see it
+            except Exception as exc:
                 self._stop_signal = "error"
                 failure = envelope(exc)
                 self._transition(

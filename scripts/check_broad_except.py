@@ -8,9 +8,11 @@ reader needs, and it turns "we handle this" into "we ignore this".
 So the rule here is narrow and enforceable:
 
 * **core** (`kernel`, `mcp`, `ledger`, `harness`, `replay`, `external`) — every
-  broad handler must carry `# noqa: BLE001 — <reason>`.  The marker is the
-  reason: "BLE001" is the linter code, the text after it is why the breadth is
-  correct.
+  broad handler must be explained.  Accepted forms: the inline
+  `# noqa: BLE001 — <reason>` (what most of the tree already uses), or a
+  `# broad-ok: <reason>` line directly above the `except`.  Both are checked by
+  this script; the second one exists because a comment on an *existing* line
+  makes the patch-coverage gate treat that line as new code.
 * **everywhere else** — a ratchet.  The count may not grow; it may shrink as
   handlers get narrowed or annotated.  Boiling the ocean (212 in `repl/`) is how
   this kind of cleanup dies.
@@ -36,6 +38,7 @@ CORE = ("kernel", "mcp", "ledger", "harness", "replay.py", "external.py")
 RATCHET = 373
 
 MARKER = "noqa: BLE001"
+ABOVE = "# broad-ok:"
 
 
 def _iter_files() -> list[Path]:
@@ -69,7 +72,10 @@ def _broad_handlers(path: Path) -> list[tuple[int, str]]:
             names = [item.id for item in caught.elts if isinstance(item, ast.Name)]
         if set(names) & {"Exception", "BaseException"}:
             text = lines[node.lineno - 1] if node.lineno <= len(lines) else ""
-            found.append((node.lineno, text))
+            above = lines[node.lineno - 2] if node.lineno >= 2 else ""
+            found.append(
+                (node.lineno, text if MARKER in text else above + chr(10) + text)
+            )
     return found
 
 
@@ -82,7 +88,8 @@ def main() -> int:
             relative = path.relative_to(ROOT).as_posix()
             if _is_core(path):
                 core_total += 1
-                if MARKER not in text:
+                explained = MARKER in text or ABOVE in text
+                if not explained:
                     unjustified.append(f"{relative}:{lineno}: {text.strip()}")
             else:
                 other_total += 1

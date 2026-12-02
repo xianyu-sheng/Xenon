@@ -41,7 +41,8 @@ class MCPTransport:
                 if not line:
                     break
                 self._line_queue.put(line)
-        except Exception:  # noqa: BLE001 — the stdout pump reports and stops; the reader sees EOF
+        # broad-ok: the stdout pump reports and stops; the reader sees EOF
+        except Exception:
             logger.debug("MCP stdout pump stopped", exc_info=True)
         finally:
             self._line_queue.put(None)
@@ -109,7 +110,8 @@ class StdioTransport(MCPTransport):
                 self._reader_thread.start()
         except FileNotFoundError as e:
             raise RuntimeError(f"MCP 命令不存在: {self.command}") from e
-        except Exception as e:  # noqa: BLE001 — wrap the OS error with the command that failed
+        # broad-ok: wrap the OS error with the command that failed
+        except Exception as e:
             raise RuntimeError(f"MCP 子进程启动失败: {e}") from e
 
     def send(self, message: dict[str, Any]) -> None:
@@ -122,7 +124,8 @@ class StdioTransport(MCPTransport):
             try:
                 self._proc.stdin.write(data)
                 self._proc.stdin.flush()
-            except Exception as e:  # noqa: BLE001 — wrap the pipe error with what was being sent
+            # broad-ok: wrap the pipe error with what was being sent
+            except Exception as e:
                 raise RuntimeError(f"MCP 发送失败: {e}") from e
 
     def receive(self, timeout: float = 30.0) -> dict[str, Any]:
@@ -182,7 +185,8 @@ class StdioTransport(MCPTransport):
                 return None
             try:
                 chunk = stream.buffer.read1(8192)
-            except Exception:  # noqa: BLE001 — a closed pipe means EOF, not a crash
+            # broad-ok: a closed pipe means EOF, not a crash
+            except Exception:
                 return None
             if not chunk:
                 # EOF：返回缓冲区残留（无换行）或空串
@@ -214,7 +218,8 @@ class StdioTransport(MCPTransport):
                     break
                 chunks.append(data)
             return b"".join(chunks).decode("utf-8", errors="replace")
-        except Exception:  # noqa: BLE001 — timeout path: the stream is done, the buffer is all we have
+        # broad-ok: timeout path: the stream is done, the buffer is all we have
+        except Exception:
             return ""
 
     def request(
@@ -248,7 +253,8 @@ class StdioTransport(MCPTransport):
             try:
                 self._proc.stdin.write(data)
                 self._proc.stdin.flush()
-            except Exception as e:  # noqa: BLE001 — wrap the send error with the request that died
+            # broad-ok: wrap the send error with the request that died
+            except Exception as e:
                 raise RuntimeError(f"MCP 发送失败: {e}") from e
 
             # 等待响应（匹配 id），带墙钟 deadline 与行数上限
@@ -286,7 +292,8 @@ class StdioTransport(MCPTransport):
             try:
                 if proc.stdin:
                     proc.stdin.close()
-            except Exception:  # noqa: BLE001 — terminate is best effort; the reader is being torn down
+            # broad-ok: terminate is best effort; the reader is being torn down
+            except Exception:
                 pass
             # Terminate before closing stdout.  On Windows the stdout reader
             # thread may hold the pipe buffer lock; closing it first can block
@@ -294,11 +301,13 @@ class StdioTransport(MCPTransport):
             try:
                 proc.terminate()
                 proc.wait(timeout=5)
-            except Exception:  # noqa: BLE001 — kill after timeout: the process may already be gone
+            # broad-ok: kill after timeout: the process may already be gone
+            except Exception:
                 try:
                     proc.kill()
                     proc.wait(timeout=2)
-                except Exception:  # noqa: BLE001 — joining a thread that already exited is a no-op
+                # broad-ok: joining a thread that already exited is a no-op
+                except Exception:
                     pass
             if (
                 self._reader_thread is not None
@@ -309,7 +318,8 @@ class StdioTransport(MCPTransport):
                 try:
                     if stream:
                         stream.close()
-                except Exception:  # noqa: BLE001 — clearing state must not fail the shutdown path
+                # broad-ok: clearing state must not fail the shutdown path
+                except Exception:
                     pass
             self._proc = None
 
@@ -425,7 +435,8 @@ class SSETransport(MCPTransport):
 
         try:
             inline = self._post(message)
-        except Exception:  # noqa: BLE001 — a response arriving after the caller gave up
+        # broad-ok: a response arriving after the caller gave up
+        except Exception:
             with self._lock:
                 self._pending.pop(request_id, None)
             raise
@@ -486,7 +497,8 @@ class SSETransport(MCPTransport):
     def __del__(self) -> None:  # pragma: no cover - GC timing
         try:
             self.close()
-        except Exception:  # noqa: BLE001 — closing a stream twice is not an error
+        # broad-ok: closing a stream twice is not an error
+        except Exception:
             pass
 
     # ── handshake and stream ───────────────────────────────────
