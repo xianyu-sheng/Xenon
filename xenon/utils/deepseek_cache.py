@@ -231,7 +231,7 @@ class CacheTracker:
                         "input_cache_miss": float(p.get("input_cache_miss", 3.0)),
                         "output": float(p.get("output", 6.0)),
                     }
-        except Exception:
+        except (OSError, ValueError, TypeError):
             pass  # 配置文件不存在或格式错误时使用默认定价
 
     def get_pricing(self, model_id: str) -> dict[str, float]:

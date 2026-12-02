@@ -71,7 +71,7 @@ class RefactorEngine:
             pattern = re.compile(r"\b" + re.escape(old_name) + r"\b")
             try:
                 dcontent = Path(dpath).read_text(encoding="utf-8", errors="replace")
-            except Exception as e:
+            except OSError as e:
                 return {
                     "changes": [],
                     "errors": [f"读取 {dpath} 失败: {e}"],

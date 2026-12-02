@@ -91,7 +91,7 @@ def _mark_truncated(text: str) -> str:
         if isinstance(data, dict) and isinstance(data.get("final_answer"), str):
             data["final_answer"] = data["final_answer"] + marker
             return json.dumps(data, ensure_ascii=False)
-    except Exception:  # noqa: BLE001 — 非 JSON 文本直接追加
+    except ValueError:  # 非 JSON 文本：直接追加标记
         pass
     return text + marker
 _REASONING_EFFORTS = frozenset({"low", "medium", "high", "max", "off"})
