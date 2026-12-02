@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The full offline suite on Windows/macOS is too slow to gate every PR, but
+  # a green badge from a four-file subset says nothing about the platform.  A
+  # weekly run (plus manual dispatch) makes "Windows is green" checkable.
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -222,11 +228,61 @@ jobs:
       - name: CLI version smoke test
         run: xenon --version
 
-      # Bounded, platform-sensitive subset on all three OSes (paths, GBK,
-      # quoting, limits). Linux keeps the full suite in the test job above;
-      # this leg is about platform coverage, not exhaustiveness.
+      # Bounded, platform-sensitive subset on all three OSes. Linux keeps the
+      # full suite in the test job above; this leg is about platform coverage,
+      # not exhaustiveness. Chosen by axis, not by convenience:
+      #   paths/symlinks  → test_symlink_escape_fix
+      #   subprocess/quoting → test_b1_command_quoted, test_child_runtime
+      #   encoding        → test_document_tools, test_credentials_io
+      #   atomic writes   → test_atomic_tool_writes
+      #   process/adapters → test_run_tests_adapter, test_git_tool_commands
+      #   backend probes  → test_sandbox_backend_probe
+      # Measured locally on Windows: 145 passed, 3 skipped (symlink capability), 22s.
       - name: Platform test subset
         run: >-
           python -m pytest tests/test_public_api.py tests/test_b1_command_quoted.py
           tests/test_turn_routing.py tests/test_child_runtime.py
-          -q --timeout=120 -p no:cacheprovider
+          tests/test_symlink_escape_fix.py tests/test_atomic_tool_writes.py
+          tests/test_document_tools.py tests/test_credentials_io.py
+          tests/test_run_tests_adapter.py tests/test_git_tool_commands.py
+          tests/test_sandbox_backend_probe.py tests/test_docs_refs_guard.py
+          -q --timeout=120 -p no:cacheprovider -rs
+
+  # The full offline suite on the platforms that are not the reference one.
+  # Scheduled (and manual) rather than per-PR: it takes minutes, and the point
+  # is a trustworthy weekly signal, not a slower merge gate.
+  platform-full:
+    name: Full offline suite (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    env:
+      OPENAI_API_KEY: ""
+      DEEPSEEK_API_KEY: ""
+      GITHUB_TOKEN: ""
+      GH_TOKEN: ""
+      XENON_ASSUME_YES: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dev package
+        run: python -m pip install -e ".[dev]"
+
+      # Same deselect as the local Windows run: the startup-timing test measures
+      # a cold process on shared CI hardware, which is noise, not a platform
+      # property. Everything else runs — skips must be capability-probed.
+      - name: Full offline suite
+        run: >-
+          python -m pytest tests -q -m "not live"
+          --deselect tests/test_startup_performance.py::test_cached_startup_is_fast
+          -p no:cacheprovider -rs

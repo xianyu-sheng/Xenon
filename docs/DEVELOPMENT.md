@@ -101,7 +101,17 @@ CI validates on Ubuntu, Windows, and macOS. When developing locally, keep in min
 - **Linux:**
   - Reference environment matching GitHub Actions `ubuntu-latest`.
 
-> Tracking issue for platform hardening (known Windows baseline failures, wider smoke subsets): [#119](https://github.com/xianyu-sheng/Xenon/issues/119).
+### 平台测试信号（哪个绿灯说明什么）
+
+| 什么时候跑 | 范围 | 说明 |
+|---|---|---|
+| 每个 PR | `platform-smoke`（三平台，12 个文件） | 按**轴**挑的：路径/符号链接、子进程引号、编码、原子写、适配器、后端探测。本地实测 Windows：145 passed / 3 skipped（符号链接缺权限，带原因）/ 22s |
+| 每周一 04:00 + 手动 | `platform-full`（Windows + macOS，全量离线套件） | 唯一的「Windows 真绿」证据。跳过必须能力探测并给原因（`-rs` 打印出来） |
+| 每个 PR | `test`（Linux，全量 × 3 个 Python） | 参考平台 |
+
+`platform-full` 只排除 `test_cached_startup_is_fast`：它测的是共享 CI 机器上的冷启动计时，是噪声不是平台属性。其余全部要跑。
+
+> 历史 tracking issue：[#119](https://github.com/xianyu-sheng/Xenon/issues/119)（老的本机基线是「Python 3.14 + 非管理员：52 failed」，在 3.12 上复现不出来——本机全量 4551 passed）。
 
 ---
 
