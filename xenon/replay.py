@@ -754,6 +754,397 @@ def _next_step(facts: Sequence[dict[str, Any]], debt: Sequence[str]) -> str:
     return ""
 
 
+#: Kinds that can decide one call without producing a receipt.
+_DECIDING_KINDS = frozenset(
+    {"policy_decision", "user_approval", "debt_opened", "debt_closed", "debt_accepted"}
+)
+
+
+def tool_chain(
+    events: Sequence[Any],
+    *,
+    tool: str = "",
+    call_id: str = "",
+    seq: int | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """One tool call's causal line: who asked, what happened, who reused it (#447).
+
+    A ledger records receipts, but the question people actually ask is
+    "why was *this* call vetoed / what did it prove / did anything rely on it?".
+    Answering that means walking five kinds of event at once: the step that
+    proposed the call, the call's own start and receipt, the decision that
+    stopped it (if any), the verdict it produced, and later claims that cite its
+    facts.
+
+    Selection: ``call_id`` picks one call; ``seq`` picks the call nearest that
+    event; ``tool`` returns every call of that tool in order; nothing returns the
+    most recent call.  A call with no receipt is reported as ``unknown`` — never
+    as a success, because an interrupted call may or may not have run.
+    """
+
+    events = list(events)
+    calls = _tool_calls(events)
+    attempts = _vetoed_attempts(events, calls)
+    entries = [
+        {"seq": int(row["start_seq"]), "tool": row["tool"], "call_id": row["call_id"], "row": row}
+        for row in calls
+    ] + [
+        {
+            "seq": int(row["call"]["seq"]),
+            "tool": row["call"]["tool"],
+            "call_id": "",
+            "chain": row,
+        }
+        for row in attempts
+    ]
+    entries.sort(key=lambda item: item["seq"])
+    if not entries:
+        return {"calls": [], "selected": None, "note": "账本里没有工具调用"}
+
+    wanted = (call_id or "").strip()
+    name = (tool or "").strip().lower()
+    if wanted:
+        chosen = [item for item in entries if item["call_id"] == wanted]
+    elif seq is not None:
+        chosen = [item for item in entries if item["seq"] <= seq][-1:]
+    elif name:
+        chosen = [item for item in entries if item["tool"].lower() == name]
+    else:
+        chosen = entries[-1:]
+
+    if not chosen:
+        return {
+            "calls": [item["call_id"] for item in entries if item["call_id"]][-limit:],
+            "selected": None,
+            # Same keys as a hit: a caller should not need two shapes.
+            "rows": [],
+            "note": "没有匹配的调用；calls 列出账本里的 call_id",
+        }
+
+    rows = [
+        item["chain"] if "chain" in item else _chain_for(item["row"], events)
+        for item in chosen[-limit:]
+    ]
+    selected = rows[0] if len(rows) == 1 else None
+    return {
+        "calls": [item["call_id"] for item in entries if item["call_id"]],
+        "selected": selected,
+        "rows": [] if selected is not None else rows,
+    }
+
+
+def _kind_of(event: Any) -> str:
+    return str(
+        getattr(getattr(event, "kind", None), "value", getattr(event, "kind", ""))
+    )
+
+
+def _tool_calls(events: Sequence[Any]) -> list[dict[str, Any]]:
+    """Every dispatched call, paired with its receipt or marked unknown."""
+
+    started: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for event in events:
+        kind = _kind_of(event)
+        payload = _payload(event)
+        if kind == "tool_started":
+            call = str(payload.get("call_id") or "")
+            if not call:
+                continue
+            started[call] = {
+                "call_id": call,
+                "tool": str(payload.get("tool") or ""),
+                "params": payload.get("params") or {},
+                "start_seq": int(getattr(event, "seq", 0) or 0),
+                "step_id": getattr(event, "step_id", None) or "",
+                "receipt": None,
+                "interrupted": None,
+            }
+            order.append(call)
+        else:
+            # A receipt nests its identity: {"receipt": {...}, "fact_ids": [...]}.
+            receipt_body = payload.get("receipt") if kind == "tool_receipt" else None
+            raw_call = (
+                (receipt_body or {}).get("call_id")
+                if kind == "tool_receipt"
+                else payload.get("call_id")
+            )
+            if kind not in {"tool_receipt", "tool_interrupted"} or not raw_call:
+                continue
+            call = str(raw_call)
+            row = started.get(call)
+            if row is None:  # a receipt whose start was compacted away
+                row = {
+                    "call_id": call,
+                    "tool": str(payload.get("tool") or ""),
+                    "params": {},
+                    "start_seq": int(getattr(event, "seq", 0) or 0),
+                    "step_id": getattr(event, "step_id", None) or "",
+                    "receipt": None,
+                    "interrupted": None,
+                }
+                started[call] = row
+                order.append(call)
+            slot = int(getattr(event, "seq", 0) or 0), payload
+            if kind == "tool_receipt":
+                row["receipt"] = slot
+            else:
+                row["interrupted"] = slot
+    return [started[call] for call in order]
+
+
+def _vetoed_attempts(
+    events: Sequence[Any], calls: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """A veto stops a call *before* `tool_started`, so it leaves only a decision.
+
+    Reporting only calls that started would answer "why was this vetoed?" with
+    silence — the veto is the whole event. These rows are marked as attempts:
+    there is no call_id and no receipt, because nothing ran.
+    """
+
+    # A veto belongs to a started call only when it names that call's tool: the
+    # gate refuses *the action*, and an action that started is still running.
+    open_tools = {
+        row["tool"].lower()
+        for row in calls
+        if row["receipt"] is None and row["interrupted"] is None
+    }
+    attempts: list[dict[str, Any]] = []
+    for event in events:
+        if _kind_of(event) != "policy_decision":
+            continue
+        payload = _payload(event)
+        if str(payload.get("kind") or "") != PolicyDecisionKind.VETO.value:
+            continue
+        scope = [str(item) for item in (payload.get("scope") or ())]
+        if not scope:
+            continue
+        at = int(getattr(event, "seq", 0) or 0)
+        if scope[0].lower() in open_tools:
+            continue  # the decision belongs to a call that did start
+        attempts.append(
+            {
+                "call": {
+                    "call_id": "",
+                    "tool": scope[0],
+                    "seq": at,
+                    "status": "vetoed",
+                    "exit_code": None,
+                    "error": "",
+                    "outcome_unknown": False,
+                    "declared_effects": [],
+                    "observed_effects": [],
+                },
+                "trigger": {"step_id": getattr(event, "step_id", None) or "", "params": {}},
+                "decisions": [
+                    {
+                        "seq": at,
+                        "kind": "policy_decision",
+                        "decision": "veto",
+                        "reason": str(payload.get("reason") or ""),
+                        "approved": None,
+                    }
+                ],
+                "verdict": None,
+                "reused_by": [],
+            }
+        )
+    return attempts
+
+
+def _chain_for(row: dict[str, Any], events: Sequence[Any]) -> dict[str, Any]:
+    """The five parts, for one call.  Missing parts are empty, not invented."""
+
+    call_seq = int(row["start_seq"])
+    receipt_seq, receipt = row["receipt"] or (0, {})
+    interrupted_seq, interrupted = row["interrupted"] or (0, {})
+    end_seq = receipt_seq or interrupted_seq or call_seq
+    observed = (receipt.get("receipt") or {}) if receipt else {}
+
+    trigger: dict[str, Any] = {"step_id": row["step_id"], "params": row["params"]}
+    for event in events:
+        if int(getattr(event, "seq", 0) or 0) > call_seq:
+            break
+        kind = _kind_of(event)
+        if kind == "step_started" and getattr(event, "step_id", None) == row["step_id"]:
+            payload = _payload(event)
+            trigger["intent"] = payload.get("intent") or payload.get("action")
+            trigger["step_kind"] = payload.get("kind") or ""
+        elif kind == "plan_accepted":
+            for step in _payload(event).get("steps") or ():
+                if isinstance(step, dict) and step.get("id") == row["step_id"]:
+                    trigger["plan_step"] = {
+                        "kind": step.get("kind") or "",
+                        "intent": step.get("intent") or "",
+                    }
+
+    decisions = []
+    for event in events:
+        at = int(getattr(event, "seq", 0) or 0)
+        if at > end_seq and not interrupted_seq:
+            continue
+        if _kind_of(event) not in _DECIDING_KINDS:
+            continue
+        payload = _payload(event)
+        scope = [str(item) for item in (payload.get("scope") or ())]
+        names = {item.lower() for item in scope}
+        if row["tool"].lower() in names or (payload.get("call_id") or "") == row["call_id"]:
+            decisions.append(
+                {
+                    "seq": at,
+                    "kind": _kind_of(event),
+                    "decision": str(
+                        payload.get("decision") or payload.get("kind") or ""
+                    ),
+                    "reason": str(payload.get("reason") or ""),
+                    "approved": payload.get("approved"),
+                }
+            )
+
+    verdict = None
+    for event in events:
+        at = int(getattr(event, "seq", 0) or 0)
+        if at < end_seq or _kind_of(event) != "step_verdict":
+            continue
+        if (getattr(event, "step_id", None) or "") != row["step_id"]:
+            continue
+        payload = _payload(event)
+        verdict = {
+            "seq": at,
+            "stage": str(payload.get("stage") or ""),
+            "status": str(payload.get("status") or ""),
+            "reason": str(payload.get("reason") or ""),
+            "fact_ids": [str(item) for item in (payload.get("fact_ids") or ())],
+        }
+        break
+
+    fact_ids = {str(item) for item in (receipt.get("fact_ids") or ())} if receipt else set()
+    if verdict:
+        fact_ids.update(verdict["fact_ids"])
+    reused_by = []
+    if fact_ids:
+        for event in events:
+            at = int(getattr(event, "seq", 0) or 0)
+            if at <= end_seq:
+                continue
+            payload = _payload(event)
+            cited = {str(item) for item in (payload.get("fact_ids") or ())}
+            if not cited & fact_ids:
+                continue
+            reused_by.append(
+                {
+                    "seq": at,
+                    "kind": _kind_of(event),
+                    "detail": _reuse_detail(event, payload),
+                }
+            )
+
+    status = "unknown"
+    exit_code = None
+    error = ""
+    if receipt:
+        status = str(observed.get("status") or "unknown")
+        exit_code = observed.get("exit_code")
+        error = str(observed.get("error") or "")
+    elif interrupted:
+        error = str(interrupted.get("reason") or "")
+
+    return {
+        "call": {
+            "call_id": row["call_id"],
+            "tool": row["tool"],
+            "seq": call_seq,
+            "status": status,
+            "exit_code": exit_code,
+            "error": error,
+            # An interrupted call may or may not have run; saying so is the
+            # whole point of recording TOOL_INTERRUPTED separately.
+            "outcome_unknown": bool(interrupted) or not receipt,
+            "declared_effects": list(observed.get("declared_effects") or ()),
+            "observed_effects": list(observed.get("observed_effects") or ()),
+        },
+        "trigger": trigger,
+        "decisions": decisions,
+        "verdict": verdict,
+        "reused_by": reused_by,
+    }
+
+
+def _reuse_detail(event: Any, payload: dict[str, Any]) -> str:
+    kind = _kind_of(event)
+    if kind == "claim_resolved":
+        return f"{payload.get('claim_id') or '?'} → {payload.get('status') or '?'}"
+    if kind == "debt_opened":
+        return f"debt {payload.get('obligation_id') or '?'}: {payload.get('reason') or ''}"
+    return str(payload.get("reason") or payload.get("status") or "")
+
+
+def render_chain(data: dict[str, Any]) -> str:
+    """Six to ten lines per call: a card, not a JSON dump."""
+
+    selected = data.get("selected")
+    if not selected:
+        rows = data.get("rows") or []
+        if not rows:
+            return data.get("note") or "没有匹配的调用"
+        return "\n\n".join(render_chain({"selected": row}) for row in rows)
+
+    call = selected["call"]
+    trigger = selected["trigger"]
+    plan_step = trigger.get("plan_step") if isinstance(trigger.get("plan_step"), dict) else {}
+    attempt = not call["call_id"]
+    lines = [
+        (
+            f"尝试    {call['tool'] or '?'} · 未执行 · seq {call['seq']}"
+            if attempt
+            else f"调用    {call['tool'] or '?'} · {call['call_id']} · seq {call['seq']}"
+        ),
+        "触发    "
+        + (trigger.get("step_id") or "?")
+        + (f" · {plan_step.get('kind')}" if plan_step.get("kind") else ""),
+        "结果    "
+        + (
+            "被拒，未执行"
+            if call["status"] == "vetoed"
+            else (
+                "unknown（没有回执：可能跑过，也可能没跑）"
+                if call["outcome_unknown"]
+                else call["status"]
+            )
+        ),
+    ]
+    if call["exit_code"] is not None:
+        lines.append(f"退出码  {call['exit_code']}")
+    if call["observed_effects"] or call["declared_effects"]:
+        lines.append(
+            "效应    观测 "
+            + (", ".join(call["observed_effects"]) or "-")
+            + " / 声明 "
+            + (", ".join(call["declared_effects"]) or "-")
+        )
+    for decision in selected["decisions"][:2]:
+        lines.append(
+            f"决定    {decision['decision'] or decision['kind']}: "
+            f"{_short(decision['reason'], 80)}"
+        )
+    verdict = selected["verdict"]
+    if verdict:
+        lines.append(
+            f"裁决    {verdict['stage']} {verdict['status']}: "
+            f"{_short(verdict['reason'], 80)}"
+        )
+    if selected["reused_by"]:
+        cited = "；".join(
+            f"{item['kind']} {item['detail']}" for item in selected["reused_by"][:3]
+        )
+        lines.append(f"被引用  {cited}")
+    if call["error"]:
+        lines.append(f"错误    {_short(call['error'], 100)}")
+    return "\n".join(lines)
+
+
 def why(events: Iterable[Any]) -> dict[str, Any]:
     """Conclusion first, then at most five decisive facts (#456).
 

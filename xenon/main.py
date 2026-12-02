@@ -234,6 +234,28 @@ def cli() -> None:
         help="replay 显示全部事件（默认只显示关键节点）",
     )
     parser.add_argument(
+        "--chain",
+        action="store_true",
+        help="replay：一次工具调用的因果链（谁触发 → 看到什么 → 改了什么 → 算不算数）",
+    )
+    parser.add_argument(
+        "--tool",
+        default=None,
+        help="replay --chain：按工具名列出本轮全部调用（含被 veto 的尝试）",
+    )
+    parser.add_argument(
+        "--call",
+        dest="call_id",
+        default=None,
+        help="replay --chain：按 call_id 选择一次调用",
+    )
+    parser.add_argument(
+        "--seq",
+        type=int,
+        default=None,
+        help="replay --chain：选择该事件序号处最近的一次调用",
+    )
+    parser.add_argument(
         "--why",
         action="store_true",
         help="replay：结论 + 最多 5 条决定性事实，回答「为什么没交付」",
@@ -839,11 +861,13 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
     from xenon.ledger.store import Ledger
     from xenon.replay import (
         metrics,
+        render_chain,
         render_metrics,
         render_timeline,
         render_why,
         resolve_ledger,
         timeline,
+        tool_chain,
         why,
     )
 
@@ -863,6 +887,18 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
             console.print(render_metrics(data))
+        return 0
+    if getattr(args, "chain", False):
+        data = tool_chain(
+            events,
+            tool=str(getattr(args, "tool", None) or ""),
+            call_id=str(getattr(args, "call_id", None) or ""),
+            seq=getattr(args, "seq", None),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+        else:
+            console.print(render_chain(data))
         return 0
     if getattr(args, "why", False):
         data = why(events)
