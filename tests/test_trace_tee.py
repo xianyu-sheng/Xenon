@@ -411,3 +411,58 @@ def test_the_cli_dispatches_record_and_closure(tmp_path: Path, monkeypatch) -> N
             assert exc.code == 0
 
     assert seen == {"r": "s-dispatch", "c": "s-dispatch"}
+
+
+def test_a_ledger_that_cannot_be_opened_is_reported_not_swallowed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from xenon.ledger.store import Ledger
+    from xenon.trace import TraceRecorder
+
+    rec = TraceRecorder("s18", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "ls"})
+
+    def _boom(self):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(Ledger, "read", _boom)
+
+    report = closure("s18", workspace=tmp_path, directory=tmp_path)
+
+    assert "permission denied" in report.unreadable
+    assert report.consistent is False
+    assert "读不出" in render_closure(report)
+
+
+def test_blank_lines_are_not_counted_as_unparsable(tmp_path: Path) -> None:
+    (tmp_path / "trace-s19.jsonl").write_text("\n\n{}\n", encoding="utf-8")
+
+    report = closure("s19", workspace=tmp_path, directory=tmp_path)
+
+    assert report.unreadable == ""
+
+
+def test_the_card_mentions_gaps_and_results_without_a_start(tmp_path: Path) -> None:
+    rec = TraceRecorder("s20", directory=tmp_path)
+    rec.gap("offline", missed=1)
+    rec.end("c9", tool="bash", status="ok")
+
+    card = render_closure(closure("s20", workspace=tmp_path, directory=tmp_path))
+
+    assert "缺口" in card and "无来源" in card
+
+
+def test_the_cli_record_command_reports_an_unwritable_trace_dir(
+    tmp_path: Path, capsys
+) -> None:
+    from xenon import main as main_mod
+
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x", encoding="utf-8")
+
+    class _Args:
+        session = "cli5"
+        trace_dir = str(blocker / "trace")
+
+    assert main_mod._cmd_record(_Args()) == 2
+    assert "record:" in capsys.readouterr().err
