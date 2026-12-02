@@ -43,6 +43,7 @@ def _repo(tmp_path: Path) -> Path:
 def test_a_retry_after_a_reconnect_does_not_double_count(tmp_path: Path) -> None:
     rec = TraceRecorder("s1", directory=tmp_path)
     first = rec.start("c1", "bash", {"command": "ls"})
+    rec.close()
     again = TraceRecorder("s1", directory=tmp_path).start("c1", "bash", {"command": "ls"})
 
     assert first.written is True
@@ -212,6 +213,7 @@ def test_a_recorded_session_is_reloaded_with_its_call_ids(tmp_path: Path) -> Non
     first = TraceRecorder("s11", directory=tmp_path)
     first.start("c1", "bash", {"command": "ls"})
     first.end("c1", tool="bash", status="ok")
+    first.close()
 
     second = TraceRecorder("s11", directory=tmp_path)
 
@@ -466,3 +468,77 @@ def test_the_cli_record_command_reports_an_unwritable_trace_dir(
 
     assert main_mod._cmd_record(_Args()) == 2
     assert "record:" in capsys.readouterr().err
+
+
+def test_the_cli_closure_accepts_the_positional_session(tmp_path: Path, capsys) -> None:
+    """Documented as `xenon closure <session>`; the flag-only version lied."""
+
+    from xenon import main as main_mod
+
+    class _Args:
+        session = None
+        workflow_path = "positional"
+        root = str(tmp_path)
+        base = None
+        json = True
+        trace_dir = str(tmp_path)
+
+    assert main_mod._cmd_closure(_Args()) == 1
+    assert '"session": "positional"' in capsys.readouterr().out
+
+
+def test_a_second_recorder_for_the_same_session_is_refused(tmp_path: Path) -> None:
+    """One writer per ledger: two producers interleave lines and break the chain."""
+
+    from xenon.trace import TraceBusy
+
+    first = TraceRecorder("s21", directory=tmp_path)
+    try:
+        TraceRecorder("s21", directory=tmp_path)
+    except TraceBusy:
+        pass
+    else:
+        raise AssertionError("a second writer must be refused, not silently allowed")
+    finally:
+        first.close()
+
+    # After the owner leaves, the lock is free again.
+    again = TraceRecorder("s21", directory=tmp_path)
+    assert again.start("c1", "bash", {"command": "ls"}).written is True
+
+
+def test_a_busy_window_leaves_a_sidecar_gap_that_closure_reports(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The losing window must not be invisible, only silent on the ledger."""
+
+    import io
+    import sys
+
+    from xenon import main as main_mod
+
+    first = TraceRecorder("s22", directory=tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    class _Args:
+        session = "s22"
+        trace_dir = str(tmp_path)
+
+    assert main_mod._cmd_record(_Args()) == 3
+
+    report = closure("s22", workspace=tmp_path, directory=tmp_path)
+
+    assert len(report.gaps) == 1
+    assert "another recorder" in report.gaps[0]["reason"]
+    assert report.consistent is False
+    first.close()
+
+
+def test_a_sidecar_line_that_is_not_json_is_ignored_not_fatal(tmp_path: Path) -> None:
+    rec = TraceRecorder("s23", directory=tmp_path)
+    rec.path.with_suffix(".gaps.jsonl").write_text("not json\n", encoding="utf-8")
+
+    report = closure("s23", workspace=tmp_path, directory=tmp_path)
+
+    assert report.gaps == ()
+    rec.close()
