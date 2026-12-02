@@ -588,7 +588,7 @@ def test_both_lock_platforms_refuse_a_second_owner(
         )
 
     for platform, module in (("nt", "msvcrt"), ("posix", "fcntl")):
-        monkeypatch.setattr(trace_mod.os, "name", platform)
+        monkeypatch.setattr(trace_mod, "_lock_impl", lambda m=module: m)
         monkeypatch.setitem(sys.modules, module, _fake_module(module))
         handle = trace_mod._acquire_lock(tmp_path / f"{platform}.lock")
         try:
@@ -614,7 +614,7 @@ def test_closing_through_the_windows_branch_releases_the_lock(
     from xenon import trace as trace_mod
 
     unlocked: list[int] = []
-    monkeypatch.setattr(trace_mod.os, "name", "nt")
+    monkeypatch.setattr(trace_mod, "_lock_impl", lambda: "msvcrt")
     monkeypatch.setitem(
         sys.modules,
         "msvcrt",

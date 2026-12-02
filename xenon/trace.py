@@ -62,13 +62,25 @@ class TraceBusy(RuntimeError):
     """
 
 
+def _lock_impl() -> str:
+    """Which locking primitive this platform has.  Injectable for tests.
+
+    Patching `os.name` would be the obvious shortcut and is wrong: `pathlib`
+    picks its flavour from `os.name`, so a Linux test that pretends to be
+    Windows starts creating `WindowsPath` objects and fails for an unrelated
+    reason.  One small seam is cheaper than that confusion.
+    """
+
+    return "msvcrt" if os.name == "nt" else "fcntl"
+
+
 def _acquire_lock(path: Path) -> Any:
     """Hold an OS-level exclusive lock for the recorder's lifetime."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+b")
     try:
-        if os.name == "nt":
+        if _lock_impl() == "msvcrt":
             import msvcrt
 
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
@@ -215,7 +227,7 @@ class TraceRecorder:
         if handle is None:
             return
         try:
-            if os.name == "nt":
+            if _lock_impl() == "msvcrt":
                 import msvcrt
 
                 handle.seek(0)
