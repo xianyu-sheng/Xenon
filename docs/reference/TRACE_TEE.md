@@ -66,7 +66,17 @@ cp -r integrations/pi/xenon-trace ~/.pi/agent/extensions/   # 全局
 # 或 .pi/extensions/                                         # 项目内
 ```
 
-然后在 Pi 里 `/reload`。环境变量：`XENON_BIN`（默认 `xenon`）、`XENON_TRACE_DIR`。
+然后在 Pi 里 `/reload`。
+
+录制器的解析顺序：环境变量 `XENON_BIN` → 同目录 `config.json` 的 `bin` → PATH 上的 `xenon`。
+**PATH 上的 `xenon` 可能是旧的全局安装**（没有 `record`/`closure`），所以装到本机时最好写
+一份 `config.json`：
+
+```json
+{"bin": "D:/Xenon/.venv/Scripts/xenon.exe", "traceDir": "~/.xenon/ledger"}
+```
+
+`XENON_TRACE_DIR` / `config.json` 的 `traceDir` 可省略（默认 `~/.xenon/ledger`）。
 
 它**只观察、不阻断**：Xenon 不可达时工具照常执行，事件先缓冲，重连后先写一条
 `gap` 再把缓冲补上；会话退出时仍未送出的部分也会记成 gap。热路径上只有一次管道写。

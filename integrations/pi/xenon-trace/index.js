@@ -16,9 +16,18 @@
 // XENON_BIN to the executable.
 
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 
-const BIN = process.env.XENON_BIN || "xenon";
-const TRACE_DIR = process.env.XENON_TRACE_DIR || "";
+// Resolve the recorder without hardcoding a machine path: env first, then a
+// config.json next to this file (installed copies), then PATH.
+let CONFIG = {};
+try {
+  CONFIG = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf-8"));
+} catch {
+  CONFIG = {};
+}
+const BIN = process.env.XENON_BIN || CONFIG.bin || "xenon";
+const TRACE_DIR = process.env.XENON_TRACE_DIR || CONFIG.traceDir || "";
 const MAX_BUFFERED = 500;
 
 export default function xenonTrace(pi) {
