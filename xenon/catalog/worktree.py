@@ -151,6 +151,19 @@ class GitWorktreeProbe:
             return ""
         return result.stdout.decode("utf-8", errors="replace").strip()
 
+    def resolve(self, ref: str) -> str:
+        """Full SHA for ``ref``, or "" when git cannot resolve it.
+
+        A base echoed back as the string the caller typed ("HEAD", "HEAD~1")
+        cannot be compared with `head`, so a caller cannot see that the two are
+        the same commit and the diff is therefore empty by construction.
+        """
+
+        result = self._run("rev-parse", "--verify", f"{ref}^{{commit}}")
+        if result is None or result.returncode != 0:
+            return ""
+        return result.stdout.decode("utf-8", errors="replace").strip()
+
     def head(self) -> str:
         return self._head()
 

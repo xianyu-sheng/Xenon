@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### fix(mcp)：`base` 解析成 SHA；基线就是 HEAD 时明说比较范围为空
+
+`xenon_verify(base="HEAD")`（以及先提交、后启动服务时的 `base="auto"`）比较的是
+「HEAD 之后」，而已提交的改动就在 HEAD 里 —— 判定没错，但**范围为空**没有被说出来，
+读起来就是一句自信的否认。现在：`base_commit` / `base_equals_head` / `base_note`，
+否认类判定会改口径并给出改传 `HEAD~1` 的指引；`matched` 不打扰，但范围事实照样记进 `notes`。
+
+证据：[`evidence/mcp-dogfood/2026-12-02-base-is-head.md`](docs/evidence/mcp-dogfood/2026-12-02-base-is-head.md)。
+
+
 ### feat(trace)：留痕层 —— 站在 harness 边界抄一份，不替换执行层（#496）
 
 定位定死在 [#496](https://github.com/xianyu-sheng/Xenon/issues/496)：**LLM + harness = Agent，
