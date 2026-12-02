@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+### feat(trace)：留痕层 —— 站在 harness 边界抄一份，不替换执行层（#496）
+
+定位定死在 [#496](https://github.com/xianyu-sheng/Xenon/issues/496)：**LLM + harness = Agent，
+Xenon 在旁边记录，不接管执行。** 工具不变、能力不降；执行保真度仍归 harness。
+
+- `xenon record --session <id>`：从标准输入读 JSONL（`start` / `end` / `gap`），追加进账本。
+  按 `call_id` 幂等；只有 start 没有 end 的 `orphan` 保留为崩溃证据；参数超 2000 字符截断并记原长度。
+- `xenon closure <id> --root <ws> [--base <commit>]`：把**调用记录**和**工作区观测**交叉核对，
+  给出 `consistent` / `called_but_unchanged`（说改了没变）/ `changed_but_uncalled`（变了没调用），
+  并报 `orphans`、`gaps`、`unreadable`、`write_capable_calls`。退出码 0/1，可直接当循环条件。
+- `integrations/pi/xenon-trace/`：Pi 扩展，挂 `tool_call` / `tool_result`（带 `parentToolCallId`），
+  只观察不阻断；Xenon 不可达时缓冲 + 重连后补写 `gap`。
+- 新事件 `trace_gap`：fail-open 不能退化成「什么都没记」——没记录的窗口必须写进记录。
+
+
 ### feat(observability)：`xenon stats` —— P2 的跨任务指标投影（#131）
 
 设计文档已批准（2026-10-14），这次落地 P2 的首版：直接对磁盘上的账本做纯折叠，零模型、零网络。

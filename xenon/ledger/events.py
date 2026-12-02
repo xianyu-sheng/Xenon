@@ -58,6 +58,10 @@ class EventKind(str, Enum):
     #: "No receipt": the call may or may not have run.  Never replayed
     #: automatically; the unknown outcome is visible and opens a debt.
     TOOL_INTERRUPTED = "tool_interrupted"
+    #: A window the tee could not record (Xenon unreachable, adapter spool
+    #: overflow).  Written after the fact, so "nothing recorded" can never be
+    #: read as "nothing happened" (#496).
+    TRACE_GAP = "trace_gap"
     CLAIM_PROPOSED = "claim_proposed"
     CLAIM_RESOLVED = "claim_resolved"
     DEBT_OPENED = "debt_opened"

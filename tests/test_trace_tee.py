@@ -1,0 +1,206 @@
+"""The tee and its closure report (#496).
+
+The point of these tests is not that the code runs.  Each one pins a way the
+record could stop being true:
+
+* a retried append must not double-count a call,
+* a call that started and never finished must stay visible (crash evidence),
+* a window that was not recorded must be *stated*, because fail-open otherwise
+  turns "nothing recorded" into "nothing happened",
+* and — the two that matter most — a claim the workspace does not support must
+  land in `called_but_unchanged`, while a change no recorded call explains must
+  land in `changed_but_uncalled`.
+
+If those last two do not fire, the tee is decoration.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
+from xenon.trace import TraceRecorder, closure, render_closure
+
+
+def _git(workspace: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=workspace, check=True, capture_output=True)
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    (repo / "a.txt").write_text("one\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "init")
+    return repo
+
+
+def test_a_retry_after_a_reconnect_does_not_double_count(tmp_path: Path) -> None:
+    rec = TraceRecorder("s1", directory=tmp_path)
+    first = rec.start("c1", "bash", {"command": "ls"})
+    again = TraceRecorder("s1", directory=tmp_path).start("c1", "bash", {"command": "ls"})
+
+    assert first.written is True
+    assert again.written is False and again.duplicate is True
+    assert closure("s1", workspace=tmp_path, directory=tmp_path).calls == 1
+
+
+def test_a_call_that_started_and_never_ended_stays_visible(tmp_path: Path) -> None:
+    rec = TraceRecorder("s2", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "sleep 100"})
+
+    report = closure("s2", workspace=tmp_path, directory=tmp_path)
+
+    assert report.orphans == ("c1",)
+    assert report.consistent is False
+    assert "崩溃" in render_closure(report)
+
+
+def test_a_result_without_a_start_is_flagged_not_dropped(tmp_path: Path) -> None:
+    rec = TraceRecorder("s3", directory=tmp_path)
+    result = rec.end("c9", tool="bash", status="ok")
+
+    report = closure("s3", workspace=tmp_path, directory=tmp_path)
+
+    assert result.orphan_result is True
+    assert report.orphan_results == ("c9",)
+    assert report.consistent is False
+
+
+def test_a_recording_gap_is_reported_because_fail_open_must_not_be_silent(
+    tmp_path: Path,
+) -> None:
+    rec = TraceRecorder("s4", directory=tmp_path)
+    rec.gap("xenon unreachable", missed=3)
+
+    report = closure("s4", workspace=tmp_path, directory=tmp_path)
+
+    assert report.gaps and report.gaps[0]["missed"] == 3
+    assert report.consistent is False
+
+
+def test_a_write_claim_the_workspace_does_not_support_is_caught(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s5", directory=tmp_path)
+    rec.start("c1", "write", {"path": "ghost.txt"})
+    rec.end("c1", tool="write", status="ok")
+
+    report = closure("s5", workspace=repo, directory=tmp_path)
+
+    assert [row["target"] for row in report.called_but_unchanged] == ["ghost.txt"]
+    assert report.consistent is False
+    assert "说改了没变" in render_closure(report)
+
+
+def test_a_write_claim_the_workspace_supports_is_not_flagged(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "new.txt").write_text("x", encoding="utf-8")
+    rec = TraceRecorder("s6", directory=tmp_path)
+    rec.start("c1", "write", {"path": "new.txt"})
+    rec.end("c1", tool="write", status="ok")
+
+    report = closure("s6", workspace=repo, directory=tmp_path)
+
+    assert report.called_but_unchanged == ()
+    # `a.txt` is unchanged, so the only caller-explained path is new.txt and the
+    # report must still be consistent: one write, one file, no other changes.
+    assert report.changed_but_uncalled == ()
+
+
+def test_a_change_no_recorded_call_explains_is_caught(tmp_path: Path) -> None:
+    """A subprocess or a person writes a file; the tee never saw it."""
+
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s7", directory=tmp_path)
+    rec.start("c1", "read", {"path": "a.txt"})
+    rec.end("c1", tool="read", status="ok")
+    (repo / "silent.txt").write_text("x", encoding="utf-8")
+
+    report = closure("s7", workspace=repo, directory=tmp_path)
+
+    assert "silent.txt" in report.changed_but_uncalled
+    assert report.consistent is False
+    assert "变了没调用" in render_closure(report)
+
+
+def test_a_path_named_in_a_shell_command_explains_the_change(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s8", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "printf x > via-shell.txt"})
+    rec.end("c1", tool="bash", status="ok")
+    (repo / "via-shell.txt").write_text("x", encoding="utf-8")
+
+    report = closure("s8", workspace=repo, directory=tmp_path)
+
+    assert report.changed_but_uncalled == ()
+    # It is explained by the command text, but the record still says the
+    # attribution is textual, not a per-path receipt.
+    assert report.write_capable_calls == 1
+
+
+def test_an_unreadable_record_is_not_treated_as_empty(tmp_path: Path) -> None:
+    (tmp_path / "trace-bad.jsonl").write_text("not json\n", encoding="utf-8")
+
+    report = closure("bad", workspace=tmp_path, directory=tmp_path)
+
+    assert report.unreadable
+    assert report.consistent is False
+
+
+def test_a_workspace_without_vcs_says_it_cannot_tell(tmp_path: Path) -> None:
+    rec = TraceRecorder("s9", directory=tmp_path)
+    rec.start("c1", "write", {"path": "x.txt"})
+    rec.end("c1", tool="write", status="ok")
+
+    report = closure("s9", workspace=tmp_path, directory=tmp_path)
+
+    assert report.changed_known is False
+    assert report.consistent is False
+
+
+def test_args_are_bounded_so_one_huge_command_cannot_fill_the_ledger(
+    tmp_path: Path,
+) -> None:
+    rec = TraceRecorder("s10", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "x" * 5000})
+
+    payload = json.loads(
+        (tmp_path / "trace-s10.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )["payload"]
+
+    assert len(payload["args"]["command"]) == 2000
+    assert payload["args"]["command__truncated"] == 5000
+
+
+def test_the_cli_record_and_closure_round_trip(tmp_path: Path, monkeypatch) -> None:
+    import io
+    import sys
+
+    from xenon import main as main_mod
+
+    repo = _repo(tmp_path)
+    (repo / "made.txt").write_text("x", encoding="utf-8")
+    stream = io.StringIO(
+        json.dumps({"op": "start", "call_id": "c1", "tool": "write",
+                    "args": {"path": "made.txt"}}) + "\n"
+        + json.dumps({"op": "end", "call_id": "c1", "tool": "write", "status": "ok"}) + "\n"
+    )
+    monkeypatch.setattr(sys, "stdin", stream)
+
+    class _Record:
+        session = "cli"
+        trace_dir = str(tmp_path)
+
+    assert main_mod._cmd_record(_Record()) == 0
+
+    class _Closure(_Record):
+        root = str(repo)
+        base = None
+        json = True
+
+    assert main_mod._cmd_closure(_Closure()) == 0
