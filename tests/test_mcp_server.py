@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 import types
 from pathlib import Path
 
@@ -916,3 +917,102 @@ def test_a_blocked_run_from_an_old_ledger_says_unknown_not_a_guess(
     )
 
     assert payload["blocking"]["code"] == "unknown"
+
+
+# ── base=auto: the one start the server can honestly observe ────────────────
+
+
+def _dated_commit(workspace: Path, message: str, when: str) -> None:
+    """Commit with a fixed author/committer date, so "before" can be tested."""
+
+    import os
+    import subprocess
+
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_DATE": when,
+        "GIT_COMMITTER_DATE": when,
+    }
+    run = ["git", "-c", "user.email=a@b", "-c", "user.name=t"]
+    subprocess.run([*run, "add", "-A"], cwd=str(workspace), check=True, capture_output=True, env=env)
+    subprocess.run(
+        [*run, "commit", "-qm", message],
+        cwd=str(workspace),
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+
+
+def test_auto_base_resolves_to_the_commit_before_the_server_started(
+    tmp_path: Path,
+) -> None:
+    """The common failure: the caller does not know the session's first commit.
+
+    `xenon_verify` without a base compares against uncommitted changes only and
+    says so — but a client that has just committed its work has nothing left
+    uncommitted, so it gets `contradicted` and no way forward.  `auto` answers
+    from an instant the server itself witnessed.
+    """
+
+    import subprocess
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    subprocess.run(
+        ["git", "init", "-q"], cwd=str(workspace), check=True, capture_output=True
+    )
+    (workspace / "base.py").write_text("x = 1", encoding="utf-8")
+    _dated_commit(workspace, "baseline", "2020-01-01T00:00:00")
+    (workspace / "committed.py").write_text("y = 2", encoding="utf-8")
+    _dated_commit(workspace, "work", "2020-01-02T00:00:00")
+
+    server = _server(workspace=str(workspace), allow_any_workspace=True)
+    # The session began after the baseline and before "work".
+    server._started_at = time.mktime(time.strptime("2020-01-01T12:00:00", "%Y-%m-%dT%H:%M:%S"))
+
+    payload = json.loads(
+        _text(
+            _call(
+                server,
+                "xenon_verify",
+                {"claims": [{"kind": "file_created", "target": "committed.py"}], "base": "auto"},
+            )
+        )
+    )
+
+    assert payload["base"], "auto must resolve to a real commit"
+    assert payload["base_requested"] == "auto"
+    assert "server started" in payload["base_source"]
+    assert payload["claims"][0]["verdict"] == "matched"
+    assert payload["baseline_missing"] is False
+
+
+def test_auto_base_says_so_when_there_is_no_commit_yet(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "a.py").write_text("x", encoding="utf-8")
+
+    server = _server(workspace=str(workspace), allow_any_workspace=True)
+    payload = json.loads(
+        _text(
+            _call(
+                server,
+                "xenon_verify",
+                {"claims": [{"kind": "file_changed", "target": "a.py"}], "base": "auto"},
+            )
+        )
+    )
+
+    assert payload["base"] == ""
+    assert payload["baseline_missing"] is True
+    assert "base=auto" in payload["how_to_fix"]
+
+
+def test_an_explicit_base_is_echoed_as_asked_not_as_auto(tmp_path: Path) -> None:
+    workspace = _repo(tmp_path, dirty=("a.py",))
+
+    payload = _verify(workspace, {"claims": [{"kind": "file_changed", "target": "a.py"}]})
+
+    assert payload["base_requested"] == ""
+    assert payload["base_source"] == ""

@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+### feat(mcp)：`xenon_verify` 支持 `base: "auto"`
+
+计划 A3。客户端通常不知道本场开工前是哪个 commit，于是 `xenon_verify` 永远只比较未提交改动，
+`baseline_missing` 一直为真——最常用的那条检查因此经常没真正跑过。
+
+现在 `base="auto"` 用服务进程**启动时刻**去取 `commit_before(start)`（同一个函数，审计外部会话
+也在用），并把结果回写在 `base_source`（`server started …, commit 7cd7c71 or earlier`）。
+取不到提交仍然是 `baseline_missing`，`how_to_fix` 说明它试的是哪一刻。
+
+**不是默认值**：单会话单进程的宿主（Pi）里它等于本场起点；长驻服务里它比任何一场会话都早，
+基线更老 → 可能把别的会话的改动算进来。要显式请求，并看 `base_source` 判断。
+证据：[`evidence/mcp-dogfood/2026-12-01-base-auto.md`](docs/evidence/mcp-dogfood/2026-12-01-base-auto.md)。
+
+
 ### feat(mcp)：未交付的运行带 `code`，客户端不用再解析散文
 
 计划 A2，先造场景再动手：read-only 下让 `xenon_run_task` 真撞一次权限墙，看客户端能拿到什么。
