@@ -17,8 +17,11 @@ If those last two do not fire, the tee is decoration.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
 from xenon.trace import TraceRecorder, closure, render_closure
@@ -542,3 +545,56 @@ def test_a_sidecar_line_that_is_not_json_is_ignored_not_fatal(tmp_path: Path) ->
 
     assert report.gaps == ()
     rec.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="fcntl does not exist on Windows")
+def test_the_posix_lock_branch_refuses_a_second_owner(tmp_path: Path) -> None:
+    """The lock is the mechanism that keeps one writer per ledger."""
+
+    from xenon import trace as trace_mod
+
+    handle = trace_mod._acquire_lock(tmp_path / "x.lock")
+    try:
+        try:
+            trace_mod._acquire_lock(tmp_path / "x.lock")
+        except trace_mod.TraceBusy:
+            pass
+        else:
+            raise AssertionError("a held lock must refuse a second owner")
+    finally:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def test_closing_twice_is_harmless(tmp_path: Path) -> None:
+    rec = TraceRecorder("s24", directory=tmp_path)
+    rec.close()
+    rec.close()
+    assert rec._lock is None
+
+
+def test_a_sidecar_that_cannot_be_written_is_not_fatal(
+    tmp_path: Path, monkeypatch
+) -> None:
+    rec = TraceRecorder("s25", directory=tmp_path)
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("pathlib.Path.open", _boom)
+
+    rec.note_busy(reason="lock taken")  # must not raise
+    rec.close()
+
+
+def test_a_busy_note_that_cannot_be_written_is_not_fatal(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from xenon import main as main_mod
+
+    monkeypatch.setattr(
+        "pathlib.Path.mkdir", lambda *a, **k: (_ for _ in ()).throw(OSError("nope"))
+    )
+    main_mod._record_busy_note("s26", "lock taken", str(tmp_path))  # must not raise
