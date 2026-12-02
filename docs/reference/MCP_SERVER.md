@@ -41,11 +41,20 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 
 | 工具 | 什么时候用 | 返回 |
 |---|---|---|
-| `xenon_verify` | **事中**：我改了这几个文件 / 跑了这条命令——算数吗？ | 逐条 `matched` / `contradicted` / `out_of_scope`，外加 `unclaimed_changes`（改了却没声称的）；没有基线时给 `baseline_missing` + `how_to_fix` |
+| `xenon_verify` | **事中**：我改了这几个文件 / 跑了这条命令——算数吗？ | 逐条 `matched` / `contradicted` / `out_of_scope`，外加 `unclaimed_changes`（改了却没声称的）；没有基线时给 `baseline_missing` + `how_to_fix`；`base: "auto"` 用**服务进程启动时刻**那一次提交 |
 | `xenon_evidence` | 读一份账本，把这一轮发生过什么读回来 | phase、evidence、claims↔receipts、实际运行的调用、完整性 |
 | `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么 | 结论 + 最多 5 条决定性事实 + `next_step`（与 `xenon replay --why` 同源） |
 | `xenon_audit` | **事后**：审计另一个 Agent 的会话日志 | claims / contradictions / out_of_scope / gaps |
 | `xenon_run_task` | 可选：把整个任务交给 Xenon 自己跑 | `task_id` / `phase` / `accepted` / `evidence` / `answer` / `debt` / `ledger` / `proof`（`claims` · `satisfied` · `verified_paths`）；未交付时额外给 `blocking`（`reason` + ≤5 条事实 + `next_step`）；模型调用崩掉时给 `phase: failed` + `error`（分类过的信封，含 `retryable`） |
+
+**`base: "auto"` 是什么**：客户端通常不知道本场开工前是哪个 commit，于是永远空手。`auto`
+让服务端用**自己能观测到的那个时刻**——进程启动——去取 `commit_before(start)`，并把结果
+回写在 `base_source`（`server started 2026-12-02T10:22:32, commit 7cd7c71 or earlier`）。
+
+它**不是默认值**，因为它只对「一个会话一个服务进程」的宿主（Pi 就是）等价于会话起点；
+长驻服务会比任何一场会话更早，基线更老 → 可能把别的会话的改动算进来（假阳性）。
+所以：要显式请求，并看 `base_source` 自己判断。取不到提交时仍然是 `baseline_missing`，
+`how_to_fix` 说明它试的是哪个时刻。
 
 `xenon_verify` 的边界（写在返回里，不写在文档里让人猜）：
 

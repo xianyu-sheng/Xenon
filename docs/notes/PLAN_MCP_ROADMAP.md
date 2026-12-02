@@ -63,13 +63,16 @@ Xenon 对外的 MCP 表面（5 个工具）是**产品**，不是副产品；但
   `baseline_missing` …），句子保留。人读句子，程序读码。
 - **验收**：`xenon_blocking_reason` 的三种原因各有一个样本，且码与句子一一对应。
 
-### A3 · `xenon_verify` 的基线来源
+### A3 · `xenon_verify` 的基线来源（已完成）
 
 - **观察**：不传 `base` 时它现在会说「不在未提交改动里（可能已经提交）」，这是诚实的，
   但客户端多半不知道本场开工前的 commit 是哪个，于是每次都空手。
 - **做什么**：`base` 接受会话相对值（如 `base="session-start"`，用账本/日志首条时间戳取
   `commit_before()`——这个函数已经存在），并在返回体里回写解析到的 sha。
 - **验收**：解析到的 sha 与实际 `git rev-parse` 一致；解析不出时退回 `baseline_missing`，不猜。
+- **落地**：`base="auto"` = 服务进程启动时刻的 `commit_before()`；回写 `base_requested` /
+  `base_source`，**不做默认值**（长驻服务会比会话更早，基线更老 → 假阳性）。
+  证据：`docs/evidence/mcp-dogfood/2026-12-01-base-auto.md`。
 
 ### A4 · 长任务的进度与取消
 

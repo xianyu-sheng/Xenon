@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -117,7 +118,8 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "contradicted / out_of_scope. This is the point of the server — a "
             "harness states what it says it did, and Xenon answers with facts it "
             "probed itself. Claims outside the workspace are out_of_scope, never "
-            "contradicted; with no VCS every claim is unverifiable, and it says so."
+            "contradicted; with no VCS every claim is unverifiable, and it says so. "
+            "`base: \"auto\"` starts from this server's start."
         ),
         "inputSchema": {
             "type": "object",
@@ -160,9 +162,11 @@ TOOLS: tuple[dict[str, Any], ...] = (
                 "base": {
                     "type": "string",
                     "description": (
-                        "Git commit the work started from. Without it the check "
-                        "compares against uncommitted changes only, which misses "
-                        "work the caller committed itself."
+                        "Git commit the work started from. Pass `auto` to use a "
+                        "commit at or before this server's start (the response "
+                        "echoes which one). Without it the check compares against "
+                        "uncommitted changes only, which misses work the caller "
+                        "committed itself."
                     ),
                 },
             },
@@ -249,6 +253,9 @@ TOOLS: tuple[dict[str, Any], ...] = (
 )
 
 
+#: `base` value that means "resolve it from something the server itself saw".
+AUTO_BASE = "auto"
+
 #: What each verdict means, in one sentence a caller can act on.
 _VERDICT_SENTENCE = {
     "verified": "Every claim matched the workspace.",
@@ -288,6 +295,10 @@ class McpServer:
         self.models = [str(item) for item in (models or ()) if str(item).strip()]
         self.ledger_dir = ledger_dir
         self.allow_any_workspace = allow_any_workspace
+        # The one instant this process can honestly call "when the session
+        # began": its own start.  Anything earlier belongs to whoever started
+        # the server; anything later is a guess.
+        self._started_at = time.time()
 
     # ── protocol ────────────────────────────────────────────────────
 
@@ -596,6 +607,32 @@ class McpServer:
         except Exception:  # noqa: BLE001 — the result above is still true
             return {}
 
+    def _resolve_base(self, raw: Any, workspace: Path) -> tuple[str, str, str]:
+        """Turn what the caller asked for into a sha, and say where it came from.
+
+        ``base="auto"`` means "the newest commit at or before this server
+        process started".  That is the only instant the server can observe
+        without asking the caller to remember something — and in harnesses that
+        fork one server per session (Pi does) it *is* the session's start.
+
+        It is not the default, and the answer says so: a long-running server
+        starts before any one session, so an auto baseline can include other
+        sessions' work.  Silently using it would turn that into false matches.
+        """
+
+        text = str(raw or "").strip()
+        if text.lower() != AUTO_BASE:
+            return text, text, ""
+
+        from xenon.catalog.worktree import GitWorktreeProbe
+
+        when = self._started_at
+        sha = GitWorktreeProbe(workspace).commit_before(when)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when))
+        if not sha:
+            return AUTO_BASE, "", f"server started {stamp}, no commit at or before it"
+        return AUTO_BASE, sha, f"server started {stamp}, commit {sha[:12]} or earlier"
+
     def _verify(self, arguments: Mapping[str, Any]) -> str:
         """Answer per claim: matched / contradicted / out_of_scope.
 
@@ -650,11 +687,14 @@ class McpServer:
             else ()
         )
 
+        requested_base, base, base_source = self._resolve_base(
+            arguments.get("base"), workspace
+        )
         result = compare_claims(
             claims,
             workspace=workspace,
             commands=commands,
-            base=str(arguments.get("base") or "") or None,
+            base=base or None,
             agent="mcp-caller",
             session="verify",
         )
@@ -664,7 +704,10 @@ class McpServer:
         # sentence and the per-claim reason must not claim more than was seen:
         # "the workspace shows no such change" is false when the change is
         # sitting in HEAD.
-        baseline_missing = not result.base and bool(result.head)
+        # `auto` asked for a baseline and did not get one: that is a different
+        # answer from "you did not ask", and the sentence has to say which.
+        auto_failed = requested_base == AUTO_BASE and not result.base
+        baseline_missing = (not result.base and bool(result.head)) or auto_failed
         answer = _VERDICT_SENTENCE.get(status, status)
         if baseline_missing and status in {"contradicted", "partial"}:
             answer = (
@@ -678,11 +721,21 @@ class McpServer:
             "base": result.base,
             "baseline_missing": baseline_missing,
             "how_to_fix": (
-                "传 base=<你开工前的 commit>（例如 git rev-parse HEAD~1）再核一次；"
-                "否则只比较了未提交改动。"
+                f"base=auto 想用本服务进程启动时刻（{base_source}），但那里没有可用的提交；"
+                "改传 base=<你开工前的 commit>（例如 git rev-parse HEAD~1）再核一次。"
+                if auto_failed
+                else (
+                    "传 base=<你开工前的 commit>（例如 git rev-parse HEAD~1）或 base=auto "
+                    "再核一次；否则只比较了未提交改动。"
+                )
             )
             if baseline_missing
             else "",
+            # Where the baseline came from.  A caller that asked for `auto` is
+            # entitled to know which instant was used, because a long-running
+            # server starts earlier than any one session.
+            "base_requested": requested_base,
+            "base_source": base_source,
             "head": result.head,
             "claims": [
                 {
