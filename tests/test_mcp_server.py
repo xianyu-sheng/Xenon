@@ -1219,3 +1219,73 @@ def test_an_empty_ledger_is_a_row_not_a_crash(tmp_path: Path) -> None:
         "events": 0,
     }
     assert rows["mcp-real.jsonl"]["delivered"] is True
+
+
+def test_verify_says_when_the_base_is_head_so_the_diff_is_empty_by_construction(
+    tmp_path: Path,
+) -> None:
+    """Measured defect: `base=HEAD` after a commit reads as a confident denial.
+
+    The claim is about a file that is in HEAD. Nothing changed *since* HEAD, so
+    the probe finds no change and the old sentence said "the workspace shows no
+    such change" — which is false: the workspace (HEAD) contains it.
+    """
+
+    workspace = _repo(tmp_path)
+    import subprocess
+
+    subprocess.run(
+        ["git", "-c", "user.email=a@b", "-c", "user.name=t", "add", "-A"],
+        cwd=str(workspace), check=True, capture_output=True,
+    )
+
+    payload = _verify(
+        workspace,
+        {"claims": [{"target": "base.py"}], "base": "HEAD"},
+    )
+
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(workspace), capture_output=True, text=True
+    ).stdout.strip()
+
+    assert payload["base_equals_head"] is True
+    assert payload["base_commit"] == head
+    assert "shows no such change" not in payload["answer"]
+    assert "uncommitted" in payload["answer"]
+    assert "HEAD" in payload["how_to_fix"]
+    assert any("base_equals_head" in note for note in payload["notes"])
+
+
+def test_verify_with_an_older_base_is_not_flagged_as_vacuous(tmp_path: Path) -> None:
+    workspace = _repo(tmp_path)
+    import subprocess
+
+    (workspace / "new.py").write_text("y = 2", encoding="utf-8")
+    subprocess.run(
+        ["git", "-c", "user.email=a@b", "-c", "user.name=t", "add", "-A"],
+        cwd=str(workspace), check=True, capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "add new"],
+        cwd=str(workspace), check=True, capture_output=True,
+    )
+
+    payload = _verify(
+        workspace, {"claims": [{"target": "new.py"}], "base": "HEAD~1"}
+    )
+
+    assert payload["base_equals_head"] is False
+    assert payload["claims"][0]["verdict"] == "matched"
+    assert payload["how_to_fix"] == ""
+
+
+def test_verify_says_so_when_the_base_cannot_be_resolved(tmp_path: Path) -> None:
+    workspace = _repo(tmp_path)
+
+    payload = _verify(
+        workspace, {"claims": [{"target": "base.py"}], "base": "not-a-ref"}
+    )
+
+    assert payload["base_commit"] == ""
+    assert "无法解析" in payload["base_note"]
+    assert payload["verdict"] == "unverified"

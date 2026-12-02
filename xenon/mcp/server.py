@@ -727,17 +727,35 @@ class McpServer:
         # answer from "you did not ask", and the sentence has to say which.
         auto_failed = requested_base == AUTO_BASE and not result.base
         baseline_missing = (not result.base and bool(result.head)) or auto_failed
+        # A base that resolves to HEAD looks like a baseline but compares
+        # nothing that is committed.  Without this flag the answer below is
+        # confident and wrong: the change is in HEAD, not absent.
+        from xenon.catalog.worktree import GitWorktreeProbe
+
+        probe = GitWorktreeProbe(str(workspace))
+        base_commit = probe.resolve(result.base) if result.base else ""
+        head_commit = probe.head() or result.head
+        base_equals_head = bool(base_commit and head_commit and base_commit == head_commit)
         answer = _VERDICT_SENTENCE.get(status, status)
         if baseline_missing and status in {"contradicted", "partial"}:
             answer = (
                 "Not found in the uncommitted diff. With no base the committed "
                 "work was never looked at, so this proves nothing on its own."
             )
+        elif base_equals_head and status in {"contradicted", "partial"}:
+            answer = (
+                "Base resolves to HEAD, so the comparison covers only uncommitted "
+                "edits. Work that is already committed was not looked at: this is "
+                "not evidence that the claim is false. Pass the commit the work "
+                "started from (for example HEAD~1) to check committed changes."
+            )
         payload = {
             "verdict": status,
             "answer": answer,
             "workspace": result.workspace,
             "base": result.base,
+            "base_commit": base_commit,
+            "base_equals_head": base_equals_head,
             "baseline_missing": baseline_missing,
             "how_to_fix": (
                 f"base=auto 想用本服务进程启动时刻（{base_source}），但那里没有可用的提交；"
@@ -749,7 +767,19 @@ class McpServer:
                 )
             )
             if baseline_missing
-            else "",
+            else (
+                # Only when the answer could be read as a denial.  A matched
+                # claim needs no instruction, but the note below still records
+                # that committed work was outside the comparison.
+                "base 就是 HEAD；要核已提交的改动，传开工前的 commit（例如 git rev-parse HEAD~1）。"
+                if base_equals_head and status in {"contradicted", "partial"}
+                else ""
+            ),
+            "base_note": (
+                "base 解析到 HEAD（" + base_commit[:12] + "）：比较范围只有未提交改动。"
+                if base_equals_head
+                else ("" if base_commit or not result.base else "base 无法解析成一个提交。")
+            ),
             # Where the baseline came from.  A caller that asked for `auto` is
             # entitled to know which instant was used, because a long-running
             # server starts earlier than any one session.
@@ -771,7 +801,14 @@ class McpServer:
             ],
             "commands_not_verified": [command.command for command in commands],
             "unclaimed_changes": list(result.unclaimed_paths),
-            "notes": list(result.notes),
+            "notes": list(result.notes)
+            + (
+                [
+                    "base_equals_head：基线就是当前 HEAD，已提交的改动不在比较范围内。"
+                ]
+                if base_equals_head
+                else []
+            ),
         }
         return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
 
