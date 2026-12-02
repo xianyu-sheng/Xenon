@@ -448,3 +448,69 @@ def test_the_card_shows_the_verdict_line(tmp_path: Path) -> None:
     )
 
     assert "裁决    v0 satisfied" in render_chain(tool_chain(ledger.read()))
+
+
+def test_the_cli_stats_command_prints_and_emits_json(tmp_path: Path, capsys) -> None:
+    from xenon import main as main_mod
+
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    _receipt(ledger)
+
+    class _Args:
+        json = False
+        since = "all"
+        stats_ledger_dir = str(tmp_path)
+
+    assert main_mod._cmd_stats(_Args()) == 0
+    assert "账本" in capsys.readouterr().out
+
+    class _Json(_Args):
+        json = True
+
+    assert main_mod._cmd_stats(_Json()) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["window"]["readable"] == 1
+
+
+def test_the_cli_stats_command_rejects_a_bad_window(tmp_path: Path, capsys) -> None:
+    from xenon import main as main_mod
+
+    class _Args:
+        json = False
+        since = "5x"
+        stats_ledger_dir = str(tmp_path)
+
+    assert main_mod._cmd_stats(_Args()) == 2
+    assert "窗口" in capsys.readouterr().out
+
+
+def test_the_cli_stats_command_says_when_the_directory_is_missing(
+    tmp_path: Path, capsys
+) -> None:
+    from xenon import main as main_mod
+
+    class _Args:
+        json = False
+        since = "all"
+        stats_ledger_dir = str(tmp_path / "nope")
+
+    assert main_mod._cmd_stats(_Args()) == 2
+    assert "不存在" in capsys.readouterr().out
+
+
+def test_the_cli_stats_command_says_when_the_window_is_empty(
+    tmp_path: Path, capsys
+) -> None:
+    from xenon import main as main_mod
+
+    empty = tmp_path / "ledgers"
+    empty.mkdir()
+
+    class _Args:
+        json = False
+        since = "all"
+        stats_ledger_dir = str(empty)
+
+    assert main_mod._cmd_stats(_Args()) == 2
+    assert "没有账本" in capsys.readouterr().out

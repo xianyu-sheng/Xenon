@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+### feat(observability)：`xenon stats` —— P2 的跨任务指标投影（#131）
+
+设计文档已批准（2026-10-14），这次落地 P2 的首版：直接对磁盘上的账本做纯折叠，零模型、零网络。
+
+```
+$ xenon stats --since 7d
+窗口      …/.xenon/ledger · 325 份账本
+轮次      交付 195 · 未交付 130 · llm×1、needs_approver×2、unknown×127
+工具      调用 2028 · 失败 156（成功率 92%）
+工具耗时  p50 7ms · p95 1557ms
+模型      调用 2628 · tokens 15965116+849419 · 缓存命中 38%
+成本      未知（deepseek/deepseek-flash、? 没有价目条目，不猜价）
+权限      放行 0 · 拒绝 124 · 需批准 0 · 用户拒绝 0
+```
+
+三条「不猜」规则各有一个测试：未知模型 → `cost: null` 并点名（**不用**默认价兜底）；
+读不出的账本计入 `unreadable` 而不是跳过；回执缺时间戳不进分位并单独报数。
+
+顺带：宽异常守卫拦下了新模块自己——`observability.py` 与 `replay.py` 同属投影，已进 CORE 并写上理由
+（核心 97 → 99 全部有据）。
+
+证据：[`evidence/mcp-dogfood/2026-12-02-xenon-stats.md`](docs/evidence/mcp-dogfood/2026-12-02-xenon-stats.md)。
+
+
 ### security：`ws` 高危 DoS 修复，并确保它真的进了发布产物
 
 Dependabot 告警 1（high）：`ws >= 8.0.0, < 8.23.0` 存在「自动 pong 无界缓冲」导致内存耗尽的 DoS。

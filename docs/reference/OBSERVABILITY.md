@@ -210,6 +210,19 @@ P1 实现前需核对当时的 GenAI 语义约定版本，映射表以文档形�
 
 ## 7. 指标（P2）
 
+> **实现状态（2026-12-02）：首版已落地**，`xenon stats [--since 7d|12h|2w|all] [--json] [--stats-dir DIR]`，
+> 代码在 `xenon/observability.py`。落地的是**直接对账本折叠**的版本（P1 的 OTLP span 导出尚未做），
+> 三条不猜测的规则都写进了测试：
+>
+> - 未知模型 → `cost: null` + 在 `cost_unknown_models` 里点名，**不使用** `_match_pricing` 的默认价兜底；
+> - 读不出的账本计入 `window.unreadable`，不静默跳过（分母会缩水，比例就失去意义）；
+> - 回执没有时间戳 → 不计入分位，并报 `receipts_without_duration`。
+>
+> 已实现：轮次交付率与未交付原因码（复用 `why().code`）、按工具的调用/失败/成功率/p50·p95、
+> 模型调用数与 tokens/缓存命中率/延迟分位/成本、权限决定的四类计数。
+> 未实现：`--format prometheus`、跨会话 turn spans、OTLP 导出、`gate_wait_ms`（账本里还没有 gate 开闭时间）。
+
+
 | 指标 | 定义 | 来源 |
 |---|---|---|
 | `turn_duration_ms` | p50/p95，按窗口 | turn spans |

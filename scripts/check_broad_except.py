@@ -31,7 +31,17 @@ ROOT = Path(__file__).resolve().parents[1] / "xenon"
 
 #: Directories/files where a broad handler must be justified.  These are the
 #: ones a run depends on for correctness of its *record*.
-CORE = ("kernel", "mcp", "ledger", "harness", "replay.py", "external.py")
+CORE = (
+    "kernel",
+    "mcp",
+    "ledger",
+    "harness",
+    # Projections: they decide what a reader is told, so their error handling
+    # must be explained like the kernel's.
+    "replay.py",
+    "external.py",
+    "observability.py",
+)
 
 #: Everything else: the count at the time this guard was added (373), lowered as
 #: handlers are narrowed.  Lower it whenever you narrow one; never raise it

@@ -234,6 +234,18 @@ def cli() -> None:
         help="replay 显示全部事件（默认只显示关键节点）",
     )
     parser.add_argument(
+        "--since",
+        default=None,
+        metavar="7d",
+        help="stats：窗口（7d / 12h / 2w / all；默认全部）",
+    )
+    parser.add_argument(
+        "--stats-dir",
+        dest="stats_ledger_dir",
+        default=None,
+        help="stats：账本目录（默认 ~/.xenon/ledger）",
+    )
+    parser.add_argument(
         "--chain",
         action="store_true",
         help="replay：一次工具调用的因果链（谁触发 → 看到什么 → 改了什么 → 算不算数）",
@@ -510,6 +522,9 @@ def cli() -> None:
         if args.resume is None:
             args.resume = _interactive_session_picker()
         _cmd_chat(args)
+
+    elif cmd == "stats":
+        raise SystemExit(_cmd_stats(args))
 
     elif cmd in ("replay", "metrics"):
         parent = getattr(args, "children", None)
@@ -915,6 +930,44 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
     else:
         console.print(render_timeline(rows))
+    return 0
+
+
+def _cmd_stats(args: argparse.Namespace) -> int:
+    """Cross-task metrics over the ledgers on disk (#131, P2).
+
+    Same contract as the other projections: no model, no network, no writes.
+    """
+
+    from xenon.observability import (
+        aggregate,
+        collect,
+        parse_since,
+        render_stats,
+        to_json,
+    )
+
+    try:
+        since = parse_since(str(getattr(args, "since", None) or "all"))
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 2
+    directory = getattr(args, "stats_ledger_dir", None) or (
+        Path.home() / ".xenon" / "ledger"
+    )
+    try:
+        window = collect(directory, since=since)
+    except FileNotFoundError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 2
+    if not window.paths:
+        console.print(f"[yellow]窗口内没有账本: {window.directory}[/yellow]")
+        return 2
+    data = aggregate(window)
+    if getattr(args, "json", False):
+        print(to_json(data))
+    else:
+        console.print(render_stats(data))
     return 0
 
 
