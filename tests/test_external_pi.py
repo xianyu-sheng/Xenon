@@ -577,7 +577,7 @@ def test_a_directory_handed_in_place_of_a_transcript_is_not_a_crash(
 def test_absolute_claims_are_judged_even_when_the_session_ran_elsewhere(
     tmp_path: Path,
 ) -> None:
-    """My own session: cwd is `D:\`, the repo is `D:\Xenon`, paths are absolute.
+    r"""My own session: cwd is `D:\`, the repo is `D:\Xenon`, paths are absolute.
 
     Refusing to judge it — which the first version of this rule did — throws away
     every real finding for the sake of a cwd that never mattered.
@@ -645,3 +645,162 @@ def test_a_windows_path_counted_as_absolute_on_any_os() -> None:
     assert _is_absolute("c:\\repo\\x.py") is True
     assert _is_absolute("repo/x.py") is False
     assert _is_absolute("") is False
+
+
+# ── a shell command can write files, so "unclaimed" needs two buckets ───────
+
+
+def test_an_unclaimed_path_a_command_names_is_kept_apart(tmp_path: Path) -> None:
+    """Found on a foreign repo: 32 files looked unclaimed, 26 came from a CLI run.
+
+    The session never wrote them with `write`; it ran
+    `python -m smartbench benchmark run --manifest benchmarks/negative/manifest.yaml`,
+    which generated files under `benchmarks/negative/`.  Reporting all 32 as
+    "changed but never mentioned" would have been false — the command names them.
+    """
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [
+            _call(
+                "bash",
+                {"command": "python -m tool run --manifest benchmarks/negative/manifest.yaml"},
+                "c1",
+            ),
+            _result("c1"),
+            _call("bash", {"command": "echo hi"}, "c2"),
+            _result("c2"),
+        ],
+    )
+
+    result = audit(
+        transcript,
+        workspace=workspace.resolve(),
+        probe=_RecordedProbe(
+            (
+                "benchmarks/negative/x/main.py",     # ancestor named by a command
+                "notes.md",                          # nothing names this
+            )
+        ),
+    )
+
+    assert result.unclaimed_named_in_commands == ("benchmarks/negative/x/main.py",)
+    assert result.unclaimed_silent == ("notes.md",)
+    # Neither bucket is verification: the run stays unproven.
+    assert result.verified_paths == ()
+
+
+def test_a_one_segment_prefix_does_not_count_as_being_named(tmp_path: Path) -> None:
+    """`docs/` appears in plenty of commands that never touch a given file."""
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [_call("bash", {"command": "ls docs/"}, "c1"), _result("c1")],
+    )
+
+    result = audit(
+        transcript,
+        workspace=workspace.resolve(),
+        probe=_RecordedProbe(("docs/guide.md",)),
+    )
+
+    assert result.unclaimed_named_in_commands == ()
+    assert result.unclaimed_silent == ("docs/guide.md",)
+
+
+def test_the_two_buckets_are_rendered_with_what_was_actually_checked(
+    tmp_path: Path,
+) -> None:
+    from xenon.external import render_audit
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [
+            _call(
+                "bash",
+                {"command": "python -m tool run --manifest bench/cases/manifest.yaml"},
+                "c1",
+            ),
+            _result("c1"),
+        ],
+    )
+
+    report = render_audit(
+        audit(
+            transcript,
+            workspace=workspace.resolve(),
+            probe=_RecordedProbe(("bench/cases/x.py", "silent.md")),
+        )
+    )
+
+    assert "### 命令里出现过（1）" in report
+    assert "### 命令里没有出现（1）" in report
+    # The claim being made is about string containment, not about intent.
+    assert "字符串包含" in report
+
+
+def test_a_path_with_no_normal_form_falls_into_the_silent_bucket(
+    tmp_path: Path,
+) -> None:
+    """`./` normalises to nothing: it cannot be matched, so say so quietly."""
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [_call("bash", {"command": "ls"}, "c1"), _result("c1")],
+    )
+
+    result = audit(
+        transcript, workspace=workspace.resolve(), probe=_RecordedProbe(("./",))
+    )
+
+    assert result.unclaimed_silent == ("./",)
+    assert result.unclaimed_named_in_commands == ()
+
+
+def test_a_long_bucket_is_cut_with_a_count_not_silently(tmp_path: Path) -> None:
+    from xenon.external import render_audit
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    many = tuple(f"silent_{index}.py" for index in range(45))
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [_call("bash", {"command": "ls"}, "c1"), _result("c1")],
+    )
+
+    report = render_audit(
+        audit(transcript, workspace=workspace.resolve(), probe=_RecordedProbe(many))
+    )
+
+    assert "### 命令里没有出现（45）" in report
+    assert "另 5 个" in report
+
+
+def test_a_long_named_bucket_is_cut_with_a_count_too(tmp_path: Path) -> None:
+    from xenon.external import render_audit
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    many = tuple(f"bench/cases/file_{index}.py" for index in range(45))
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [
+            _call("bash", {"command": "python -m tool run bench/cases/manifest.yaml"}, "c1"),
+            _result("c1"),
+        ],
+    )
+
+    report = render_audit(
+        audit(transcript, workspace=workspace.resolve(), probe=_RecordedProbe(many))
+    )
+
+    assert "### 命令里出现过（45）" in report
+    assert "另 5 个" in report
