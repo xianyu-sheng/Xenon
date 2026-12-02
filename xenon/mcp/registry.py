@@ -291,7 +291,7 @@ class MCPRegistry:
                     )
                 with self._lock:
                     self._pending_configs.pop(n, None)  # 连接成功后才移除配置
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — lazy connect is best effort; the config stays for a retry
                 logger.warning(f"惰性连接 MCP '{n}' 失败: {e}")
                 # 配置保留在 _pending_configs 中，下次 discover_tools() 重试
 
@@ -358,7 +358,7 @@ class MCPRegistry:
                         )
                         self.tool_categories.setdefault(cat, []).append(global_name)
                     logger.info(f"MCP 服务器 '{server_name}': 发现 {len(tools)} 个工具")
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — one server failing discovery must not hide the others
                     logger.warning(f"MCP 服务器 '{server_name}' 工具发现失败: {e}")
 
             # 第二遍：短名若被多个 server 提供则判定为歧义，不注册短名；
@@ -457,7 +457,7 @@ class MCPRegistry:
                 "name", tool_name.split(":")[-1] if ":" in tool_name else tool_name
             )
             result = client.call_tool(target_name, arguments)
-        except Exception:
+        except Exception:  # noqa: BLE001 — annotate the failure, then re-raise to the caller
             raise
         return result
 
@@ -468,7 +468,7 @@ class MCPRegistry:
             for name, client in self.clients.items():
                 try:
                     client.close()
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — shutdown is best effort; clients are dropped either way
                     logger.warning(f"关闭 MCP 服务器 '{name}' 失败: {e}")
             self.clients.clear()
             self.tool_map.clear()
@@ -499,6 +499,6 @@ class MCPRegistry:
                     env=server.get("env"),
                     headers=server.get("headers"),
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — adding a server reports failure, never raises mid-setup
                 logger.warning(f"添加 MCP 服务器 '{name}' 失败: {e}")
         return registry
