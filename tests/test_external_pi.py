@@ -743,3 +743,64 @@ def test_the_two_buckets_are_rendered_with_what_was_actually_checked(
     assert "### 命令里没有出现（1）" in report
     # The claim being made is about string containment, not about intent.
     assert "字符串包含" in report
+
+
+def test_a_path_with_no_normal_form_falls_into_the_silent_bucket(
+    tmp_path: Path,
+) -> None:
+    """`./` normalises to nothing: it cannot be matched, so say so quietly."""
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [_call("bash", {"command": "ls"}, "c1"), _result("c1")],
+    )
+
+    result = audit(
+        transcript, workspace=workspace.resolve(), probe=_RecordedProbe(("./",))
+    )
+
+    assert result.unclaimed_silent == ("./",)
+    assert result.unclaimed_named_in_commands == ()
+
+
+def test_a_long_bucket_is_cut_with_a_count_not_silently(tmp_path: Path) -> None:
+    from xenon.external import render_audit
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    many = tuple(f"silent_{index}.py" for index in range(45))
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [_call("bash", {"command": "ls"}, "c1"), _result("c1")],
+    )
+
+    report = render_audit(
+        audit(transcript, workspace=workspace.resolve(), probe=_RecordedProbe(many))
+    )
+
+    assert "### 命令里没有出现（45）" in report
+    assert "另 5 个" in report
+
+
+def test_a_long_named_bucket_is_cut_with_a_count_too(tmp_path: Path) -> None:
+    from xenon.external import render_audit
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    many = tuple(f"bench/cases/file_{index}.py" for index in range(45))
+    transcript = _write_session(
+        tmp_path / "session.jsonl",
+        [
+            _call("bash", {"command": "python -m tool run bench/cases/manifest.yaml"}, "c1"),
+            _result("c1"),
+        ],
+    )
+
+    report = render_audit(
+        audit(transcript, workspace=workspace.resolve(), probe=_RecordedProbe(many))
+    )
+
+    assert "### 命令里出现过（45）" in report
+    assert "另 5 个" in report
