@@ -569,6 +569,10 @@ class McpServer:
         payload["proof"] = diagnosis.get("proof") or {}
         if not result.accepted and diagnosis:
             payload["blocking"] = {
+                # The token a program branches on; `reason` stays the sentence
+                # for a human.  Both, because a client that only has the
+                # sentence has to guess.
+                "code": diagnosis.get("code") or "unknown",
                 "reason": diagnosis.get("reason") or "",
                 "facts": list(diagnosis.get("facts") or ()),
                 "next_step": diagnosis.get("next_step") or "",

@@ -1043,7 +1043,11 @@ class LoopRuntime:
                     {"question": action.question},
                 )
                 self._stop_signal = "awaiting_user"
-                self._transition(TaskPhase.BLOCKED, "user input required")
+                self._transition(
+                    TaskPhase.BLOCKED,
+                    "user input required",
+                    extra={"cause": "needs_user_input"},
+                )
                 return self._result(
                     accepted=False,
                     evidence=EvidenceStatus.ABSTAINED,
@@ -1085,7 +1089,11 @@ class LoopRuntime:
                     "reason": reason or "plan-only requires at least one step",
                 },
             )
-            self._transition(TaskPhase.BLOCKED, "invalid empty plan")
+            self._transition(
+                TaskPhase.BLOCKED,
+                "invalid empty plan",
+                extra={"cause": "plan_invalid"},
+            )
             return self._result(
                 accepted=False,
                 evidence=EvidenceStatus.UNVERIFIED,
@@ -1095,7 +1103,11 @@ class LoopRuntime:
             self._apply_plan(plan, updated=False, start_active=not plan_only)
         except ValueError as exc:
             if plan_only:
-                self._transition(TaskPhase.BLOCKED, "invalid plan")
+                self._transition(
+                    TaskPhase.BLOCKED,
+                    "invalid plan",
+                    extra={"cause": "plan_invalid"},
+                )
                 return self._result(
                     accepted=False,
                     evidence=EvidenceStatus.UNVERIFIED,
@@ -2840,6 +2852,8 @@ class LoopRuntime:
                     "reason": decision.reason,
                     "scope": list(decision.scope),
                     "ttl_seconds": decision.ttl_seconds,
+                    # The code travels with the decision that produced it.
+                    "cause": decision.cause or "unknown",
                 },
             )
             if decision.kind is PolicyDecisionKind.REQUIRE_APPROVAL:
@@ -2895,6 +2909,7 @@ class LoopRuntime:
                     action,
                     approval_reason or "approval denied",
                     EventSource.USER,
+                    cause="needs_approver",
                 )
                 return _POLICY_REFUSED if blocked is None else blocked
             # Self-evolution: an automatic veto is a harness-judged failure of
@@ -2921,6 +2936,7 @@ class LoopRuntime:
                 action,
                 decision.reason or "policy blocked",
                 EventSource.GATE,
+                cause=decision.cause or "permission_denied",
             )
             return _POLICY_REFUSED if blocked is None else blocked
         return None
@@ -2932,6 +2948,7 @@ class LoopRuntime:
         source: EventSource,
         *,
         advice: str = "",
+        cause: str = "",
     ) -> TaskResult | None:
         """Record a refused action and let the loop try a different one.
 
@@ -2974,6 +2991,9 @@ class LoopRuntime:
                 "scope": [capability],
                 "continued": count < _MAX_POLICY_REFUSALS,
                 "refusal_count": count,
+                # The code is chosen where the cause is known; a caller that has
+                # to parse `reason` is one rewording away from being wrong.
+                "cause": cause or "unknown",
             },
             step_id=self._current_step_id(),
         )
@@ -2982,6 +3002,7 @@ class LoopRuntime:
         self._transition(
             TaskPhase.BLOCKED,
             f"policy refused {capability} {count} times: {reason}",
+            extra={"cause": cause or "unknown"},
         )
         return self._result(
             accepted=False,
@@ -3009,7 +3030,7 @@ class LoopRuntime:
             *tuple(str(item) for item in action.intent.targets),
         )
 
-        def _refuse(reason: str) -> TaskResult:
+        def _refuse(reason: str, *, cause: str = "unknown") -> TaskResult:
             self._append(
                 EventKind.POLICY_DECISION,
                 EventSource.GATE,
@@ -3017,9 +3038,10 @@ class LoopRuntime:
                     "kind": PolicyDecisionKind.VETO.value,
                     "reason": reason,
                     "scope": list(scope),
+                    "cause": cause,
                 },
             )
-            self._transition(TaskPhase.BLOCKED, reason)
+            self._transition(TaskPhase.BLOCKED, reason, extra={"cause": cause})
             return self._result(
                 accepted=False, evidence=EvidenceStatus.ABSTAINED
             )
@@ -3076,7 +3098,8 @@ class LoopRuntime:
         if self._approval is None:
             return _refuse(
                 "escalation needs an approver: no interactive terminal; "
-                "re-run with --permission bypass or from a TTY"
+                "re-run with --permission bypass or from a TTY",
+                cause="needs_approver",
             )
         decision = PolicyDecision(
             kind=PolicyDecisionKind.REQUIRE_APPROVAL,
@@ -3642,7 +3665,11 @@ class LoopRuntime:
         limit = self._spec.budget.max_tokens
         if limit and self._usage.total >= int(limit):
             self._stop_signal = "token_budget"
-            self._transition(TaskPhase.BLOCKED, "token budget exhausted")
+            self._transition(
+                TaskPhase.BLOCKED,
+                "token budget exhausted",
+                extra={"cause": "budget_exhausted"},
+            )
             self._append(
                 EventKind.POLICY_DECISION,
                 EventSource.RUNTIME,

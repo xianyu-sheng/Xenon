@@ -549,7 +549,10 @@ class PermissionPolicy:
                         capability, targets, "write requires approval"
                     )
                 return self._deny(
-                    capability, targets, "scoped mode: write requires approval"
+                    capability,
+                    targets,
+                    "scoped mode: write requires approval",
+                    cause="needs_approver",
                 )
             if path_targets and all(
                 _inside_workspace(target, Path(self.workspace))
@@ -741,12 +744,15 @@ class PermissionPolicy:
         capability: Capability,
         targets: Sequence[str],
         reason: str,
+        *,
+        cause: str = "needs_approver",
     ) -> PolicyDecision:
         return PolicyDecision(
             kind=PolicyDecisionKind.REQUIRE_APPROVAL,
             reason=reason,
             scope=(capability.value, *targets),
             ttl_seconds=self.approval_ttl_seconds,
+            cause=cause,
         )
 
     def approve(
@@ -862,12 +868,17 @@ class PermissionPolicy:
 
     @staticmethod
     def _deny(
-        capability: Capability, targets: Sequence[str], reason: str
+        capability: Capability,
+        targets: Sequence[str],
+        reason: str,
+        *,
+        cause: str = "permission_denied",
     ) -> PolicyDecision:
         return PolicyDecision(
             kind=PolicyDecisionKind.VETO,
             reason=reason,
             scope=(capability.value, *targets),
+            cause=cause,
         )
 
 

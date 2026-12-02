@@ -185,6 +185,7 @@ def test_json_payload_is_stable() -> None:
         "open_debt",
         "facts",
         "proof",
+        "code",
         "next_step",
         "hidden_facts",
     }
@@ -588,7 +589,13 @@ def test_a_permission_veto_carries_run_level_advice() -> None:
     data = why(ledger.read())
 
     veto = next(fact for fact in data["facts"] if fact["kind"] == "policy_decision")
-    assert veto["advice_input"] == {"run_blocked": "read-only mode"}
+    # `cause` is written by the kernel where the decision is made.  A ledger
+    # from before causes existed has none, and the honest answer is "unknown" —
+    # not a code inferred from the sentence.
+    assert veto["advice_input"] == {
+        "run_blocked": "read-only mode",
+        "cause": "unknown",
+    }
     # The caller needs "raise the permission", not the loop's advice to ask the
     # model for an escalation it can no longer act on.
     assert "--permission" in data["next_step"]
@@ -685,3 +692,22 @@ def test_a_malformed_coverage_entry_does_not_break_the_proof() -> None:
 
     assert rows[0] == {}
     assert rows[1]["id"] == "e1"
+
+
+def test_an_aborted_run_carries_its_own_code_not_a_failure_kind() -> None:
+    """`aborted` has no failure envelope; its cause is whatever wrote it."""
+
+    ledger = _ledger()
+    _append(
+        ledger,
+        EventKind.STATE_TRANSITION,
+        **{"from": "running", "to": "aborted", "reason": "model call cancelled",
+           "cause": "needs_user_input"},
+    )
+
+    data = why(ledger.read())
+
+    assert data["code"] == "needs_user_input"
+    fact = data["facts"][0]
+    assert fact["advice_input"]["cause"] == "needs_user_input"
+    assert "run_failure" not in fact["advice_input"]
