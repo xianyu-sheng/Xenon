@@ -17,11 +17,8 @@ If those last two do not fire, the tee is decoration.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
-
-import pytest
 
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
 from xenon.trace import TraceRecorder, closure, render_closure
@@ -547,25 +544,92 @@ def test_a_sidecar_line_that_is_not_json_is_ignored_not_fatal(tmp_path: Path) ->
     rec.close()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="fcntl does not exist on Windows")
-def test_the_posix_lock_branch_refuses_a_second_owner(tmp_path: Path) -> None:
-    """The lock is the mechanism that keeps one writer per ledger."""
+def test_both_lock_platforms_refuse_a_second_owner(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """CI is Linux, dev is Windows; neither branch may be untested.
+
+    The lock is what keeps one writer per ledger, so both implementations are
+    exercised everywhere by injecting a stateful stand-in for the absent module.
+    """
+
+    import sys
+    import types
 
     from xenon import trace as trace_mod
 
-    handle = trace_mod._acquire_lock(tmp_path / "x.lock")
-    try:
-        try:
-            trace_mod._acquire_lock(tmp_path / "x.lock")
-        except trace_mod.TraceBusy:
-            pass
-        else:
-            raise AssertionError("a held lock must refuse a second owner")
-    finally:
-        import fcntl
+    calls: list[tuple[str, int]] = []
 
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
+    def _fake_module(name: str) -> types.SimpleNamespace:
+        # The real implementations lock the *file*, so a different descriptor
+        # still conflicts.  Emulate that by refusing the second acquire.
+        state = {"acquired": False}
+
+        def _lock(fd: int, mode: int, *_rest) -> None:
+            calls.append((name, mode))
+            releasing = (name == "msvcrt" and mode == 2) or (
+                name == "fcntl" and mode == 4
+            )
+            if releasing:
+                state["acquired"] = False
+                return
+            if state["acquired"]:
+                raise OSError("locked")
+            state["acquired"] = True
+
+        if name == "msvcrt":
+            return types.SimpleNamespace(
+                LK_NBLCK=1, LK_UNLCK=2,
+                locking=lambda fd, mode, n: _lock(fd, mode, n),
+            )
+        return types.SimpleNamespace(
+            LOCK_EX=1, LOCK_NB=2, LOCK_UN=4,
+            flock=lambda fd, mode: _lock(fd, mode),
+        )
+
+    for platform, module in (("nt", "msvcrt"), ("posix", "fcntl")):
+        monkeypatch.setattr(trace_mod.os, "name", platform)
+        monkeypatch.setitem(sys.modules, module, _fake_module(module))
+        handle = trace_mod._acquire_lock(tmp_path / f"{platform}.lock")
+        try:
+            try:
+                trace_mod._acquire_lock(tmp_path / f"{platform}.lock")
+            except trace_mod.TraceBusy:
+                pass
+            else:
+                raise AssertionError(f"{platform}: a held lock must refuse a second owner")
+        finally:
+            handle.close()
+
+    assert any(lib == "msvcrt" and mode == 1 for lib, mode in calls)  # LK_NBLCK
+    assert any(lib == "fcntl" and mode & 1 for lib, mode in calls)  # LOCK_EX|LOCK_NB
+
+
+def test_closing_through_the_windows_branch_releases_the_lock(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import sys
+    import types
+
+    from xenon import trace as trace_mod
+
+    unlocked: list[int] = []
+    monkeypatch.setattr(trace_mod.os, "name", "nt")
+    monkeypatch.setitem(
+        sys.modules,
+        "msvcrt",
+        types.SimpleNamespace(
+            LK_NBLCK=1,
+            LK_UNLCK=2,
+            locking=lambda fd, mode, n: unlocked.append(mode),
+        ),
+    )
+
+    rec = TraceRecorder("s27", directory=tmp_path)
+    rec.close()
+
+    assert 1 in unlocked and 2 in unlocked
+    assert rec._lock is None
 
 
 def test_closing_twice_is_harmless(tmp_path: Path) -> None:
@@ -598,3 +662,15 @@ def test_a_busy_note_that_cannot_be_written_is_not_fatal(
         "pathlib.Path.mkdir", lambda *a, **k: (_ for _ in ()).throw(OSError("nope"))
     )
     main_mod._record_busy_note("s26", "lock taken", str(tmp_path))  # must not raise
+
+
+def test_note_busy_writes_the_sidecar_it_promises(tmp_path: Path) -> None:
+    rec = TraceRecorder("s28", directory=tmp_path)
+    rec.note_busy(reason="another window owns it")
+
+    sidecar = rec.path.with_suffix(".gaps.jsonl")
+    payload = json.loads(sidecar.read_text(encoding="utf-8").strip())
+
+    assert payload["session"] == "s28"
+    assert "another window" in payload["reason"]
+    rec.close()
