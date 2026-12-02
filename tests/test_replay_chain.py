@@ -497,3 +497,20 @@ def test_the_cli_stats_command_says_when_the_directory_is_missing(
 
     assert main_mod._cmd_stats(_Args()) == 2
     assert "不存在" in capsys.readouterr().out
+
+
+def test_the_cli_stats_command_says_when_the_window_is_empty(
+    tmp_path: Path, capsys
+) -> None:
+    from xenon import main as main_mod
+
+    empty = tmp_path / "ledgers"
+    empty.mkdir()
+
+    class _Args:
+        json = False
+        since = "all"
+        stats_ledger_dir = str(empty)
+
+    assert main_mod._cmd_stats(_Args()) == 2
+    assert "没有账本" in capsys.readouterr().out

@@ -219,3 +219,116 @@ def test_stats_survive_a_ledger_with_only_garbage(tmp_path: Path) -> None:
     # A ledger with no events is "unreadable" from the fold's point of view: it
     # cannot contribute anything, and pretending it did would inflate the count.
     assert data["window"]["readable"] == 0 or data["turns"]["ledgers"] == 0
+
+
+def test_a_stat_failure_is_skipped_not_fatal(tmp_path: Path, monkeypatch) -> None:
+    """A file removed between glob and stat disappears from the window silently."""
+
+    good = _ledger(tmp_path, "mcp-ok.jsonl")
+    _receipt(good)
+    ghost = tmp_path / "mcp-ghost.jsonl"
+    ghost.write_text("", encoding="utf-8")
+
+    real_stat = Path.stat
+
+    def _stat(self, *args, **kwargs):
+        if self.name == "mcp-ghost.jsonl":
+            raise OSError("vanished")
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", _stat)
+
+    window = collect(tmp_path)
+
+    assert [path.name for path in window.paths] == ["mcp-ok.jsonl"]
+
+
+def test_a_delivered_event_with_an_explicit_accepted_flag_counts(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path, "mcp-g.jsonl")
+    ledger.append(
+        EventKind.DELIVERED, EventSource.RUNTIME, {"accepted": True, "answer": "done"}
+    )
+
+    assert aggregate(collect(tmp_path))["turns"]["delivered"] == 1
+
+    failed = _ledger(tmp_path, "mcp-h.jsonl")
+    failed.append(
+        EventKind.DELIVERED, EventSource.RUNTIME, {"accepted": False, "answer": ""}
+    )
+
+    assert aggregate(collect(tmp_path))["turns"]["delivered"] == 1
+    assert aggregate(collect(tmp_path))["turns"]["not_delivered"] == 1
+
+
+def test_a_receipt_whose_end_precedes_its_start_is_not_a_negative_duration(
+    tmp_path: Path,
+) -> None:
+    ledger = _ledger(tmp_path, "mcp-i.jsonl")
+    _receipt(ledger, started=200.0, ended=100.0)
+
+    data = aggregate(collect(tmp_path))
+
+    assert data["tools"]["duration_ms"]["p50"] is None
+    assert data["tools"]["receipts_without_duration"] == 1
+
+
+def test_a_broken_why_projection_degrades_to_unknown(tmp_path: Path, monkeypatch) -> None:
+    import xenon.observability as obs
+
+    ledger = _ledger(tmp_path, "mcp-j.jsonl")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+
+    def _boom(_events):
+        raise RuntimeError("projection exploded")
+
+    monkeypatch.setattr("xenon.replay.why", _boom)
+
+    turns = obs.aggregate(collect(tmp_path))["turns"]
+
+    assert turns["codes"] == {"unknown": 1}
+
+
+def test_a_model_matched_by_substring_is_priced(tmp_path: Path) -> None:
+    """`deepseek/deepseek-v4-flash-2026` still matches the flash entry."""
+
+    assert price_for("deepseek/deepseek-v4-flash-2026") is not None
+
+
+def test_the_card_shows_tool_latency_when_receipts_have_timestamps(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path, "mcp-k.jsonl")
+    _receipt(ledger, started=100.0, ended=100.25)
+
+    card = render_stats(aggregate(collect(tmp_path)))
+
+    assert "工具耗时" in card
+    assert "250ms" in card
+
+
+def test_the_cli_dispatches_the_stats_command(tmp_path: Path, monkeypatch) -> None:
+    """`xenon stats` reaches `_cmd_stats`, so the branch is not dead code."""
+
+    import sys
+
+    import xenon.main as main_mod
+
+    ledger = _ledger(tmp_path, "mcp-l.jsonl")
+    _receipt(ledger)
+    seen: dict = {}
+
+    def _fake(args):
+        seen["since"] = getattr(args, "since", None)
+        seen["dir"] = getattr(args, "stats_ledger_dir", None)
+        return 0
+
+    monkeypatch.setattr(main_mod, "_cmd_stats", _fake)
+    monkeypatch.setattr(main_mod, "_launch_ts", lambda _args: None)
+    monkeypatch.setattr(
+        sys, "argv", ["xenon", "stats", "--since", "7d", "--stats-dir", str(tmp_path)]
+    )
+
+    try:
+        main_mod.cli()
+    except SystemExit as exc:
+        assert exc.code == 0
+
+    assert seen == {"since": "7d", "dir": str(tmp_path)}
