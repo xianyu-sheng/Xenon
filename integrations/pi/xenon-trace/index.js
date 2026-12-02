@@ -36,6 +36,7 @@ export default function xenonTrace(pi) {
   let buffered = [];
   let dropped = 0;
   let retry = null;
+  let disabled = false;
 
   const spawnRecorder = () => {
     const args = ["record", "--session", session];
@@ -44,8 +45,19 @@ export default function xenonTrace(pi) {
     proc.on("error", () => {
       child = null;
     });
-    proc.on("exit", () => {
+    proc.on("exit", (code) => {
       if (child === proc) child = null;
+      if (code === 3) {
+        // Another window owns this session's ledger. Writing from two
+        // recorders interleaves lines and breaks the chain, so this adapter
+        // stops instead of fighting for the file; Xenon recorded the reason
+        // in the sidecar gap file.
+        disabled = true;
+        buffered = [];
+        dropped = 0;
+      } else if (buffered.length > 0) {
+        scheduleFlush();
+      }
     });
     // EPIPE arrives as a stream error, not a throw: a dead recorder must not
     // take the session down with it.
@@ -56,6 +68,7 @@ export default function xenonTrace(pi) {
   };
 
   const flush = () => {
+    if (disabled) return;
     if (retry) {
       clearTimeout(retry);
       retry = null;
@@ -89,6 +102,7 @@ export default function xenonTrace(pi) {
   };
 
   const send = (event) => {
+    if (disabled) return;
     if (!child) {
       // Keep the tool path fast: buffer, and let `flush` declare the gap.
       buffered.push(JSON.stringify(event));

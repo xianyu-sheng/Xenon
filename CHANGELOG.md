@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+### fix(trace)：同一会话只允许一个 recorder；输掉的一方留下 sidecar gap
+
+第一次真实收尾（`xenon closure`）就发现 `orphans` 与 `orphan_results` 同时出现。
+复现确认：两个 recorder 同时写一个账本会**丢行 / 写半行**——账本的设计规则本来就是
+「一个 task 一个 writer」，tee 却允许同一会话的第二个窗口再起一个。
+
+- `TraceRecorder` 持有会话级排他锁（`msvcrt` / `fcntl`），第二个进程抛 `TraceBusy`，
+  `xenon record` 退出码 **3**；
+- 输掉的一方把原因写进 `trace-<session>.gaps.jsonl`，`closure` 并入 `gaps`——
+  **不许消失**；
+- Pi 适配器看到退出码 3 停止重试（否则每个调用都缓冲 + 每 2 秒重连）。
+
+证据：[`evidence/mcp-dogfood/2026-12-02-two-recorders-broke-the-chain.md`](docs/evidence/mcp-dogfood/2026-12-02-two-recorders-broke-the-chain.md)。
+
+
 ### fix(mcp)：`base` 解析成 SHA；基线就是 HEAD 时明说比较范围为空
 
 `xenon_verify(base="HEAD")`（以及先提交、后启动服务时的 `base="auto"`）比较的是

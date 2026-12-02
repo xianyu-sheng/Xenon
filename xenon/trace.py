@@ -25,6 +25,7 @@ Three rules, and each exists because its absence makes the record lie:
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,48 @@ def trace_path(session: str, directory: Path | str | None = None) -> Path:
     return Path(directory or default_ledger_dir()) / f"trace-{safe}.jsonl"
 
 
+class TraceBusy(RuntimeError):
+    """Another recorder already owns this session's ledger.
+
+    The ledger's own rule is one writer per task; two producers interleave lines
+    and the chain stops parsing (measured, not theorized).  A second window on
+    the same session therefore must not write — but it must also not disappear:
+    it records the fact in a sidecar that `closure` reads.
+    """
+
+
+def _lock_impl() -> str:
+    """Which locking primitive this platform has.  Injectable for tests.
+
+    Patching `os.name` would be the obvious shortcut and is wrong: `pathlib`
+    picks its flavour from `os.name`, so a Linux test that pretends to be
+    Windows starts creating `WindowsPath` objects and fails for an unrelated
+    reason.  One small seam is cheaper than that confusion.
+    """
+
+    return "msvcrt" if os.name == "nt" else "fcntl"
+
+
+def _acquire_lock(path: Path) -> Any:
+    """Hold an OS-level exclusive lock for the recorder's lifetime."""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "a+b")
+    try:
+        if _lock_impl() == "msvcrt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        handle.close()
+        raise TraceBusy(f"another recorder owns {path.name}") from exc
+    return handle
+
+
 @dataclass(frozen=True, slots=True)
 class RecordResult:
     """What the append did, so the caller can tell a retry from a new fact."""
@@ -68,6 +111,7 @@ class TraceRecorder:
         self.session = session
         self.path = trace_path(session, directory)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = _acquire_lock(self.path.with_suffix(".lock"))
         self._ledger = Ledger(self.path, session)
         self._started: set[str] = set()
         self._finished: set[str] = set()
@@ -175,6 +219,43 @@ class TraceRecorder:
             },
         )
         return RecordResult(written=True, seq=event.seq)
+
+    def close(self) -> None:
+        """Release the session lock so a later recorder can take over."""
+
+        handle = getattr(self, "_lock", None)
+        if handle is None:
+            return
+        try:
+            if _lock_impl() == "msvcrt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        try:
+            handle.close()
+        finally:
+            self._lock = None
+
+    def note_busy(self, *, reason: str) -> None:
+        """Say "this window could not record" without touching the owned ledger.
+
+        Best effort by design: a sidecar that fails to write must not crash the
+        harness, and `closure` treats a missing sidecar as "nothing to report".
+        """
+
+        sidecar = self.path.with_suffix(".gaps.jsonl")
+        line = json.dumps(
+            {"session": self.session, "reason": reason, "at": time.time()},
+            ensure_ascii=False,
+        )
+        try:
+            with sidecar.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        except OSError:
+            return
 
     def _require_id(self, call_id: str) -> None:
         if not call_id:
@@ -329,6 +410,7 @@ def closure(
         and not mismatches
         and not unreadable
     )
+    gaps.extend(_sidecar_gaps(path))
     return ClosureReport(
         session=session,
         consistent=consistent,
@@ -343,6 +425,23 @@ def closure(
         called_but_unchanged=tuple(mismatches),
         write_capable_calls=write_capable,
     )
+
+
+def _sidecar_gaps(path: Path) -> list[dict[str, Any]]:
+    sidecar = path.with_suffix(".gaps.jsonl")
+    gaps: list[dict[str, Any]] = []
+    try:
+        lines = sidecar.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return gaps
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            gaps.append(item)
+    return gaps
 
 
 def _unparsable_lines(path: Path) -> str:

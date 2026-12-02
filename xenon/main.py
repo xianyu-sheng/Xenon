@@ -966,7 +966,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
     import json as _json
     import sys as _sys
 
-    from xenon.trace import TraceRecorder
+    from xenon.trace import TraceBusy, TraceRecorder
 
     session = str(getattr(args, "session", None) or "")
     if not session:
@@ -974,6 +974,13 @@ def _cmd_record(args: argparse.Namespace) -> int:
         return 2
     try:
         recorder = TraceRecorder(session, directory=getattr(args, "trace_dir", None))
+    except TraceBusy as exc:
+        # Another window owns this session's ledger.  Do not write into it —
+        # interleaved writers corrupt the chain (measured) — but do not vanish
+        # either: the sidecar is what makes the missing window visible.
+        _record_busy_note(session, str(exc), getattr(args, "trace_dir", None))
+        print(f"record: {exc}", file=_sys.stderr)
+        return 3
     except OSError as exc:
         print(f"record: {exc}", file=_sys.stderr)
         return 2
@@ -1024,12 +1031,37 @@ def _cmd_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def _record_busy_note(session: str, reason: str, directory: str | None) -> None:
+    """Leave a trace when this window cannot own the session's ledger."""
+
+    from xenon.trace import trace_path
+
+    path = trace_path(session, directory)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.with_suffix(".gaps.jsonl").open("a", encoding="utf-8") as handle:
+            import json as _json
+            import time as _time
+
+            handle.write(
+                _json.dumps(
+                    {"session": session, "reason": reason, "at": _time.time()},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+    except OSError:
+        return
+
+
 def _cmd_closure(args: argparse.Namespace) -> int:
     """Cross-check the call record against the workspace (#496)."""
 
     from xenon.trace import closure, render_closure, to_json
 
-    session = str(getattr(args, "session", None) or "")
+    session = str(
+        getattr(args, "session", None) or getattr(args, "workflow_path", None) or ""
+    )
     if not session:
         console.print("[red]用法: xenon closure <session>[/red]")
         return 2
