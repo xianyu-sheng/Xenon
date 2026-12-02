@@ -185,10 +185,29 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "properties": {
                 "ledger": {
                     "type": "string",
-                    "description": "Path to the ledger .jsonl returned by xenon_run_task.",
-                }
+                    "description": (
+                        "Path to the ledger .jsonl returned by xenon_run_task. "
+                        "Omit when scope is \"session\"."
+                    ),
+                },
+                "scope": {
+                    "type": "string",
+                    "enum": ["task", "session"],
+                    "description": (
+                        "\"task\" (default) reads one ledger in full. \"session\" "
+                        "returns one row per recent ledger — the answer to \"which "
+                        "of these turns did not deliver?\" without flooding the "
+                        "context with N reports."
+                    ),
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "For scope=session: how many recent ledgers (default 20).",
+                },
             },
-            "required": ["ledger"],
+            "required": [],
             "additionalProperties": False,
         },
     },
@@ -768,6 +787,11 @@ class McpServer:
         return json.dumps(why(events), ensure_ascii=False, indent=2, default=str)
 
     def _evidence(self, arguments: Mapping[str, Any]) -> str:
+        scope = str(arguments.get("scope") or "task").strip().lower()
+        if scope == "session":
+            return self._evidence_session(arguments)
+        if scope != "task":
+            raise ToolError('scope must be "task" or "session"')
         path = self._input_path(arguments.get("ledger"), kind="ledger")
         from xenon.report import build_report
 
@@ -790,6 +814,82 @@ class McpServer:
         }
         payload.update(report)
         return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+
+    def _evidence_session(self, arguments: Mapping[str, Any]) -> str:
+        """One row per recent ledger: the cross-turn question, without a flood.
+
+        With `xenon_evidence` reading one ledger, a caller that wants "which of
+        these 8 turns did not deliver?" has to make 8 calls and aggregate in its
+        own context — the same information flood the per-task report avoids.
+        This is a projection over the ledgers already on disk: no new storage,
+        no new state, and the full report is still one call away per turn.
+        """
+
+        from xenon.harness.runner import ledger_path_for
+        from xenon.ledger.store import Ledger
+        from xenon.replay import why
+
+        raw_dir = arguments.get("ledger_dir")
+        directory = (
+            Path(str(raw_dir)).expanduser()
+            if raw_dir
+            else ledger_path_for("placeholder", self.ledger_dir).parent
+        )
+        if not directory.is_dir():
+            raise ToolError(f"ledger dir not found: {directory}")
+        try:
+            limit = int(arguments.get("limit") or 20)
+        except (TypeError, ValueError) as exc:
+            raise ToolError("limit must be an integer") from exc
+        limit = max(1, min(limit, 200))
+
+        files = sorted(
+            (item for item in directory.glob("*.jsonl") if item.is_file()),
+            key=lambda item: item.stat().st_mtime,
+            reverse=True,
+        )[:limit]
+        rows: list[dict[str, Any]] = []
+        for path in files:
+            try:
+                events = list(Ledger(path, path.stem).read())
+            except Exception:  # noqa: BLE001 — one unreadable ledger must not hide the rest
+                rows.append(
+                    {"ledger": path.name, "readable": False, "note": "unreadable ledger"}
+                )
+                continue
+            if not events:
+                rows.append({"ledger": path.name, "readable": True, "events": 0})
+                continue
+            data = why(events)
+            rows.append(
+                {
+                    "ledger": path.name,
+                    "readable": True,
+                    "events": data.get("events", 0),
+                    "delivered": bool(data.get("delivered")),
+                    "phase": data.get("final_phase") or "",
+                    "evidence": data.get("evidence_status") or "",
+                    "code": data.get("code") or "",
+                    "open_debt": len(data.get("open_debt") or ()),
+                }
+            )
+        return json.dumps(
+            {
+                "scope": {
+                    "kind": "session",
+                    "directory": str(directory),
+                    "ledgers": len(rows),
+                    "note": (
+                        "One row per ledger (one turn). Full report per turn: "
+                        "xenon_evidence with that ledger's path."
+                    ),
+                },
+                "turns": rows,
+            },
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
 
     def _audit(self, arguments: Mapping[str, Any]) -> str:
         workspace = self._workspace_for(arguments.get("workspace"))

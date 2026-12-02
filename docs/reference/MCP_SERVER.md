@@ -42,7 +42,7 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 | 工具 | 什么时候用 | 返回 |
 |---|---|---|
 | `xenon_verify` | **事中**：我改了这几个文件 / 跑了这条命令——算数吗？ | 逐条 `matched` / `contradicted` / `out_of_scope`，外加 `unclaimed_changes`（改了却没声称的）；没有基线时给 `baseline_missing` + `how_to_fix`；`base: "auto"` 用**服务进程启动时刻**那一次提交 |
-| `xenon_evidence` | 读一份账本，把这一轮发生过什么读回来 | phase、evidence、claims↔receipts、实际运行的调用、完整性 |
+| `xenon_evidence` | 读一份账本，把这一轮发生过什么读回来 | phase、evidence、claims↔receipts、实际运行的调用、完整性；`scope: "session"` 时每份账本一行（跨轮：哪几轮没交付） |
 | `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么 | 结论 + 最多 5 条决定性事实 + `next_step`（与 `xenon replay --why` 同源） |
 | `xenon_audit` | **事后**：审计另一个 Agent 的会话日志 | claims / contradictions / out_of_scope / gaps |
 | `xenon_run_task` | 可选：把整个任务交给 Xenon 自己跑 | `task_id` / `phase` / `accepted` / `evidence` / `answer` / `debt` / `ledger` / `proof`（`claims` · `satisfied` · `verified_paths`）；未交付时额外给 `blocking`（`reason` + ≤5 条事实 + `next_step`）；模型调用崩掉时给 `phase: failed` + `error`（分类过的信封，含 `retryable`） |
@@ -100,6 +100,21 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 
 `code` 在**产生原因的地方**写入账本（策略决定、终态转移），不是事后从句子反推：
 旧账本没有这个字段就老老实实报 `unknown`。
+
+**跨轮问题一行一轮**：`xenon_evidence` 默认读一份账本（一轮）。要回答「这 8 轮里哪几轮没交付」，
+以前只能调 8 次再自己聚合——那正是这份报告本身想避免的信息洪流。现在 `scope: "session"`
+返回每份账本一行：
+
+```json
+{"scope": {"kind": "session", "directory": "…/.xenon/ledger", "ledgers": 5},
+ "turns": [
+   {"ledger": "mcp-77b85149.jsonl", "delivered": false, "phase": "blocked",
+    "evidence": "abstained", "code": "needs_approver", "open_debt": 0, "events": 41},
+   …]}
+```
+
+读的是磁盘上已有的账本（同一套 `why()` 投影），不新增存储、不新增工具；某一份读不出来就
+单独标 `readable: false`，不会把整份跨轮答案清空。
 
 **`proof` 里带分母**：交付的运行的 `proof` 不只给 `claims` / `satisfied` 数字，还给
 `obligations`（`id` / `kind` / `target` / `status` / `fact_ids`）——`evidence: verified` 旁边

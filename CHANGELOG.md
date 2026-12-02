@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### feat(mcp)：`xenon_evidence(scope="session")` 一行一轮，回答「哪几轮没交付」
+
+#450：外部 harness 想知道跨轮结论，只能一轮一轮调 `xenon_evidence` 再自己聚合——那正是报告
+本身想避免的信息洪流。现在同一份工具加一个 `scope`（不新增第六个工具，表面预算不变）：
+
+```json
+{"scope": {"kind": "session", "directory": "…/.xenon/ledger", "ledgers": 5},
+ "turns": [{"ledger": "mcp-77b85149.jsonl", "delivered": false,
+            "phase": "blocked", "evidence": "abstained",
+            "code": "needs_approver", "open_debt": 0, "events": 41}, …]}
+```
+
+读磁盘上已有的账本，复用 `why()` 投影；一份读不出来只在那一行标 `readable: false`。
+真进程验证：5 份账本 → 5 行，最新的在前，`code` 与 `blocking` 一致。
+
+
 ### fix(audit)：`未声明` 不再把「命令写过的文件」算成「没人提过」
 
 计划 B2：拿一个**别人的仓库**（SmartBench，158 条写入声明）做第二个数据点。结果 0 条冲突，
