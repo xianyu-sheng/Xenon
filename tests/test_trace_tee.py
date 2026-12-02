@@ -204,3 +204,210 @@ def test_the_cli_record_and_closure_round_trip(tmp_path: Path, monkeypatch) -> N
         json = True
 
     assert main_mod._cmd_closure(_Closure()) == 0
+
+
+def test_a_recorded_session_is_reloaded_with_its_call_ids(tmp_path: Path) -> None:
+    """A restarted adapter must not re-append what is already on disk."""
+
+    first = TraceRecorder("s11", directory=tmp_path)
+    first.start("c1", "bash", {"command": "ls"})
+    first.end("c1", tool="bash", status="ok")
+
+    second = TraceRecorder("s11", directory=tmp_path)
+
+    assert second.start("c1", "bash", {"command": "ls"}).duplicate is True
+    assert second.end("c1", tool="bash", status="ok").duplicate is True
+    assert closure("s11", workspace=tmp_path, directory=tmp_path).calls == 1
+
+
+def test_a_call_without_an_id_is_refused(tmp_path: Path) -> None:
+    rec = TraceRecorder("s12", directory=tmp_path)
+    for call in (lambda: rec.start("", "bash"), lambda: rec.end("", tool="bash")):
+        try:
+            call()
+        except ValueError:
+            continue
+        raise AssertionError("an empty call_id must be refused")
+
+
+def test_an_unknown_status_string_is_recorded_as_failure(tmp_path: Path) -> None:
+    rec = TraceRecorder("s13", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "ls"})
+    rec.end("c1", tool="bash", status="weird")
+
+    payload = json.loads(
+        (tmp_path / "trace-s13.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+    )["payload"]
+
+    assert payload["receipt"]["status"] == "failed"
+
+
+def test_paths_nested_in_args_still_explain_a_change(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s14", directory=tmp_path)
+    rec.start("c1", "bash", {"command": ["git", "add", "nested.txt"]})
+    rec.end("c1", tool="bash", status="ok")
+    (repo / "nested.txt").write_text("x", encoding="utf-8")
+
+    report = closure("s14", workspace=repo, directory=tmp_path)
+
+    assert report.changed_but_uncalled == ()
+
+
+def test_a_write_without_a_path_cannot_be_checked_and_is_not_blamed(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s15", directory=tmp_path)
+    rec.start("c1", "edit", {"old_string": "a", "new_string": "b"})
+    rec.end("c1", tool="edit", status="ok")
+
+    report = closure("s15", workspace=repo, directory=tmp_path)
+
+    assert report.called_but_unchanged == ()
+
+
+def test_the_card_lists_more_than_ten_unexplained_paths(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    for index in range(12):
+        (repo / f"f{index}.txt").write_text("x", encoding="utf-8")
+
+    card = render_closure(closure("s16", workspace=repo, directory=tmp_path))
+
+    assert "…另有 2 个" in card
+
+
+def test_the_card_states_when_the_record_is_unreadable(tmp_path: Path) -> None:
+    (tmp_path / "trace-s17.jsonl").write_text("{}\nnot json\n", encoding="utf-8")
+
+    card = render_closure(closure("s17", workspace=tmp_path, directory=tmp_path))
+
+    assert "读不出" in card
+
+
+def test_the_default_ledger_dir_is_under_the_users_home() -> None:
+    from xenon.trace import default_ledger_dir, trace_path
+
+    assert default_ledger_dir().name == "ledger"
+    assert trace_path("weird/session id").name == "trace-weird-session-id.jsonl"
+
+
+def test_the_cli_record_command_needs_a_session(capsys) -> None:
+    from xenon import main as main_mod
+
+    class _Args:
+        session = None
+        trace_dir = None
+
+    assert main_mod._cmd_record(_Args()) == 2
+    assert "--session" in capsys.readouterr().err
+
+
+def test_the_cli_record_command_reports_bad_lines_and_unknown_ops(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    import io
+    import sys
+
+    from xenon import main as main_mod
+
+    stream = io.StringIO("not json\n\n" + json.dumps({"op": "bogus"}) + "\n")
+    monkeypatch.setattr(sys, "stdin", stream)
+
+    class _Args:
+        session = "cli2"
+        trace_dir = str(tmp_path)
+
+    assert main_mod._cmd_record(_Args()) == 0
+    err = capsys.readouterr().err
+    assert "not JSON" in err and "unknown op" in err
+
+
+def test_the_cli_record_command_accepts_a_gap(tmp_path: Path, monkeypatch) -> None:
+    import io
+    import sys
+
+    from xenon import main as main_mod
+
+    stream = io.StringIO(
+        json.dumps({"op": "gap", "reason": "offline", "missed": 2}) + "\n"
+    )
+    monkeypatch.setattr(sys, "stdin", stream)
+
+    class _Args:
+        session = "cli3"
+        trace_dir = str(tmp_path)
+
+    assert main_mod._cmd_record(_Args()) == 0
+    assert closure("cli3", workspace=tmp_path, directory=tmp_path).gaps[0]["missed"] == 2
+
+
+def test_the_cli_record_command_survives_a_bad_event_without_dying(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Fail-open means a malformed event costs that event, not the session."""
+
+    import io
+    import sys
+
+    from xenon import main as main_mod
+
+    stream = io.StringIO(json.dumps({"op": "start", "call_id": "", "tool": "bash"}) + "\n")
+    monkeypatch.setattr(sys, "stdin", stream)
+
+    class _Args:
+        session = "cli4"
+        trace_dir = str(tmp_path)
+
+    assert main_mod._cmd_record(_Args()) == 0
+    assert "call_id" in capsys.readouterr().err
+
+
+def test_the_cli_closure_command_needs_a_session(capsys) -> None:
+    from xenon import main as main_mod
+
+    class _Args:
+        session = None
+        root = None
+        base = None
+        json = False
+        trace_dir = None
+
+    assert main_mod._cmd_closure(_Args()) == 2
+    assert "用法" in capsys.readouterr().out
+
+
+def test_the_cli_closure_command_prints_a_card_and_returns_one(
+    tmp_path: Path, capsys
+) -> None:
+    from xenon import main as main_mod
+
+    class _Args:
+        session = "nope"
+        root = str(tmp_path)
+        base = None
+        json = False
+        trace_dir = str(tmp_path)
+
+    assert main_mod._cmd_closure(_Args()) == 1
+    assert "判定" in capsys.readouterr().out
+
+
+def test_the_cli_dispatches_record_and_closure(tmp_path: Path, monkeypatch) -> None:
+    import sys
+
+    import xenon.main as main_mod
+
+    seen: dict = {}
+    monkeypatch.setattr(main_mod, "_cmd_record", lambda args: seen.setdefault("r", args.session) and 0)
+    monkeypatch.setattr(main_mod, "_cmd_closure", lambda args: seen.setdefault("c", args.session) and 0)
+    monkeypatch.setattr(main_mod, "_launch_ts", lambda _args: None)
+
+    for command in ("record", "closure"):
+        monkeypatch.setattr(sys, "argv", ["xenon", command, "--session", "s-dispatch"])
+        try:
+            main_mod.cli()
+        except SystemExit as exc:
+            assert exc.code == 0
+
+    assert seen == {"r": "s-dispatch", "c": "s-dispatch"}
