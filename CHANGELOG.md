@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### security：`ws` 高危 DoS 修复，并确保它真的进了发布产物
+
+Dependabot 告警 1（high）：`ws >= 8.0.0, < 8.23.0` 存在「自动 pong 无界缓冲」导致内存耗尽的 DoS。
+本仓库的 `ws` 由 `ink@5.2.1` 作为**运行时依赖**拉入（锁定 8.22.2），而前端 bundle 会把运行时依赖
+inline 进 `xenon/frontend/assets/xenon-ui.js`——`grep Sec-WebSocket-Key` 命中 6 次，说明它确实
+被打进了**每个 wheel**。
+
+- `frontend/package.json` 加 `overrides: {"ws": "^8.23.1"}`（防回退，`ink` 的 `^8.18.0` 仍满足）；
+- lockfile 重新生成 → `ws 8.23.1`；
+- 重建 bundle 并重新 stage（源码修好不等于发布物修好）；
+- CI 的 `Frontend (TS)` 增加 `npm audit --omit=dev --audit-level=high`——只审计运行时依赖，
+  因为只有它们会被打进 bundle。
+
+验证：`npm audit --omit=dev` = 0 vulnerabilities；`npm test` 103 pass；`npm run typecheck` 干净。
+证据：[`evidence/mcp-dogfood/2026-12-02-ws-advisory.md`](docs/evidence/mcp-dogfood/2026-12-02-ws-advisory.md)。
+
 ### feat(replay)：`--chain` 一次工具调用的因果链（#447）
 
 账本里全都有，但「这次 `edit` 为什么被 veto」「这条 claim 凭什么算数」「之后谁引用过这条回执」

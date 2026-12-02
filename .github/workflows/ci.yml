@@ -151,6 +151,14 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      # `ws` reached the shipped bundle through ink once (dependabot alert #1):
+      # the wheel inlines runtime deps, so a vulnerable transitive package is
+      # shipped, not merely present in node_modules.  Audit runtime deps only —
+      # dev-only advisories should not turn this job red.
+      - name: Audit runtime dependencies
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Type check
         working-directory: frontend
         run: npm run typecheck
