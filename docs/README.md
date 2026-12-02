@@ -28,6 +28,7 @@
 
 | 文档 | 管什么 |
 | --- | --- |
+- [SANDBOX.md](reference/SANDBOX.md) — 沙箱后端：能力、限制、配置（默认 `process` 不是安全边界）
 | [MCP_SERVER](reference/MCP_SERVER.md) | Xenon 作为 MCP server 被别人调用：安装、注册、权限、排障 |
 | [EXTERNAL_AUDIT](reference/EXTERNAL_AUDIT.md) | 审查别的 Agent（Claude Code / Codex / DeepSeek Harness）的产出 |
 | [AGENT_HARNESSES](reference/AGENT_HARNESSES.md) | 接进别的 agent：Pi（已实测）/ Claude Code / Codex / DeepSeek Harness（含插件市场，一条命令安装） |
