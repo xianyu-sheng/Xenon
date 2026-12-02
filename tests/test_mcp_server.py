@@ -1016,3 +1016,164 @@ def test_an_explicit_base_is_echoed_as_asked_not_as_auto(tmp_path: Path) -> None
 
     assert payload["base_requested"] == ""
     assert payload["base_source"] == ""
+
+
+# ── scope=session: the cross-turn question without N reports ────────────────
+
+
+def _ledger_with(tmp_path: Path, name: str, *, delivered: bool) -> Path:
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    path = tmp_path / "ledgers" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ledger = Ledger(path, path.stem)
+    ledger.append(
+        EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"}
+    )
+    if delivered:
+        # `accepted` is what the finalizer records: a `finalized` event, not a
+        # `delivered` one (which only carries the evidence status).
+        ledger.append(
+            EventKind.FINALIZED,
+            EventSource.RUNTIME,
+            {"evidence_status": "verified", "commit": "abc"},
+        )
+    else:
+        ledger.append(
+            EventKind.POLICY_DECISION,
+            EventSource.GATE,
+            {"kind": "veto", "reason": "read-only mode", "scope": ["edit"],
+             "cause": "permission_denied"},
+        )
+        ledger.append(
+            EventKind.STATE_TRANSITION,
+            EventSource.RUNTIME,
+            {"from": "running", "to": "blocked", "reason": "read-only mode",
+             "cause": "permission_denied"},
+        )
+    return path
+
+
+def test_session_scope_answers_which_turns_did_not_deliver(tmp_path: Path) -> None:
+    """A caller asking "which of these turns failed?" should not need N calls."""
+
+    _ledger_with(tmp_path, "mcp-aaa.jsonl", delivered=True)
+    _ledger_with(tmp_path, "mcp-bbb.jsonl", delivered=False)
+
+    payload = json.loads(
+        _text(
+            _call(
+                _server(),
+                "xenon_evidence",
+                {"scope": "session", "ledger_dir": str(tmp_path / "ledgers")},
+            )
+        )
+    )
+
+    assert payload["scope"]["kind"] == "session"
+    assert payload["scope"]["ledgers"] == 2
+    rows = {row["ledger"]: row for row in payload["turns"]}
+    assert rows["mcp-aaa.jsonl"]["delivered"] is True
+    assert rows["mcp-bbb.jsonl"]["delivered"] is False
+    assert rows["mcp-bbb.jsonl"]["code"] == "permission_denied"
+    # The flood this exists to prevent: one row carries no full report.
+    assert "claims" not in rows["mcp-bbb.jsonl"]
+
+
+def test_session_scope_defaults_to_the_servers_ledger_dir(tmp_path: Path) -> None:
+    ledger_dir = tmp_path / "server-ledgers"
+    ledger_dir.mkdir()
+    _ledger_with(tmp_path, "mcp-ccc.jsonl", delivered=True)
+    (ledger_dir / "mcp-ccc.jsonl").write_bytes(
+        (tmp_path / "ledgers" / "mcp-ccc.jsonl").read_bytes()
+    )
+
+    payload = json.loads(
+        _text(
+            _call(
+                _server(ledger_dir=str(ledger_dir)),
+                "xenon_evidence",
+                {"scope": "session"},
+            )
+        )
+    )
+
+    assert payload["scope"]["directory"] == str(ledger_dir)
+    assert payload["turns"][0]["ledger"] == "mcp-ccc.jsonl"
+
+
+def test_session_scope_limits_how_many_turns_are_read(tmp_path: Path) -> None:
+    for index in range(5):
+        _ledger_with(tmp_path, f"mcp-{index}.jsonl", delivered=True)
+
+    payload = json.loads(
+        _text(
+            _call(
+                _server(),
+                "xenon_evidence",
+                {"scope": "session", "ledger_dir": str(tmp_path / "ledgers"), "limit": 2},
+            )
+        )
+    )
+
+    assert payload["scope"]["ledgers"] == 2
+
+
+def test_session_scope_says_which_directory_it_could_not_find(tmp_path: Path) -> None:
+    response = _call(
+        _server(),
+        "xenon_evidence",
+        {"scope": "session", "ledger_dir": str(tmp_path / "nope")},
+    )
+
+    assert response["result"]["isError"] is True
+    assert "ledger dir not found" in response["result"]["content"][0]["text"]
+
+
+def test_a_ledger_that_cannot_be_read_does_not_hide_the_others(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """One corrupt file must not blank the cross-turn answer.
+
+    The store is tolerant of a truncated line (append-only logs are written
+    mid-crash), so this has to make the read *raise* — otherwise the test would
+    assert something the store already handles.
+    """
+
+    import xenon.ledger.store as store_mod
+
+    _ledger_with(tmp_path, "mcp-good.jsonl", delivered=True)
+    (tmp_path / "ledgers" / "mcp-bad.jsonl").write_text("{}\n", encoding="utf-8")
+
+    real_read = store_mod.Ledger.read
+
+    def _read(self):
+        if self.path.name == "mcp-bad.jsonl":
+            raise OSError("disk disappeared")
+        return real_read(self)
+
+    monkeypatch.setattr(store_mod.Ledger, "read", _read)
+
+    payload = json.loads(
+        _text(
+            _call(
+                _server(),
+                "xenon_evidence",
+                {"scope": "session", "ledger_dir": str(tmp_path / "ledgers")},
+            )
+        )
+    )
+
+    rows = {row["ledger"]: row for row in payload["turns"]}
+    assert rows["mcp-good.jsonl"]["delivered"] is True
+    assert rows["mcp-bad.jsonl"]["readable"] is False
+
+
+def test_scope_rejects_anything_but_task_or_session(tmp_path: Path) -> None:
+    response = _call(
+        _server(), "xenon_evidence", {"scope": "everything", "ledger": "x.jsonl"}
+    )
+
+    assert response["result"]["isError"] is True
+    assert "task" in response["result"]["content"][0]["text"]
