@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### feat(replay)：`--chain` 一次工具调用的因果链（#447）
+
+账本里全都有，但「这次 `edit` 为什么被 veto」「这条 claim 凭什么算数」「之后谁引用过这条回执」
+以前只能人肉翻 jsonl。现在：
+
+```bash
+xenon replay <ledger> --chain            # 最近一次调用
+xenon replay <ledger> --chain --tool edit   # 该工具本轮全部调用（含被 veto 的尝试）
+xenon replay <ledger> --chain --call c1     # 指定 call_id
+```
+
+`replay.tool_chain()` 是纯投影（零模型、零网络），和 `timeline` / `metrics` / `why` 同一风格。
+三类关键判断：**被 veto 的调用没有 `tool_started`**（策略在派发前就拒）→ 单独渲染成「尝试·未执行」；
+**没有回执 = `unknown`**，绝不显示为成功；回执的 `call_id` 嵌在 `payload.receipt` 里，不是顶层。
+
+只加 CLI 投影，不新增 REPL 命令组（表面预算不变）。证据：
+[`evidence/mcp-dogfood/2026-12-02-call-chain.md`](docs/evidence/mcp-dogfood/2026-12-02-call-chain.md)。
+
+
 ### feat(mcp)：`xenon_evidence(scope="session")` 一行一轮，回答「哪几轮没交付」
 
 #450：外部 harness 想知道跨轮结论，只能一轮一轮调 `xenon_evidence` 再自己聚合——那正是报告

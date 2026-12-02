@@ -18,6 +18,7 @@
 | 预算真正生效 | `Budget.max_tokens` → `policy_decision{VETO}` + `BLOCKED` | 超限即阻断，不再只是计数 |
 | 请求截止 / 节流 / 事件 | `xenon/harness/request_budget.py` | 一次 run 共享一个单调截止 |
 | 确定性回放 + 指标 | `xenon/replay.py`、`xenon replay` / `xenon metrics` | 零模型、零网络，输出可复现 |
+| 单次调用的因果链 | `xenon replay <ledger> --chain [--tool/--call/--seq]`（`replay.tool_chain`） | 纯投影：触发步骤 → 效应 → 裁决 → 之后被谁引用；无回执的调用写 `unknown` |
 | 会话级自证 | `xenon/repl/kernel_evidence.py`、`/evidence` | 会计账本指针，不复制事实 |
 | 评测 harness | `evals/`（`evals/kernel_runner.py` 跑在真实循环上） | 离线回放见 #126 |
 
