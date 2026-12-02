@@ -33,9 +33,10 @@ ROOT = Path(__file__).resolve().parents[1] / "xenon"
 #: ones a run depends on for correctness of its *record*.
 CORE = ("kernel", "mcp", "ledger", "harness", "replay.py", "external.py")
 
-#: Everything else: the count at the time this guard was added.  Lower it when
-#: you narrow or annotate; never raise it without a reason in the PR.
-RATCHET = 373
+#: Everything else: the count at the time this guard was added (373), lowered as
+#: handlers are narrowed.  Lower it whenever you narrow one; never raise it
+#: without a reason in the PR.
+RATCHET = 361
 
 MARKER = "noqa: BLE001"
 ABOVE = "# broad-ok:"

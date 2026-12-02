@@ -72,7 +72,7 @@ class LSPProvider:
 
         try:
             source = path.read_text(encoding="utf-8")
-        except Exception as e:
+        except (OSError, UnicodeError) as e:
             return {"success": False, "error": f"无法读取文件: {e}"}
 
         try:
@@ -158,7 +158,7 @@ class LSPProvider:
 
         try:
             source = path.read_text(encoding="utf-8")
-        except Exception as e:
+        except (OSError, UnicodeError) as e:
             return {"success": False, "error": f"无法读取文件: {e}"}
 
         try:
@@ -242,7 +242,7 @@ class LSPProvider:
 
         try:
             source = path.read_text(encoding="utf-8")
-        except Exception as e:
+        except (OSError, UnicodeError) as e:
             return {"success": False, "error": f"无法读取文件: {e}"}
 
         try:
@@ -326,7 +326,7 @@ class LSPProvider:
 
         try:
             source = path.read_text(encoding="utf-8")
-        except Exception as e:
+        except (OSError, UnicodeError) as e:
             return {"success": False, "error": f"无法读取文件: {e}"}
 
         diagnostics: list[dict[str, Any]] = []
@@ -380,7 +380,7 @@ class LSPProvider:
 
         try:
             source = path.read_text(encoding="utf-8")
-        except Exception as e:
+        except (OSError, UnicodeError) as e:
             return {"success": False, "error": f"无法读取文件: {e}"}
 
         try:

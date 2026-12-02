@@ -107,13 +107,13 @@ class ASTAnalyzer:
             try:
                 content = path.read_text(encoding="latin-1")
                 encoding = "latin-1"
-            except Exception:
+            except OSError:
                 return self._error_result(str(path), f"文件读取失败: {path}")
         except FileNotFoundError:
             return self._error_result(str(path), f"文件不存在: {path}")
         except PermissionError:
             return self._error_result(str(path), f"无权限读取: {path}")
-        except Exception as e:
+        except OSError as e:
             return self._error_result(str(path), f"文件读取失败: {e}")
 
         return self.analyze_code(content, str(path), encoding)

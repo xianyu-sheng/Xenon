@@ -268,6 +268,7 @@ def _get_weather_via_curl(
         return {"error": "curl 请求超时", "city": city}
     except json.JSONDecodeError:
         return {"error": "curl 返回数据格式异常", "city": city}
+    # broad-ok: 回退路径必须报告失败而不是抛给调用方（含非 OSError 的意外）
     except Exception as e:
         return {"error": f"curl 回退失败: {e}", "city": city}
 

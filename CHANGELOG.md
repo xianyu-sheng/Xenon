@@ -20,6 +20,21 @@ inline 进 `xenon/frontend/assets/xenon-ui.js`——`grep Sec-WebSocket-Key` 命
 验证：`npm audit --omit=dev` = 0 vulnerabilities；`npm test` 103 pass；`npm run typecheck` 干净。
 证据：[`evidence/mcp-dogfood/2026-12-02-ws-advisory.md`](docs/evidence/mcp-dogfood/2026-12-02-ws-advisory.md)。
 
+### quality(utils)：宽 except 收窄 12 条，棘轮 373 → 361（#122 第二轮）
+
+只收窄**能证明**捕获类型的那一类：`read_text` → `OSError`（lsp 另加 `UnicodeError`）、
+`json.loads` → `ValueError`、读配置 + `float()` → `(OSError, ValueError, TypeError)`。
+涉及 `ast_analyzer` 2 条、`code_index` 2 条、`lsp_provider` 5 条、`deepseek_cache` 1 条、
+`llm_client` 1 条、`refactor` 1 条。
+
+**一次被测试拦下的收窄**：`weather.py` 的 curl 回退看起来只是包 `subprocess.run`，
+收窄成 `(OSError, subprocess.SubprocessError)` 完全合理——但
+`test_curl_fallback_reports_unexpected_exception` 立刻失败：那条宽 catch 是**故意**的
+（回退必须报告失败，而不是把意外抛给调用方）。恢复并写上理由。
+
+证据：[`evidence/mcp-dogfood/2026-12-02-broad-except-narrowing.md`](docs/evidence/mcp-dogfood/2026-12-02-broad-except-narrowing.md)。
+
+
 ### feat(replay)：`--chain` 一次工具调用的因果链（#447）
 
 账本里全都有，但「这次 `edit` 为什么被 veto」「这条 claim 凭什么算数」「之后谁引用过这条回执」

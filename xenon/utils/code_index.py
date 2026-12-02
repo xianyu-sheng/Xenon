@@ -252,7 +252,7 @@ class CodeIndex:
         ext = path.suffix.lower()
         try:
             content = path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
+        except OSError:
             return []
 
         str_path = str(path)
@@ -307,7 +307,7 @@ class CodeIndex:
         for file_path in self.indexed_files:
             try:
                 content = Path(file_path).read_text(encoding="utf-8", errors="replace")
-            except Exception:
+            except OSError:
                 continue
             for i, line in enumerate(content.splitlines(), 1):
                 for match in pattern.finditer(line):

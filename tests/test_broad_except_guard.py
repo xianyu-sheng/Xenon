@@ -146,3 +146,153 @@ def test_a_file_that_cannot_parse_is_reported_not_ignored(tmp_path: Path) -> Non
         assert "cannot parse" in str(exc)
     else:  # pragma: no cover - the guard must never silently skip a broken file
         raise AssertionError("a syntax error must not be silently skipped")
+
+
+# ── the narrowed handlers keep their error contract (#122 round two) ────────
+
+
+def test_ast_analyzer_reports_a_file_it_cannot_read(tmp_path: Path) -> None:
+    from xenon.utils.ast_analyzer import ASTAnalyzer
+
+    # A directory is caught earlier as a permission error on this platform; the
+    # contract worth locking is the same either way: no exception, an error result.
+    result = ASTAnalyzer().analyze_file(tmp_path)
+
+    assert result.syntax_errors
+    assert result.syntax_valid is False
+
+
+def test_ast_analyzer_reports_when_the_fallback_read_also_fails(tmp_path: Path) -> None:
+    """UTF-8 fails → latin-1 fallback → that read fails too."""
+
+    from xenon.utils.ast_analyzer import ASTAnalyzer
+
+    target = tmp_path / "x.py"
+    target.write_bytes(b"\xff\xfe\x00bad")
+    real_read = Path.read_text
+    calls = {"n": 0}
+
+    def _read(self, *args, **kwargs):
+        calls["n"] += 1
+        if self == target and calls["n"] > 1:
+            raise OSError("gone")
+        return real_read(self, *args, **kwargs)
+
+    monkeypatched = __import__("pytest").MonkeyPatch()
+    try:
+        monkeypatched.setattr(Path, "read_text", _read)
+        result = ASTAnalyzer().analyze_file(target)
+    finally:
+        monkeypatched.undo()
+
+    assert result.syntax_errors
+    assert "文件读取失败" in result.syntax_errors[0]
+
+
+def test_code_index_skips_a_file_it_cannot_read(tmp_path: Path) -> None:
+    from xenon.utils.code_index import CodeIndex
+
+    index = CodeIndex(tmp_path)
+
+    assert index.index_file(tmp_path) == []
+
+
+def test_find_references_skips_files_that_disappear(tmp_path: Path) -> None:
+    from xenon.utils.code_index import CodeIndex
+
+    index = CodeIndex(tmp_path)
+    target = tmp_path / "a.py"
+    target.write_text("value = 1\n", encoding="utf-8")
+    index.index_file(target)
+    target.unlink()  # indexed, then gone
+
+    assert index.find_references("value") == []
+
+
+def test_rename_reports_a_definition_file_it_cannot_read(tmp_path: Path) -> None:
+    from xenon.utils.refactor import RefactorEngine
+
+    result = RefactorEngine(tmp_path).rename_symbol(
+        "old", "new", definition_file=str(tmp_path)
+    )
+
+    assert result["success"] is False
+    assert result["errors"]
+
+
+def test_pricing_load_ignores_a_broken_file(tmp_path: Path) -> None:
+    from xenon.utils.deepseek_cache import CacheTracker
+
+    path = tmp_path / "pricing.yaml"
+    path.write_text("model: [unclosed\n", encoding="utf-8")
+
+    tracker = CacheTracker.__new__(CacheTracker)
+    tracker._custom_pricing = {}
+    tracker._load_pricing(path)  # must not raise
+
+    assert tracker._custom_pricing == {}
+
+
+def test_ast_analyzer_reports_a_generic_oserror(tmp_path: Path) -> None:
+    """The final `except OSError` is not the PermissionError branch above it."""
+
+    from xenon.utils.ast_analyzer import ASTAnalyzer
+
+    target = tmp_path / "x.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    real_read = Path.read_text
+
+    def _read(self, *args, **kwargs):
+        if self == target:
+            raise OSError("device not ready")
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch = __import__("pytest").MonkeyPatch()
+    try:
+        monkeypatch.setattr(Path, "read_text", _read)
+        result = ASTAnalyzer().analyze_file(target)
+    finally:
+        monkeypatch.undo()
+
+    assert result.syntax_errors
+    assert "device not ready" in result.syntax_errors[0]
+
+
+def test_index_file_returns_empty_when_the_read_fails(tmp_path: Path) -> None:
+    from xenon.utils.code_index import CodeIndex
+
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    real_read = Path.read_text
+
+    def _read(self, *args, **kwargs):
+        if self == target.resolve():
+            raise OSError("gone")
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch = __import__("pytest").MonkeyPatch()
+    try:
+        monkeypatch.setattr(Path, "read_text", _read)
+        indexed = CodeIndex(tmp_path).index_file(target)
+    finally:
+        monkeypatch.undo()
+
+    assert indexed == []
+
+
+def test_marking_a_truncated_plain_text_reply_appends_the_marker() -> None:
+    from xenon.utils.llm_client import _mark_truncated
+
+    out = _mark_truncated("just a sentence, not json")
+
+    assert out.startswith("just a sentence")
+    assert "被截断" in out
+
+
+def test_marking_a_truncated_json_reply_marks_the_field() -> None:
+    from xenon.utils.llm_client import _mark_truncated
+
+    out = _mark_truncated('{"final_answer": "partial"}')
+
+    assert "partial" in out
+    assert "被截断" in out
