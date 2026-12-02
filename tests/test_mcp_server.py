@@ -865,3 +865,54 @@ def test_an_unreadable_ledger_does_not_turn_a_finished_task_into_a_failure(
     assert payload["phase"] == "blocked"
     assert payload["proof"] == {}
     assert "blocking" not in payload
+
+
+def _blocked_ledger(path: Path, *, cause: str | None) -> None:
+    """A refusal ledger, with or without the cause the kernel now writes."""
+
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    path.unlink(missing_ok=True)
+    ledger = Ledger(path, "t")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "write it"})
+    veto = {"kind": "veto", "reason": "read-only mode", "scope": ["edit"]}
+    blocked = {"from": "running", "to": "blocked", "reason": "read-only mode"}
+    if cause is not None:
+        veto["cause"] = cause
+        blocked["cause"] = cause
+    ledger.append(EventKind.POLICY_DECISION, EventSource.GATE, veto)
+    ledger.append(EventKind.STATE_TRANSITION, EventSource.RUNTIME, blocked)
+
+
+def test_a_blocked_run_answers_with_a_code_and_a_sentence(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A client that must act on a refusal needs a token, not only prose."""
+
+    server, ledger = _stub_run(
+        tmp_path, monkeypatch, accepted=False, phase="blocked", evidence="abstained"
+    )
+    _blocked_ledger(ledger, cause="permission_denied")
+
+    payload = json.loads(
+        _text(_call(server, "xenon_run_task", {"objective": "write it"}))
+    )
+
+    assert payload["blocking"]["code"] == "permission_denied"
+    assert "read-only mode" in payload["blocking"]["reason"]
+
+
+def test_a_blocked_run_from_an_old_ledger_says_unknown_not_a_guess(
+    tmp_path: Path, monkeypatch
+) -> None:
+    server, ledger = _stub_run(
+        tmp_path, monkeypatch, accepted=False, phase="blocked", evidence="abstained"
+    )
+    _blocked_ledger(ledger, cause=None)
+
+    payload = json.loads(
+        _text(_call(server, "xenon_run_task", {"objective": "write it"}))
+    )
+
+    assert payload["blocking"]["code"] == "unknown"

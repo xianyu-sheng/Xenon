@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+### feat(mcp)：未交付的运行带 `code`，客户端不用再解析散文
+
+计划 A2，先造场景再动手：read-only 下让 `xenon_run_task` 真撞一次权限墙，看客户端能拿到什么。
+
+```json
+"blocking": { "reason": "escalation needs an approver: …（范围：edit）", "facts": [...], "next_step": "…" }
+```
+
+四类完全不同的处置（要人 / 要权限 / 要拆任务 / 通道坏了）用同一句 `reason` 表达，
+而且是英文句子套中文括号——程序只能整句转述。
+
+现在 `PolicyDecision` 带 `cause`，由产生决定的代码填写，随 `POLICY_DECISION` 与 `BLOCKED`
+转移写进账本，`why()` 投影成 `code`（MCP 里是 `blocking.code`）：
+`needs_user_input` / `needs_approver` / `permission_denied` / `budget_exhausted` /
+`plan_invalid` / `unknown`；失败运行的码来自 #477 的分类（如 `llm`）。
+`reason` 一个字没改——句子给人，码给程序。旧账本没有字段就报 `unknown`，不从句子反推。
+
+实测同一场景：`code=needs_approver`。过程里两处踩坑（码加错了位置、取了第一条而不是最后一条
+原因）写在证据里：[`evidence/mcp-dogfood/2026-12-01-block-codes.md`](docs/evidence/mcp-dogfood/2026-12-01-block-codes.md)。
+
+
 ### fix(audit)：声明分绝对与相对，只有相对的受会话目录影响
 
 第一版（#482）走得太远：只要日志声明的 cwd 与 `--workspace` 不同，就一条都不判。

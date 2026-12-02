@@ -185,6 +185,7 @@ def test_json_payload_is_stable() -> None:
         "open_debt",
         "facts",
         "proof",
+        "code",
         "next_step",
         "hidden_facts",
     }
@@ -588,7 +589,13 @@ def test_a_permission_veto_carries_run_level_advice() -> None:
     data = why(ledger.read())
 
     veto = next(fact for fact in data["facts"] if fact["kind"] == "policy_decision")
-    assert veto["advice_input"] == {"run_blocked": "read-only mode"}
+    # `cause` is written by the kernel where the decision is made.  A ledger
+    # from before causes existed has none, and the honest answer is "unknown" —
+    # not a code inferred from the sentence.
+    assert veto["advice_input"] == {
+        "run_blocked": "read-only mode",
+        "cause": "unknown",
+    }
     # The caller needs "raise the permission", not the loop's advice to ask the
     # model for an escalation it can no longer act on.
     assert "--permission" in data["next_step"]

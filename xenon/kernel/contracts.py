@@ -983,12 +983,28 @@ class PolicyDecisionKind(str, Enum):
     REQUIRE_APPROVAL = "require_approval"
 
 
+#: Why a run stopped, in tokens a program can branch on.  The reason stays a
+#: sentence for humans; this is the same fact in a form that survives a
+#: translation, a rewording, or a reader that is a shell script.
+BLOCK_CODES = (
+    "needs_user_input",
+    "needs_approver",
+    "permission_denied",
+    "budget_exhausted",
+    "plan_invalid",
+    "unknown",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class PolicyDecision:
     kind: PolicyDecisionKind
     reason: str = ""
     scope: tuple[str, ...] = ()
     ttl_seconds: float | None = None
+    #: One of :data:`BLOCK_CODES`; set where the decision is made, because that
+    #: is the only place that knows *why* without parsing its own prose.
+    cause: str = ""
 
 
 class ControlDecisionKind(str, Enum):

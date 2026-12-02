@@ -75,6 +75,23 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 决定性事实 + `next_step`），数据来自 `xenon replay --why` 那份投影。一次调用就够，
 不用再补一轮 `xenon_blocking_reason`。
 
+**`code` 是给程序读的那一半**：`blocking.code` 是一个封闭的判定词，和 `reason` 那句人话
+并列——一个要决定「去要授权、换权限、还是放弃」的客户端，不该靠解析英文散文（原文实测
+是 `escalation needs an approver: … re-run with --permission bypass or from a TTY（范围：edit）`）。
+
+| `code` | 意思 | 该做什么 |
+|---|---|---|
+| `needs_user_input` | 等用户回答问题 | 交给用户 |
+| `needs_approver` | 需要一个能批准的人/终端 | 提高 `--permission`，或在 TTY 下重跑 |
+| `permission_denied` | 权限模式明确拒绝 | 同上，或改由调用方自己做 |
+| `budget_exhausted` | 步数/token 用尽 | 拆小任务或调 `max_steps` |
+| `plan_invalid` | 计划不合格 | 改任务描述 |
+| `llm_unavailable` | 模型通道不可用（失败运行的 `failure.kind`） | 换 provider；不可重试的不要重试 |
+| `unknown` | 旧账本没记原因 | 读 `reason`，别猜 |
+
+`code` 在**产生原因的地方**写入账本（策略决定、终态转移），不是事后从句子反推：
+旧账本没有这个字段就老老实实报 `unknown`。
+
 **`proof` 里带分母**：交付的运行的 `proof` 不只给 `claims` / `satisfied` 数字，还给
 `obligations`（`id` / `kind` / `target` / `status` / `fact_ids`）——`evidence: verified` 旁边
 必须有「撑起它的是什么」。一个只绑了 `no_stray_changes` 的运行和一个把改动绑到

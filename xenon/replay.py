@@ -622,7 +622,12 @@ def _why_fact(event: Any) -> dict[str, Any] | None:
             # "raise the permission or do it yourself", not the loop's advice
             # to a model that no longer gets a turn.
             "advice_input": (
-                {"run_blocked": reason}
+                {
+                    "run_blocked": reason,
+                    # Absent means "written before causes existed" — say unknown
+                    # rather than deriving a code from the sentence.
+                    "cause": str(payload.get("cause") or "unknown"),
+                }
                 if str(getattr(payload.get("kind"), "value", payload.get("kind")))
                 == PolicyDecisionKind.VETO.value
                 else {}
@@ -641,16 +646,17 @@ def _why_fact(event: Any) -> dict[str, Any] | None:
             return None
         failure = payload.get("failure")
         text = ("运行失败：" if target == "failed" else "运行中止：") + reason
+        inputs: dict[str, Any] = {}
+        if isinstance(failure, dict) and failure:
+            inputs["run_failure"] = dict(failure)
+        if payload.get("cause"):
+            inputs["cause"] = str(payload["cause"])
         return {
             "seq": int(getattr(event, "seq", 0) or 0),
             "kind": kind,
             "text": _short(text),
             "weight": _WHY_WEIGHT["state_transition"],
-            "advice_input": (
-                {"run_failure": dict(failure)}
-                if isinstance(failure, dict) and failure
-                else {}
-            ),
+            "advice_input": inputs,
         }
     elif kind == "user_approval":
         reason = str(payload.get("reason") or "")
@@ -697,6 +703,33 @@ def _obligation_row(item: Any) -> dict[str, Any]:
         "status": str(item.get("status") or ""),
         "fact_ids": [str(fact) for fact in (item.get("fact_ids") or ())],
     }
+
+
+def _block_code(facts: Sequence[dict[str, Any]], *, delivered: bool) -> str:
+    """Why the run stopped, as a token — projected, never inferred from prose.
+
+    The kernel writes the code where it knows the cause (a policy veto, the
+    budget, a missing approver).  This reads the first one that appears and
+    otherwise says `unknown`: guessing from the sentence would make the code
+    change meaning the day someone rewords a reason.
+    """
+
+    if delivered:
+        return ""
+    # Last, not first: a run can be refused several times before the one that
+    # ends it (read-only, then a missing approver).  The cause a caller needs to
+    # act on is the one that actually stopped the run.
+    for fact in reversed(list(facts)):
+        inputs = fact.get("advice_input") or {}
+        code = str(inputs.get("cause") or "").strip()
+        if code:
+            return code
+        failure = inputs.get("run_failure")
+        if isinstance(failure, dict):
+            kind = str(failure.get("kind") or "").strip()
+            if kind:
+                return kind
+    return "unknown"
 
 
 def _next_step(facts: Sequence[dict[str, Any]], debt: Sequence[str]) -> str:
@@ -825,6 +858,7 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
         "open_debt": open_debt,
         "facts": facts,
         "proof": proof,
+        "code": _block_code(facts, delivered=delivered),
         "next_step": _next_step(facts, open_debt),
         "hidden_facts": max(0, len(candidates) - len(facts)),
     }
