@@ -26,14 +26,19 @@ narrowing later)」。470 条不可能一次清完——按 212 条在 `repl/` �
 
 ## 这轮补了 18 条理由
 
-`kernel/runtime.py` 1 条（`classify, then re-raise: the caller must still see it`）、
+`kernel/runtime.py` 1 条（`classify, then re-raise — the caller must still see it`）、
 `mcp/registry.py` 5 条、`mcp/transport.py` 12 条。每条都按它**实际在做的事**写，不是模板：
 
 ```
-registry.py:361  except Exception as e:  # noqa: BLE001 — one server failing discovery must not hide the others
-transport.py:185 except Exception:      # noqa: BLE001 — a closed pipe means EOF, not a crash
-transport.py:428 except Exception:      # noqa: BLE001 — a response arriving after the caller gave up
+# broad-ok: one server failing discovery must not hide the others
+except Exception as e:      # registry.py
+
+# broad-ok: a closed pipe means EOF, not a crash
+except Exception:           # transport.py
 ```
+
+（第一版是写成行内 `# noqa: BLE001 — …` 的，被 patch-coverage 门禁打回：给**已有**语句加注释
+会被 git 认为「这行是新代码」，于是要求为一条注释写测试。理由挪到上一行即可——注释行不进覆盖率。）
 
 核心 97/97 全部有理由。
 
