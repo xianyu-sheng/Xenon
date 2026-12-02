@@ -12,6 +12,7 @@ of lie Xenon exists to prevent.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
@@ -197,3 +198,253 @@ def test_an_unknown_call_id_says_what_exists(tmp_path: Path) -> None:
     assert data["selected"] is None
     assert "c1" in data["calls"]
     assert "没有匹配" in data["note"]
+
+
+# ── the edges the first version got wrong, plus selection by seq ────────────
+
+
+def test_selection_by_seq_uses_the_call_at_or_before_it(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    _start(ledger, call_id="c1")
+    _receipt(ledger, call_id="c1")
+    _start(ledger, call_id="c2")
+
+    selected = tool_chain(ledger.read(), seq=99)["selected"]
+
+    assert selected["call"]["call_id"] == "c2"
+
+
+def test_a_receipt_whose_start_was_compacted_away_still_pairs(tmp_path: Path) -> None:
+    """Compaction can drop `tool_started`; the receipt is still a fact."""
+
+    ledger = _ledger(tmp_path)
+    _receipt(ledger, call_id="orphan", fact_ids=())
+
+    selected = tool_chain(ledger.read())["selected"]
+
+    assert selected["call"]["call_id"] == "orphan"
+    assert selected["call"]["status"] == "ok"
+    # No fact ids: nothing can cite it later, and nothing is invented.
+
+    assert selected["reused_by"] == []
+
+
+def test_a_decision_without_a_scope_is_not_attributed(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    ledger.append(
+        EventKind.POLICY_DECISION,
+        EventSource.GATE,
+        {"kind": "veto", "reason": "no scope here"},
+    )
+
+    data = tool_chain(ledger.read(), tool="bash")
+
+    assert data["selected"]["call"]["call_id"] == "c1"
+    assert data["rows"] == []
+
+
+def test_a_veto_about_the_open_call_is_not_counted_as_a_second_attempt(
+    tmp_path: Path,
+) -> None:
+    ledger = _ledger(tmp_path)
+    _start(ledger, call_id="c1", tool="bash")
+    ledger.append(
+        EventKind.POLICY_DECISION,
+        EventSource.GATE,
+        {"kind": "veto", "reason": "read-only mode", "scope": ["bash"]},
+        step_id="s1",
+    )
+
+    data = tool_chain(ledger.read(), tool="bash")
+
+    # One match comes back as `selected`; the point is that the veto did not
+    # spawn a second "attempt" row for the same refusal.
+    assert data["selected"]["call"]["call_id"] == "c1"
+    assert data["rows"] == []
+
+
+def test_a_plan_step_is_used_as_the_trigger_context(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.append(
+        EventKind.PLAN_ACCEPTED,
+        EventSource.RUNTIME,
+        {"steps": [{"id": "s1", "kind": "act", "intent": "run tests"}]},
+    )
+    _start(ledger)
+
+    trigger = tool_chain(ledger.read())["selected"]["trigger"]
+
+    assert trigger["plan_step"] == {"kind": "act", "intent": "run tests"}
+
+
+def test_a_verdict_for_another_step_is_ignored(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    _receipt(ledger)
+    ledger.append(
+        EventKind.STEP_VERDICT,
+        EventSource.GATE,
+        {"stage": "v0", "status": "satisfied", "fact_ids": [], "reason": "other"},
+        step_id="s2",
+    )
+
+    assert tool_chain(ledger.read())["selected"]["verdict"] is None
+
+
+def test_a_debt_that_cites_the_fact_shows_the_obligation(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    _receipt(ledger)
+    ledger.append(
+        EventKind.DEBT_OPENED,
+        EventSource.GATE,
+        {"obligation_id": "test_passed", "fact_ids": ["fact-1"], "reason": "no test receipt"},
+    )
+
+    reuse = tool_chain(ledger.read())["selected"]["reused_by"]
+
+    assert reuse[0]["kind"] == "debt_opened"
+    assert reuse[0]["detail"] == "debt test_passed: no test receipt"
+
+
+def test_the_card_shows_exit_code_and_error(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    _receipt(ledger, status="failed")
+
+    card = render_chain(tool_chain(ledger.read()))
+
+    assert "退出码" in card
+    assert "boom" in card
+
+
+def test_an_empty_ledger_says_so_instead_of_returning_a_blank_card() -> None:
+    data = tool_chain([])
+
+    assert data["selected"] is None
+    assert "没有工具调用" in render_chain(data)
+
+
+def test_the_cli_prints_the_card_and_can_emit_json(tmp_path: Path, capsys) -> None:
+    from xenon import main as main_mod
+
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    _receipt(ledger)
+
+    class _Args:
+        json = False
+        all = False
+        chain = True
+        tool = "bash"
+        call_id = None
+        seq = None
+
+    assert main_mod._cmd_replay("replay", str(ledger.path), _Args()) == 0
+    out = capsys.readouterr().out
+    assert "bash" in out
+
+    class _Json(_Args):
+        json = True
+
+    assert main_mod._cmd_replay("replay", str(ledger.path), _Json()) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["selected"]["call"]["tool"] == "bash"
+
+
+def test_a_start_without_a_call_id_is_ignored(tmp_path: Path) -> None:
+    """Malformed events must be skipped, not turned into a nameless call."""
+
+    ledger = _ledger(tmp_path)
+    ledger.append(
+        EventKind.TOOL_STARTED,
+        EventSource.RUNTIME,
+        {"tool": "bash", "params": {}},
+        step_id="s1",
+    )
+    _start(ledger, call_id="c1")
+    _receipt(ledger, call_id="c1")
+
+    data = tool_chain(ledger.read())
+
+    assert data["calls"] == ["c1"]
+
+
+def test_a_non_veto_decision_is_not_an_attempt(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.append(
+        EventKind.POLICY_DECISION,
+        EventSource.GATE,
+        {"kind": "allow", "reason": "workspace edit", "scope": ["edit"]},
+    )
+    _start(ledger, call_id="c1")
+    _receipt(ledger, call_id="c1")
+
+    assert len(tool_chain(ledger.read(), tool="edit")["rows"]) == 0
+
+
+def test_a_veto_without_a_scope_is_not_rendered_as_an_attempt(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.append(
+        EventKind.POLICY_DECISION,
+        EventSource.GATE,
+        {"kind": "veto", "reason": "no scope to attribute"},
+    )
+    _start(ledger, call_id="c1")
+    _receipt(ledger, call_id="c1")
+
+    assert tool_chain(ledger.read(), tool="bash")["selected"]["call"]["call_id"] == "c1"
+
+
+def test_several_calls_render_as_several_cards(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    _start(ledger, call_id="c1")
+    _receipt(ledger, call_id="c1")
+    _start(ledger, call_id="c2")
+    _receipt(ledger, call_id="c2")
+
+    cards = render_chain(tool_chain(ledger.read(), tool="bash"))
+
+    assert cards.count("调用    bash") == 2
+
+
+def test_an_approval_decision_before_the_receipt_is_attached(tmp_path: Path) -> None:
+    """A `require_approval` decision happens between dispatch and receipt."""
+
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    ledger.append(
+        EventKind.POLICY_DECISION,
+        EventSource.GATE,
+        {"kind": "require_approval", "reason": "write requires approval", "scope": ["bash"]},
+        step_id="s1",
+    )
+    ledger.append(
+        EventKind.USER_APPROVAL,
+        EventSource.USER,
+        {"approved": True, "reason": "ok", "scope": ["bash"], "tool": "bash"},
+        step_id="s1",
+    )
+    _receipt(ledger)
+
+    decisions = tool_chain(ledger.read())["selected"]["decisions"]
+
+    assert [item["kind"] for item in decisions] == ["policy_decision", "user_approval"]
+    assert decisions[0]["reason"] == "write requires approval"
+    # `user_approval` carries no `decision` field; `approved` is where it says so.
+    assert decisions[1]["approved"] is True
+
+
+def test_the_card_shows_the_verdict_line(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    _receipt(ledger)
+    ledger.append(
+        EventKind.STEP_VERDICT,
+        EventSource.GATE,
+        {"stage": "v0", "status": "satisfied", "fact_ids": ["fact-1"], "reason": "ok"},
+        step_id="s1",
+    )
+
+    assert "裁决    v0 satisfied" in render_chain(tool_chain(ledger.read()))

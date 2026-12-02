@@ -817,6 +817,8 @@ def tool_chain(
         return {
             "calls": [item["call_id"] for item in entries if item["call_id"]][-limit:],
             "selected": None,
+            # Same keys as a hit: a caller should not need two shapes.
+            "rows": [],
             "note": "没有匹配的调用；calls 列出账本里的 call_id",
         }
 
