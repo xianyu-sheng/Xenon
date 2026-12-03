@@ -471,7 +471,7 @@ class SkillLibrary:
     def _parse_and_index(self, raw: str) -> None:
         try:
             data = yaml.safe_load(raw) or {}
-        # broad-ok: the local cache is optional; a failed write only costs a re-download
+        # broad-ok: a cloud YAML that does not parse is a miss, not a crash; the fallback list still loads
         except Exception:
             return
         for s in data.get("skills", []):
