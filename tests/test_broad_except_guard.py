@@ -296,3 +296,45 @@ def test_marking_a_truncated_json_reply_marks_the_field() -> None:
 
     assert "partial" in out
     assert "被截断" in out
+
+
+def test_explained_handlers_outside_the_core_do_not_count_against_the_ratchet(
+    tmp_path: Path, capsys
+) -> None:
+    """Counting raw broad catches punished disclosure: an honest `# why` looked
+    exactly like a silent `except`.  The ratchet must measure silence."""
+
+    module = _load_guard()
+    _tree(
+        tmp_path,
+        {
+            "repl/justified.py": (
+                "try:\n    pass\n"
+                "except Exception:  # noqa: BLE001 — a panel must not kill the session\n"
+                "    pass\n"
+            ),
+            "repl/above.py": (
+                "try:\n    pass\n"
+                "# broad-ok: best effort\n"
+                "except Exception:\n    pass\n"
+            ),
+        },
+    )
+    module.ROOT = tmp_path
+    module.RATCHET = 0
+
+    assert module.main() == 0
+    assert "2 justified" in capsys.readouterr().out
+
+
+def test_a_silent_handler_outside_the_core_still_counts(tmp_path: Path, capsys) -> None:
+    module = _load_guard()
+    _tree(
+        tmp_path,
+        {"repl/silent.py": "try:\n    pass\nexcept Exception:\n    pass\n"},
+    )
+    module.ROOT = tmp_path
+    module.RATCHET = 0
+
+    assert module.main() == 1
+    assert "unjustified" in capsys.readouterr().out.lower()

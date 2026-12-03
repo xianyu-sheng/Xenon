@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+### refactor(quality)：宽异常守卫改为只数「没有理由的」；ratchet 361 → 155
+
+准备收窄 `frontend/` 时发现 47 条**全都有理由**（面板失败不能拖垮会话），
+真正的问题是守卫的数法：它把「诚实说明」和「悄悄忽略」算成同一类。
+
+- `elsewhere` 与 `core` 同规则：只数没有 `# noqa: BLE001 — why` / `# broad-ok:` 的；
+- `RATCHET` 换成实测的 180，并在注释里说明为什么换口径；
+- 本批收窄 `repl/graceful_restart.py`（json 读取）与 `repl/library.py`
+  （stat/write/json/yaml 共 9 处），并给 16 处 best-effort 路径补上理由；
+- ratchet 180 → **155**。
+
+证据：[`evidence/mcp-dogfood/2026-12-03-broad-except-ratchet.md`](docs/evidence/mcp-dogfood/2026-12-03-broad-except-ratchet.md)。
+
+
 ### feat(stats)：`gate_wait_ms` —— 等人批准等了多久（#131 P2 收尾）
 
 以前只有「需批准 N 次」，没有「等了多久」。现在 runtime 让开门与放行共享 `gate_id`：
