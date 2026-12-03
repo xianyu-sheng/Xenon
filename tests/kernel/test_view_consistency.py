@@ -7,6 +7,7 @@ import json
 from xenon.kernel.view_consistency import (
     FUTURE_TARGET,
     NOT_IDEMPOTENT,
+    NOT_PROJECTABLE,
     UNEXPECTED_TARGET,
     UNKNOWN_TARGET,
     check,
@@ -171,3 +172,79 @@ def test_the_rendered_report_shows_the_view_gate_next_to_the_chain(tmp_path) -> 
     assert "视图一致性" in render_comment(report)
     assert "unknown_target" in render_comment(report)
     assert "View consistent" in render_markdown(report)
+
+
+def test_a_non_numeric_target_is_a_problem_not_a_crash() -> None:
+    """The ledger is append-only, not validated on write by us alone."""
+
+    ledger = _ledger()
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+    ledger.append(
+        EventKind.USER_INPUT,
+        EventSource.USER,
+        {"kind": "correction", "scope": "task", "text": "x", "target_seq": "one"},
+    )
+
+    problems = check(ledger.read())
+
+    assert [item.code for item in problems] == [UNKNOWN_TARGET, NOT_PROJECTABLE]
+    assert "not a number" in problems[0].detail
+
+
+def test_a_zero_target_is_reported() -> None:
+    ledger = _ledger()
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+    ledger.append(
+        EventKind.USER_INPUT,
+        EventSource.USER,
+        {"kind": "correction", "scope": "task", "text": "x", "target_seq": 0},
+    )
+
+    problems = check(ledger.read())
+
+    assert [item.code for item in problems] == [UNKNOWN_TARGET]
+    assert "positive" in problems[0].detail
+
+
+def test_diverging_constraints_are_caught_too(monkeypatch) -> None:
+    """Idempotence covers the whole projection, not only the superseded set."""
+
+    from xenon.kernel import steering
+
+    original = steering.SteeringState.consume
+    calls = {"n": 0}
+
+    def drifting(self, events):
+        calls["n"] += 1
+        original(self, events)
+        if calls["n"] == 2:
+            self.constraints.clear()
+        return 0
+
+    monkeypatch.setattr(steering.SteeringState, "consume", drifting)
+
+    ledger = _ledger()
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+    ledger.append(
+        EventKind.USER_INPUT,
+        EventSource.USER,
+        {"kind": "constraint", "scope": "task", "text": "be careful"},
+    )
+
+    assert [item.code for item in check(ledger.read())] == [NOT_IDEMPOTENT]
+
+
+def test_detail_is_clipped_so_a_problem_cannot_flood_a_report() -> None:
+    ledger = _ledger()
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+    ledger.append(
+        EventKind.USER_INPUT,
+        EventSource.USER,
+        {"kind": "constraint", "scope": "task", "text": "x",
+         "target_seq": "y" * 400},
+    )
+
+    problems = check(ledger.read())
+
+    assert len(problems[0].detail) <= 160
+    assert problems[0].detail.endswith("…")

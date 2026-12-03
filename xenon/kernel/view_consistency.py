@@ -44,8 +44,17 @@ UNEXPECTED_TARGET = "unexpected_target"
 #: Replaying the same events twice produced different projections.  Only a
 #: stateful consumer can do that, and the consumer is stateful on purpose.
 NOT_IDEMPOTENT = "not_idempotent"
+#: The projection itself refused the input.  A gate that raises on the very
+#: record it is meant to judge is not a gate; say so instead of crashing a
+#: report.
+NOT_PROJECTABLE = "not_projectable"
 
 _TEXT_LIMIT = 160
+
+
+def _clip(text: Any) -> str:
+    value = " ".join(str(text or "").split())
+    return value if len(value) <= _TEXT_LIMIT else value[: _TEXT_LIMIT - 1] + "…"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +62,12 @@ class Problem:
     code: str
     seq: int
     detail: str
+
+    def __post_init__(self) -> None:
+        # The bound belongs to the type, not to each call site: a problem is one
+        # line in a report, and a detail that interpolates caller-supplied text
+        # (a target_seq, a file name) can otherwise be arbitrarily long.
+        object.__setattr__(self, "detail", _clip(self.detail))
 
     def to_dict(self) -> dict[str, Any]:
         return {"code": self.code, "seq": self.seq, "detail": self.detail}
@@ -66,10 +81,6 @@ def _payload(event: Any) -> Mapping[str, Any]:
     value = getattr(event, "payload", None)
     return value if isinstance(value, Mapping) else {}
 
-
-def _clip(text: Any) -> str:
-    value = " ".join(str(text or "").split())
-    return value if len(value) <= _TEXT_LIMIT else value[: _TEXT_LIMIT - 1] + "…"
 
 
 def check(events: Iterable[Any]) -> tuple[Problem, ...]:
@@ -95,8 +106,8 @@ def check(events: Iterable[Any]) -> tuple[Problem, ...]:
                     Problem(
                         UNEXPECTED_TARGET,
                         seq,
-                        f"{kind or 'input'} carries target_seq={raw_target}; only a "
-                        "correction may target a past event",
+                        f"{kind or 'input'} carries target_seq={_clip(raw_target)}; only "
+                        "a correction may target a past event",
                     )
                 )
             continue
@@ -104,7 +115,11 @@ def check(events: Iterable[Any]) -> tuple[Problem, ...]:
             target = int(raw_target or 0)
         except (TypeError, ValueError):
             problems.append(
-                Problem(UNKNOWN_TARGET, seq, f"target_seq is not a number: {raw_target!r}")
+                Problem(
+                    UNKNOWN_TARGET,
+                    seq,
+                    f"target_seq is not a number: {_clip(raw_target)!r}",
+                )
             )
             continue
         corrections.append((seq, target))
@@ -155,10 +170,15 @@ def _idempotence(rows: list[Any]) -> list[Problem]:
 
     from xenon.kernel.steering import SteeringState
 
-    first = SteeringState()
-    first.consume(rows)
-    second = SteeringState()
-    second.consume(rows)
+    try:
+        first = SteeringState()
+        first.consume(rows)
+        second = SteeringState()
+        second.consume(rows)
+    except (TypeError, ValueError, KeyError) as exc:
+        # Malformed input is reported, never raised: the consistency check is
+        # the last place that may die on a bad ledger.
+        return [Problem(NOT_PROJECTABLE, 0, f"the projection refused these events: {exc}")]
 
     if first.superseded() != second.superseded():
         return [
