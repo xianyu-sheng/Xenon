@@ -48,7 +48,7 @@ system 里追加自己的协议，结果 actor 请求 1280 token、plan/finish/r
 
 ---
 
-## A. 每一步都推"我做到哪了"（先做这个）
+## A. 每一步都推"我做到哪了"（已实现：`xenon/kernel/view/progress.py`）
 
 **问题**：`build_messages()` 每轮只发 `latest_respondable()` 一条事件 +
 `_tail_context()`。进度只能靠模型主动 `get_state`。而
@@ -81,6 +81,9 @@ system 里追加自己的协议，结果 actor 请求 1280 token、plan/finish/r
   `step_verified` 同一 step 的重复次数（账本里能直接数）+ `xenon stats` 交付率。
 
 **成本**：一个 PR，半天。
+
+**状态：已实现。** `progress_lines()` + `ModelView.closed_steps` + `_tail_context()` 尾部；
+顺带修掉 `get_state what="plan"` 的 AttributeError（它读的 `step.status` 从不存在）。
 
 ---
 
