@@ -765,6 +765,9 @@ def test_a_mentioned_path_is_matched_through_normalization(tmp_path: Path) -> No
     workspace.mkdir()
 
     assert _mentioned("x.py", [f"{workspace}/x.py"], workspace) is True
+    # Substring fails ("./x.py" does not contain "./x.py" as a clean path),
+    # normalization carries it.
+    assert _mentioned("./x.py", ["x.py"], workspace) is True
     assert _mentioned("x.py", ["nothing here"], workspace) is False
 
 
