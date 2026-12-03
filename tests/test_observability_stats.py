@@ -533,3 +533,45 @@ def test_the_card_and_prometheus_expose_the_wait(tmp_path: Path) -> None:
     # Nearest-rank on two samples: p50 is the lower one (250), p95 the upper (750).
     assert "审批等待" in card and "p50 250ms" in card and "p95 750ms" in card
     assert 'xenon_gate_wait_ms{quantile="0.5"} 250.0' in prom
+
+
+def test_an_event_without_a_usable_timestamp_is_not_measured(tmp_path: Path) -> None:
+    from xenon.observability import _epoch
+
+    class _Bare:
+        ts = "not-a-timestamp"
+
+    class _None:
+        ts = None
+
+    assert _epoch(_Bare()) is None
+    assert _epoch(_None()) is None
+
+    ledger = _ledger(tmp_path, "mcp-n1.jsonl")
+    ledger.append(
+        EventKind.POLICY_DECISION,
+        EventSource.GATE,
+        {"kind": "require_approval", "gate_id": "g"},
+        ts="2026-12-01T00:00:00.000+00:00",
+    )
+    ledger.append(
+        EventKind.USER_APPROVAL, EventSource.USER, {"approved": True, "gate_id": "g"}
+    )
+    # A default timestamp is still parseable, so the pair is measurable; the
+    # point here is only that nothing explodes and the sample is counted.
+    assert aggregate(collect(tmp_path))["gate_wait"]["samples"] == 1
+
+
+def test_the_card_and_prometheus_say_when_a_gate_has_no_opening(tmp_path: Path) -> None:
+    from xenon.observability import render_prometheus
+
+    ledger = _ledger(tmp_path, "mcp-n2.jsonl")
+    ledger.append(EventKind.USER_APPROVAL, EventSource.USER, {"approved": True})
+
+    data = aggregate(collect(tmp_path))
+    card = render_stats(data)
+    prom = render_prometheus(data)
+
+    assert "没有开门记录" in card
+    assert "xenon_gate_wait_unresolved_total 1" in prom
+    assert "xenon_gate_wait_ms" not in prom
