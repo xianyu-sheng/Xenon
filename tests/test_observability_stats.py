@@ -332,3 +332,98 @@ def test_the_cli_dispatches_the_stats_command(tmp_path: Path, monkeypatch) -> No
         assert exc.code == 0
 
     assert seen == {"since": "7d", "dir": str(tmp_path)}
+
+
+def test_prometheus_names_are_frozen_and_all_present(tmp_path: Path) -> None:
+    """A dashboard breaks silently when a metric is renamed."""
+
+    from xenon.observability import PROMETHEUS_NAMES, render_prometheus
+
+    ledger = _ledger(tmp_path, "mcp-p.jsonl")
+    _usage(ledger)
+    _receipt(ledger)
+    ledger.append(
+        EventKind.POLICY_DECISION, EventSource.GATE, {"kind": "veto", "reason": "no"}
+    )
+    ledger.append(EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"})
+
+    text = render_prometheus(aggregate(collect(tmp_path)))
+    names = {
+        line.split("{", 1)[0].split(" ", 1)[0]
+        for line in text.splitlines()
+        if line and not line.startswith("#")
+    }
+
+    # A series with no samples is absent, not zero: `block_codes` only exists
+    # when a turn was blocked, and inventing `code="none" 0` would be noise.
+    assert names <= set(PROMETHEUS_NAMES)
+    assert {
+        "xenon_ledgers_total",
+        "xenon_turns_total",
+        "xenon_tool_calls_total",
+        "xenon_llm_calls_total",
+        "xenon_gate_decisions_total",
+    } <= names
+
+
+def test_an_unknown_cost_is_flagged_not_exported_as_zero(tmp_path: Path) -> None:
+    from xenon.observability import render_prometheus
+
+    ledger = _ledger(tmp_path, "mcp-q.jsonl")
+    _usage(ledger, model="mystery/model")
+
+    text = render_prometheus(aggregate(collect(tmp_path)))
+    samples = [line for line in text.splitlines() if line and not line.startswith("#")]
+
+    assert "xenon_llm_cost_unknown 1" in samples
+    assert not any(line.startswith("xenon_llm_cost_estimate") for line in samples)
+
+
+def test_label_values_are_escaped(tmp_path: Path) -> None:
+    from xenon.observability import _escape_label, render_prometheus
+
+    quote = chr(34)
+    slash = chr(92)
+    newline = chr(10)
+
+    assert _escape_label("a" + quote + "b") == "a" + slash + quote + "b"
+    assert _escape_label("a" + slash + "b") == "a" + slash + slash + "b"
+    assert _escape_label("a" + newline + "b") == "a" + slash + "nb"
+
+    ledger = _ledger(tmp_path, "mcp-r.jsonl")
+    _receipt(ledger, tool="weird" + quote + "tool")
+    text = render_prometheus(aggregate(collect(tmp_path)))
+
+    assert "tool=\"weird" + slash + quote + "tool\"" in text
+
+
+def test_missing_quantiles_are_omitted_rather_than_written_as_null(tmp_path: Path) -> None:
+    from xenon.observability import render_prometheus
+
+    ledger = _ledger(tmp_path, "mcp-s.jsonl")
+    _receipt(ledger, started=None, ended=None)
+
+    text = render_prometheus(aggregate(collect(tmp_path)))
+
+    assert "None" not in text and "nan" not in text.lower()
+    assert "xenon_tool_duration_ms" not in text
+
+
+def test_the_cli_prints_prometheus_without_terminal_markup(
+    tmp_path: Path, capsys
+) -> None:
+    from xenon import main as main_mod
+
+    ledger = _ledger(tmp_path, "mcp-t.jsonl")
+    _receipt(ledger)
+
+    class _Args:
+        json = False
+        since = "all"
+        stats_ledger_dir = str(tmp_path)
+        stats_format = "prometheus"
+
+    assert main_mod._cmd_stats(_Args()) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("# HELP xenon_")
+    assert "[" not in out

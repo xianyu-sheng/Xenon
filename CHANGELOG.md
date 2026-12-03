@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### feat(stats)：`--format prometheus`（#131 P2 收尾）
+
+`xenon stats --format prometheus` 输出 Prometheus 文本格式，命名冻结在
+`PROMETHEUS_NAMES` 并由测试逐名比对——改名字会让看板静默失效，所以改名要写进设计文档。
+
+两条「不猜测」的导出规则：
+
+- 成本未知 → `xenon_llm_cost_unknown 1`，**不输出**估值（0 会被读成「免费」）；
+- 没有样本的序列（无耗时回执时的 `xenon_tool_duration_ms`）**不输出**，而不是写 0 或 NaN。
+
+标签值按 Prometheus 规范转义（反斜杠、双引号、换行），测试用显式码点验证。
+
+
 ### fix(trace)：锁从偏移 0 开始；单次参数上限 2000 → 20000；失败不放弃
 
 重启后的验收发现配对仍然错。根因不是锁没加，而是**锁在了错误的字节**：

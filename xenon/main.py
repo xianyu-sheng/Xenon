@@ -240,6 +240,13 @@ def cli() -> None:
         help="stats：窗口（7d / 12h / 2w / all；默认全部）",
     )
     parser.add_argument(
+        "--format",
+        dest="stats_format",
+        choices=["text", "prometheus"],
+        default="text",
+        help="stats: output format (text; prometheus = text exposition)",
+    )
+    parser.add_argument(
         "--stats-dir",
         dest="stats_ledger_dir",
         default=None,
@@ -1097,6 +1104,7 @@ def _cmd_stats(args: argparse.Namespace) -> int:
         aggregate,
         collect,
         parse_since,
+        render_prometheus,
         render_stats,
         to_json,
     )
@@ -1118,7 +1126,10 @@ def _cmd_stats(args: argparse.Namespace) -> int:
         console.print(f"[yellow]窗口内没有账本: {window.directory}[/yellow]")
         return 2
     data = aggregate(window)
-    if getattr(args, "json", False):
+    if getattr(args, "stats_format", "text") == "prometheus":
+        # No rich markup here: this is consumed by a scraper, not a terminal.
+        print(render_prometheus(data), end="")
+    elif getattr(args, "json", False):
         print(to_json(data))
     else:
         console.print(render_stats(data))
