@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+### fix(permissions)：没人可问不再是任务失败；`test` 的默认用法可执行
+
+本机 24 个「忙碌但未交付」的任务里 23 个最后状态是 `blocked`，其中多数是
+「文件已改对、只差跑一次测试」时被两条规则拦下：
+
+- **`_request_escalation` 在无审批人时 `_refuse`** —— 把整个任务标成 BLOCKED +
+  ABSTAINED。同一个函数上方 #423 的原则写着「拒绝是这一次动作的结果，不是任务的
+  结果」。改成 `_refuse_and_continue`：调用仍不执行，但循环能换个动作继续；
+  真人明确拒绝仍硬停。
+- **`test` 工具「省略 test_paths 跑全量」被要求非空路径挡住** —— schema 承诺的
+  默认用法在 `auto-edit` 下不可执行。免审批判据改成参数白名单
+  （`test_paths`/`test_args`/`test_framework`/`timeout`），带
+  `command`/`action`/`test_command` 或 `framework=custom` 仍走审批：那些是
+  `test` 工具会原样执行的 argv。
+- 拒绝文案补上替代路径：`verify requires a grant; run the structured `test` tool`。
+
+实测：同一条任务、同样 `--permission auto-edit`、无 bypass，从
+`blocked/abstained` 变为 `finalized evidence=verified`（模型被拒一次后改用 `test {}`）。
+
+
 ### feat(loop)：把「我做到哪了」推到每轮 tail（state on demand 的补充）
 
 `build_messages()` 只发固定前缀 + 本轮事件，进度要模型主动 `get_state` 才看得到。
