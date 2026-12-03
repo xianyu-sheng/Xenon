@@ -85,6 +85,7 @@ def aggregate(
 
     read = reader or _default_reader()
     unreadable: list[str] = []
+    producers: dict[str, int] = {}
     turns = {"ledgers": 0, "delivered": 0, "not_delivered": 0, "codes": {}}
     tools: dict[str, dict[str, Any]] = {}
     tool_durations: dict[str, list[float]] = {}
@@ -119,7 +120,15 @@ def aggregate(
         for event in events:
             kind = _kind(event)
             payload = _payload(event)
-            if kind == "finalized":
+            if kind == "task_started":
+                # Which build wrote this ledger.  Without it a failure cannot be
+                # dated, and "is this still broken?" collapses into guessing
+                # from the file's mtime.
+                stamp = payload.get("producer") or {}
+                version = str(stamp.get("app") or "") if isinstance(stamp, dict) else ""
+                key = version or "unlabelled"
+                producers[key] = producers.get(key, 0) + 1
+            elif kind == "finalized":
                 delivered = True
             elif kind == "delivered":
                 if payload.get("accepted") is not None:
@@ -204,6 +213,7 @@ def aggregate(
             "unreadable": unreadable,
         },
         "turns": turns,
+        "producers": dict(sorted(producers.items())),
         "tools": {
             "calls": tool_calls,
             "failures": tool_failures,
@@ -330,6 +340,15 @@ def render_stats(data: dict[str, Any]) -> str:
     turns = data["turns"]
     tools = data["tools"]
     llm = data["llm"]
+    producers = data.get("producers") or {}
+    known = {key: value for key, value in producers.items() if key != "unlabelled"}
+    producer_line = ""
+    if known:
+        labelled = " · ".join(f"{key}×{value}" for key, value in known.items())
+        missing = int(producers.get("unlabelled", 0) or 0)
+        producer_line = "产出者    " + labelled + (
+            f"（另有 {missing} 份未标注版本）" if missing else ""
+        )
     lines = [
         f"窗口      {window['directory']} · {window['readable']} 份账本"
         + (f"（{len(window['unreadable'])} 份读不出）" if window["unreadable"] else ""),
@@ -342,6 +361,8 @@ def render_stats(data: dict[str, Any]) -> str:
         f"工具      调用 {tools['calls']} · 失败 {tools['failures']}"
         + (f"（成功率 {tools['success_rate']:.0%}）" if tools["success_rate"] is not None else ""),
     ]
+    if producer_line:
+        lines.append(producer_line)
     duration = tools["duration_ms"]
     if duration["p50"] is not None:
         lines.append(f"工具耗时  p50 {duration['p50']:.0f}ms · p95 {duration['p95']:.0f}ms")
