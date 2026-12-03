@@ -91,6 +91,7 @@ def _http_fetch(url: str, timeout: float = 10.0) -> tuple[bool, str]:
         return False, f"HTTP {e.code}"
     except urllib.error.URLError:
         return False, "网络不可达"
+    # broad-ok: the network stack raises more than URLError (timeouts, TLS, decode); the caller shows the text
     except Exception as e:
         return False, str(e)
 
@@ -125,7 +126,7 @@ def _cache_valid(cache_path: Path) -> bool:
         if not cache_path.exists():
             return False
         return (time.time() - cache_path.stat().st_mtime) < _CACHE_TTL
-    except Exception:
+    except OSError:
         return False
 
 
@@ -234,6 +235,7 @@ class MCPLibrary:
             logger.info(f"Smithery: 拉取 {len(all_servers)} 个 MCP 服务器")
             return True
 
+        # broad-ok: Smithery's payload is third-party: parse errors and shape changes both mean 'no cloud list'
         except Exception as e:
             self._error = str(e)
             logger.debug(f"Smithery 拉取失败: {e}")
@@ -248,7 +250,7 @@ class MCPLibrary:
 
         try:
             data = yaml.safe_load(text) or {}
-        except Exception as e:
+        except (yaml.YAMLError, AttributeError) as e:
             logger.debug(f"GitHub MCP YAML 解析失败: {e}")
             return
 
@@ -310,7 +312,7 @@ class MCPLibrary:
             _CACHE_MCP.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
             )
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             logger.debug(f"保存 MCP 缓存失败: {e}")
 
     def _load_from_cache(self) -> bool:
@@ -336,7 +338,7 @@ class MCPLibrary:
                 self._by_name[e.name] = e
             self._source = "cache"
             return True
-        except Exception as e:
+        except (OSError, ValueError, TypeError) as e:
             logger.debug(f"读取 MCP 缓存失败: {e}")
             return False
 
@@ -387,7 +389,7 @@ class MCPLibrary:
         elif self._source == "cache":
             try:
                 age = int(time.time() - _CACHE_MCP.stat().st_mtime)
-            except Exception:
+            except OSError:
                 age = 0
             return f"💾 缓存（{age // 60} 分钟前）"
         else:
@@ -454,7 +456,7 @@ class SkillLibrary:
             try:
                 _USER_DATA.mkdir(parents=True, exist_ok=True)
                 _CACHE_SKILL.write_text(text, encoding="utf-8")
-            except Exception:
+            except OSError:
                 pass
             return
 
@@ -469,6 +471,7 @@ class SkillLibrary:
     def _parse_and_index(self, raw: str) -> None:
         try:
             data = yaml.safe_load(raw) or {}
+        # broad-ok: a cloud YAML that does not parse is a miss, not a crash; the fallback list still loads
         except Exception:
             return
         for s in data.get("skills", []):
@@ -493,6 +496,7 @@ class SkillLibrary:
             self._parse_and_index(_CACHE_SKILL.read_text(encoding="utf-8"))
             self._source = "cache"
             return bool(self._entries)
+        # broad-ok: a corrupt cache is a cache miss, and the parse path owns its own errors
         except Exception:
             return False
 
@@ -523,7 +527,7 @@ class SkillLibrary:
         elif self._source == "cache":
             try:
                 age = int(time.time() - _CACHE_SKILL.stat().st_mtime)
-            except Exception:
+            except OSError:
                 age = 0
             return f"💾 缓存（{age // 60} 分钟前）"
         else:
@@ -573,6 +577,7 @@ class SkillLibrary:
                 params=entry.params,
             )
             return True, f"✅ Skill '{entry.name}' 已安装（{len(entry.steps)} 个步骤）"
+        # broad-ok: installing a skill touches user config; any failure is reported, not raised
         except Exception as e:
             return False, f"安装失败: {e}"
 
@@ -582,6 +587,7 @@ class SkillLibrary:
 
             mgr = SkillManager()
             mgr.load()
+        # broad-ok: a refresh failure must not break the REPL; the manager logs and continues
         except Exception as e:
             logger.debug(f"刷新 Skill 失败: {e}")
 
