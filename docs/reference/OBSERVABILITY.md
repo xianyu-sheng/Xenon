@@ -220,7 +220,10 @@ P1 实现前需核对当时的 GenAI 语义约定版本，映射表以文档形�
 >
 > 已实现：轮次交付率与未交付原因码（复用 `why().code`）、按工具的调用/失败/成功率/p50·p95、
 > 模型调用数与 tokens/缓存命中率/延迟分位/成本、权限决定的四类计数。
-> 未实现：`--format prometheus`、跨会话 turn spans、OTLP 导出、`gate_wait_ms`（账本里还没有 gate 开闭时间）。
+> 已实现 `--format prometheus`：命名冻结在 `xenon/observability.py::PROMETHEUS_NAMES`，测试逐名比对。
+> **未知即缺省**：成本未知时输出 `xenon_llm_cost_unknown 1` 且不输出估值；
+> 没有样本的序列（如没有耗时回执时的 `xenon_tool_duration_ms`）不输出 0。
+> 仍未实现：跨会话 turn spans、OTLP 导出、`gate_wait_ms`（账本里还没有 gate 开闭时间）。
 
 
 | 指标 | 定义 | 来源 |

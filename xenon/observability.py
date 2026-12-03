@@ -343,5 +343,115 @@ def render_stats(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+#: The Prometheus surface, frozen here on purpose: renaming a metric after a
+#: dashboard depends on it is a silent break. Adding one is fine; changing a
+#: name needs a note in OBSERVABILITY.md §7.
+PROMETHEUS_NAMES = (
+    "xenon_ledgers_total",
+    "xenon_ledgers_unreadable_total",
+    "xenon_turns_total",
+    "xenon_block_codes_total",
+    "xenon_tool_calls_total",
+    "xenon_tool_failures_total",
+    "xenon_tool_success_ratio",
+    "xenon_tool_duration_ms",
+    "xenon_llm_calls_total",
+    "xenon_llm_prompt_tokens_total",
+    "xenon_llm_completion_tokens_total",
+    "xenon_llm_cache_hit_tokens_total",
+    "xenon_llm_cache_hit_ratio",
+    "xenon_llm_latency_seconds",
+    "xenon_llm_cost_estimate",
+    "xenon_llm_cost_unknown",
+    "xenon_gate_decisions_total",
+)
+
+
+def _escape_label(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+    )
+
+
+def _line(name: str, value: float, labels: dict[str, str] | None = None) -> str:
+    if labels:
+        body = ",".join(f'{key}="{_escape_label(str(val))}"' for key, val in labels.items())
+        return f"{name}{{{body}}} {value}"
+    return f"{name} {value}"
+
+
+def render_prometheus(data: dict[str, Any]) -> str:
+    """Prometheus text format.  Unknown is omitted (and flagged), never zero."""
+
+    window = data["window"]
+    turns = data["turns"]
+    tools = data["tools"]
+    llm = data["llm"]
+    gates = data["gates"]
+    lines: list[str] = []
+
+    lines.append("# HELP xenon_ledgers_total Ledgers read for this window.")
+    lines.append("# TYPE xenon_ledgers_total gauge")
+    lines.append(_line("xenon_ledgers_total", window["readable"]))
+    lines.append(_line("xenon_ledgers_unreadable_total", len(window["unreadable"])))
+
+    lines.append("# TYPE xenon_turns_total counter")
+    lines.append(_line("xenon_turns_total", turns["delivered"], {"outcome": "delivered"}))
+    lines.append(
+        _line("xenon_turns_total", turns["not_delivered"], {"outcome": "not_delivered"})
+    )
+    lines.append("# TYPE xenon_block_codes_total counter")
+    for code, count in sorted(turns["codes"].items()):
+        lines.append(_line("xenon_block_codes_total", count, {"code": code}))
+
+    lines.append("# TYPE xenon_tool_calls_total counter")
+    lines.append("# TYPE xenon_tool_failures_total counter")
+    for row in tools["by_tool"]:
+        label = {"tool": row["tool"]}
+        lines.append(_line("xenon_tool_calls_total", row["calls"], label))
+        lines.append(_line("xenon_tool_failures_total", row["failures"], label))
+    if tools["success_rate"] is not None:
+        lines.append("# TYPE xenon_tool_success_ratio gauge")
+        lines.append(_line("xenon_tool_success_ratio", tools["success_rate"]))
+    duration = tools["duration_ms"]
+    if duration["p50"] is not None:
+        lines.append("# TYPE xenon_tool_duration_ms gauge")
+        for name, value in (("0.5", duration["p50"]), ("0.95", duration["p95"])):
+            if value is not None:
+                lines.append(_line("xenon_tool_duration_ms", value, {"quantile": name}))
+
+    lines.append("# TYPE xenon_llm_calls_total counter")
+    lines.append(_line("xenon_llm_calls_total", llm["calls"]))
+    lines.append("# TYPE xenon_llm_prompt_tokens_total counter")
+    lines.append(_line("xenon_llm_prompt_tokens_total", llm["prompt_tokens"]))
+    lines.append("# TYPE xenon_llm_completion_tokens_total counter")
+    lines.append(_line("xenon_llm_completion_tokens_total", llm["completion_tokens"]))
+    lines.append("# TYPE xenon_llm_cache_hit_tokens_total counter")
+    lines.append(_line("xenon_llm_cache_hit_tokens_total", llm["cache_hit_tokens"]))
+    if llm["cache_hit_ratio"] is not None:
+        lines.append("# TYPE xenon_llm_cache_hit_ratio gauge")
+        lines.append(_line("xenon_llm_cache_hit_ratio", llm["cache_hit_ratio"]))
+    latency = llm["latency_seconds"]
+    if latency["p50"] is not None:
+        lines.append("# TYPE xenon_llm_latency_seconds gauge")
+        for name, value in (("0.5", latency["p50"]), ("0.95", latency["p95"])):
+            if value is not None:
+                lines.append(_line("xenon_llm_latency_seconds", value, {"quantile": name}))
+    lines.append("# TYPE xenon_llm_cost_estimate gauge")
+    if llm["cost"] is None:
+        # A zero here would read as "free", which is the opposite of "unknown".
+        lines.append(_line("xenon_llm_cost_unknown", 1))
+    else:
+        lines.append(_line("xenon_llm_cost_unknown", 0))
+        lines.append(_line("xenon_llm_cost_estimate", llm["cost"]))
+
+    lines.append("# TYPE xenon_gate_decisions_total counter")
+    for decision, count in sorted(gates.items()):
+        lines.append(_line("xenon_gate_decisions_total", count, {"decision": decision}))
+    return "\n".join(lines) + "\n"
+
+
 def to_json(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, default=str)
