@@ -53,9 +53,10 @@ export default function xenonTrace(pi) {
         // backs off instead of fighting for the file; Xenon recorded the
         // reason in the sidecar gap file.  Backoff, not "disabled": a stale
         // lock from a killed process must not silence the rest of the session.
-        disabledUntil = Date.now() + 60_000;
-        buffered = [];
-        dropped = 0;
+        // Keep the events.  The owner may be our own orphaned child (a stale
+        // lock): when it dies, the retry must be able to prove the gap and
+        // still write what happened, instead of silently losing the window.
+        disabledUntil = Date.now() + 15_000;
         scheduleFlush();
       } else if (buffered.length > 0) {
         scheduleFlush();
@@ -110,8 +111,7 @@ export default function xenonTrace(pi) {
   };
 
   const send = (event) => {
-    if (Date.now() < disabledUntil) return;
-    if (!child) {
+    if (!child || Date.now() < disabledUntil) {
       // Keep the tool path fast: buffer, and let `flush` declare the gap.
       buffered.push(JSON.stringify(event));
       if (buffered.length > MAX_BUFFERED) {

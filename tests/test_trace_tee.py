@@ -804,3 +804,42 @@ def test_the_lock_is_taken_at_offset_zero(tmp_path: Path) -> None:
         assert handle.tell() == 0
     finally:
         handle.close()
+
+
+def test_the_json_report_carries_the_truncation_fields(tmp_path: Path) -> None:
+    """The card showed them; the machine-readable answer must too."""
+
+    from xenon.trace import to_json
+
+    rec = TraceRecorder("s40", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "x", "command__truncated": 30000})
+    rec.end("c1", tool="bash", status="ok")
+    rec.close()
+
+    payload = json.loads(to_json(closure("s40", workspace=tmp_path, directory=tmp_path)))
+
+    assert payload["truncated_calls"] == 1
+    assert "possibly_in_truncated_args" in payload
+
+
+def test_since_seq_lets_a_long_session_be_judged_from_a_clean_point(
+    tmp_path: Path,
+) -> None:
+    """Old truncation otherwise makes every path "possibly truncated" forever."""
+
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s41", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "x", "command__truncated": 30000})
+    rec.end("c1", tool="bash", status="ok")
+    mark = json.loads(
+        (tmp_path / "trace-s41.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+    )["seq"]
+    (repo / "later.txt").write_text("x", encoding="utf-8")
+    rec.close()
+
+    whole = closure("s41", workspace=repo, directory=tmp_path)
+    fresh = closure("s41", workspace=repo, directory=tmp_path, since_seq=mark)
+
+    assert whole.possibly_in_truncated_args == ("later.txt",)
+    assert fresh.changed_but_uncalled == ("later.txt",)
+    assert fresh.truncated_calls == 0
