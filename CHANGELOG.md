@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### feat(loop)：把「我做到哪了」推到每轮 tail（state on demand 的补充）
+
+`build_messages()` 只发固定前缀 + 本轮事件，进度要模型主动 `get_state` 才看得到。
+实测教训就写在 `ModelView.obligations_status` 的注释里：一次运行通过了测试、问了状态、
+读到 `debt: []`，然后又重跑了同一个测试 5 次直到步数预算耗尽。
+
+- 新模块 `xenon/kernel/view/progress.py`：纯函数 `progress_lines(view)`，一行
+  `steps 3/7 closed, active 4 (edit) · obligations 2/4 proven`，第二行只在放得下时
+  列出未证明的目标；
+- 挂到 `_tail_context()` 的末尾：**tail 变了，缓存前缀一个字节没动**；
+- `ModelView.closed_steps`（来自 `step_closed`）+ runtime 接线；不进 view hash，
+  因为同一账本前缀导出的视图必然相同，进 hash 只会让旧视图失效；
+- 顺带修掉 `get_state what="plan"`：它读 `step.status`——`StepContract` 从来没有
+  这个字段，`getattr` 的默认值又是饿求值，于是**任何有步骤的计划都会抛
+  AttributeError**，而这正是唯一不能失败的路径；
+- 三条硬约束各有测试：有界（≤400 字符，放不下整行就丢掉而不是截断）、确定性
+  （同 view 同字节）、空 view 不输出。
+
+
 ### refactor(quality)：宽异常守卫改为只数「没有理由的」；ratchet 361 → 155
 
 准备收窄 `frontend/` 时发现 47 条**全都有理由**（面板失败不能拖垮会话），

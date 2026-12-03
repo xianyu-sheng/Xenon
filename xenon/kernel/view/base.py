@@ -1061,6 +1061,7 @@ def build_model_view(
     may_compact: bool | None = None,
     session_history: Sequence[str] = (),
     session_tasks: Sequence[Any] = (),
+    closed_steps: Sequence[int] = (),
 ) -> ModelView:
     """Build the deterministic view a strategy is allowed to see."""
     budget = budget or spec.budget
@@ -1198,4 +1199,8 @@ def build_model_view(
         boundary=boundary,
         session_history=tuple(session_history),
         session_tasks=tuple(session_tasks),
+        # Not in the hash payload: same ledger prefix, same closed set.  It is
+        # a projection of ``step_closed`` events, not new information, so
+        # putting it in the digest would only invalidate old views.
+        closed_steps=tuple(sorted(int(item) for item in closed_steps)),
     )

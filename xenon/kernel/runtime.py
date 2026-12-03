@@ -3516,6 +3516,7 @@ class LoopRuntime:
             may_compact=self._compact_arm,
             session_history=self._session_history(spec),
             session_tasks=self._session_tasks(spec),
+            closed_steps=tuple(sorted(self._closed_steps)),
         )
 
     def _session_tasks(self, spec: TaskSpec) -> tuple[Any, ...]:

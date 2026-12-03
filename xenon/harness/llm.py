@@ -52,6 +52,7 @@ from xenon.kernel.view.base import (
     trailing_state_reads,
     turn_context,
 )
+from xenon.kernel.view.progress import progress_lines
 from xenon.utils.git_command import is_read_only_git
 from xenon.utils.llm_client import chat_completion
 from xenon.utils.llm_errors import ResponseTruncatedError
@@ -342,7 +343,7 @@ def render_state(view: ModelView, what: str, arguments: Mapping[str, Any]) -> st
                         "kind": step.kind.value,
                         "targets": list(step.targets),
                         "expects": [item.id for item in step.expects],
-                        "status": getattr(step.status, "value", str(step.status)),
+                        "status": "closed" if int(step.id) in _closed_ids(view) else "open",
                     }
                     for step in view.steps
                 ],
@@ -1707,7 +1708,19 @@ def _tail_context(view: ModelView) -> list[str]:
         text = str(read.get("text") or "")
         if text:
             lines.append("State you asked for:\n" + text)
+    # Pushed, not pulled: `get_state` answers "am I done?" only for a
+    # model that knows to ask.  A measured run asked, read `debt: []`,
+    # and re-ran the same test five more times.  This is the slice that
+    # run needed, kept bounded so it stays a hint and not a transcript.
+    # It rides the tail: the cached prefix does not move.
+    pushed = progress_lines(view)
+    if pushed:
+        lines.append("\n".join(pushed))
     return lines
+
+
+def _closed_ids(view: ModelView) -> frozenset[int]:
+    return frozenset(int(item) for item in (getattr(view, "closed_steps", ()) or ()))
 
 
 def action_or_state(view: ModelView, raw: str) -> Action:
