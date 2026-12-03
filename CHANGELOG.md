@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+### feat(evidence)：第二套 Gate —— 视图一致性，只看账本本身
+
+世界变更用外部证据核（声明 vs 收据 vs git）；视图变更（「忽略某条证据」）核不了世界，
+只能核账本内部。两者的误杀率特性相反：前者受环境噪声影响（`closure` 在「改早于基线」
+时会开可证假指控），后者天然零误杀，但也天然证不了「视图是对的」。
+
+- 新模块 `xenon/kernel/view_consistency.py`：`unknown_target` / `future_target` /
+  `unexpected_target` / `not_idempotent`，确定性、零 LLM；
+- `report["integrity"]["view"]` 与哈希链的 `valid` **分开报**：视图问题不是坏文件，
+  混在一起会把读者引向不存在的原因；
+- `xenon report` 中英渲染各多一行「视图一致性」；MCP `xenon_evidence` 返回整份报告，
+  字段随之出现（**不新增第 6 个工具**）。
+
+现状核对：忽略证据本来就是账本事件（`USER_INPUT kind="correction"` + `target_seq`），
+投影折叠也早就存在——所以这次只补了校验，没有另造一套记录。
+
+263 份真实账本上 0 问题。
+
 ### feat(ledger)：`task_started` 记下产出它的构建
 
 审计本机 260 份账本时，「这个失败还在不在」只能靠文件 mtime 和 `git log` 反推 ——
