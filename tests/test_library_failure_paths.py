@@ -108,3 +108,11 @@ def test_the_age_label_survives_a_stat_failure(cache: Path, monkeypatch) -> None
     monkeypatch.setattr(Path, "stat", lambda self, *a, **k: (_ for _ in ()).throw(OSError("gone")))
 
     assert "0 分钟前" in skills.source_label
+
+
+def test_the_mcp_age_label_survives_a_stat_failure(cache: Path, monkeypatch) -> None:
+    mcp = lib.MCPLibrary()
+    mcp._source = "cache"
+    monkeypatch.setattr(Path, "stat", lambda self, *a, **k: (_ for _ in ()).throw(OSError("gone")))
+
+    assert "0 分钟前" in mcp.source_label
