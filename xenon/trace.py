@@ -79,6 +79,10 @@ def _acquire_lock(path: Path) -> Any:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+b")
+    # `a+b` leaves the position at EOF.  msvcrt.locking() locks from the
+    # *current* position, so two processes would lock different bytes and both
+    # "succeed" — the exact failure the lock exists to prevent.  Seek first.
+    handle.seek(0)
     try:
         if _lock_impl() == "msvcrt":
             import msvcrt
@@ -269,7 +273,14 @@ def _status(raw: str) -> ReceiptStatus:
         return ReceiptStatus.FAILED
 
 
-def _truncate_args(args: Mapping[str, Any], limit: int = 2000) -> dict[str, Any]:
+#: 2000 was too small in practice: every heredoc hit it, and "some command was
+#: cut somewhere" then poisoned the whole session's `changed_but_uncalled` — the
+#: caveat stopped identifying anything. 20k keeps real commands whole while
+#: still bounding the ledger.
+ARGS_LIMIT = 20000
+
+
+def _truncate_args(args: Mapping[str, Any], limit: int = ARGS_LIMIT) -> dict[str, Any]:
     """Keep the record bounded; the adapter is a hot path, not an archive."""
 
     out: dict[str, Any] = {}
@@ -559,7 +570,7 @@ def render_closure(report: ClosureReport) -> str:
             lines.append(f"            …另有 {len(report.changed_but_uncalled) - 10} 个")
     if report.truncated_calls:
         lines.append(
-            f"截断      {report.truncated_calls} 次调用的参数超长被截断；"
+            f"截断      {report.truncated_calls} 次调用的参数超过 {ARGS_LIMIT} 字符，"
             "下列路径可能在被砍掉的部分里，不能断言「没有调用提到」"
         )
         for path in report.possibly_in_truncated_args[:10]:
