@@ -149,6 +149,36 @@ def verify_view_consistency(events) -> list[Problem]:
 
 **成本**：设计半天 + 实现 1–2 天。**先写设计再写码**（这是项目已有纪律）。
 
+### C 的状态（2026-12-03 回填）
+
+动手前先查了现状，**一半已经存在**，所以没有照抄计划：
+
+| 计划项 | 实际 |
+|---|---|
+| C1 新事件 `EVIDENCE_OMITTED` | **不需要**：忽略已经是账本事件——`USER_INPUT` + `kind="correction"` + `target_seq`（`xenon/kernel/steering.py`），只追加不改，正合 §12.1 的约束 |
+| C2 投影折叠 | **已存在**：`SteeringState.consume()` 折叠出 `superseded`，`build_model_view()` 据此标记，模型看到 `"superseded": true`，事件本身不动 |
+| C3 第二套校验 | **新增**：`xenon/kernel/view_consistency.py` |
+| C4 幂等/回放 | 新增测试：同一事件流 replay 两次，投影必须相同 |
+
+`check(events)` 报三类问题，全部只看账本本身：
+
+| code | 含义 |
+|---|---|
+| `unknown_target` | 纠正指向一个不存在的 seq —— 投影会静默丢掉它，后来的人分不清"被忽略"和"没发生" |
+| `future_target` | 纠正指向自己或未来。视图变更按定义只针对已写下的事 |
+| `unexpected_target` | 非 correction 却带 `target_seq`。解析器会拦，但账本是 append-only，不是 only-to-us |
+| `not_idempotent` | 同一事件流 replay 两次投影不同 —— 只有有状态消费者才做得到，而它故意是有状态的 |
+
+接在已有表面上（**不新增第 6 个 MCP 工具**，`check_direction.py` 的 BUDGET 是硬约束）：
+
+- `report["integrity"]["view"] = {valid, problems}` —— 与 `integrity.valid`（哈希链）**分开报**，
+  否则读者会去找一个并不存在的坏文件；
+- `xenon report` 的中文/英文渲染各多一行「视图一致性」；
+- MCP `xenon_evidence` 返回整份 report，字段随之出现。
+
+**误杀率**：在 263 份真实账本上跑一遍，0 问题。这与设计相符——它不看世界，只看账本，
+所以天然零误杀，也天然证明不了"视图是对的"。
+
 ---
 
 ## D. 安全（③ 的落地，先只在文档里写清楚）
