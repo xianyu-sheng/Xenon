@@ -91,6 +91,7 @@ from xenon.ledger.events import (
     receipt_event_payload,
     receipt_from_payload,
 )
+from xenon.ledger.producer import producer_stamp
 from xenon.utils.errors import envelope
 from xenon.utils.redact import mask_sensitive_params, redact_text
 
@@ -579,6 +580,11 @@ class LoopRuntime:
                 # history query filters on it instead of guessing from the
                 # ledger directory, which every project shares.
                 "session_id": spec.session_id,
+                # Who wrote this file.  Without it, "is this failure still
+                # live?" can only be answered by the file's mtime and
+                # ``git log`` — which is how an audit of the local ledgers spent
+                # an hour sorting stale failures from real ones.
+                "producer": producer_stamp(),
             },
         )
         if spec.intent:

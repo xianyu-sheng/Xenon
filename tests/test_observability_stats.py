@@ -575,3 +575,49 @@ def test_the_card_and_prometheus_say_when_a_gate_has_no_opening(tmp_path: Path) 
     assert "没有开门记录" in card
     assert "xenon_gate_wait_unresolved_total 1" in prom
     assert "xenon_gate_wait_ms" not in prom
+
+
+def test_the_card_names_the_build_that_produced_the_ledgers(tmp_path: Path) -> None:
+    """A failure you cannot date is a failure you cannot act on.
+
+    Auditing the local ledgers meant sorting "fixed", "stale" and "real" by
+    file mtime and ``git log`` — four of eleven real failures turned out to be
+    a month old.  The stamp makes that a field.
+    """
+
+    import xenon.observability as obs
+
+    old = _ledger(tmp_path, "mcp-old.jsonl")
+    old.append(
+        EventKind.TASK_STARTED,
+        EventSource.RUNTIME,
+        {"objective": "o", "producer": {"app": "1.0.0", "python": "3.12"}},
+    )
+    new = _ledger(tmp_path, "mcp-new.jsonl")
+    new.append(
+        EventKind.TASK_STARTED,
+        EventSource.RUNTIME,
+        {"objective": "o", "producer": {"app": "1.1.1", "python": "3.12"}},
+    )
+    bare = _ledger(tmp_path, "mcp-bare.jsonl")
+    bare.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+
+    data = obs.aggregate(collect(tmp_path))
+
+    assert data["producers"] == {"1.0.0": 1, "1.1.1": 1, "unlabelled": 1}
+    text = obs.render_stats(data)
+    assert "1.0.0×1" in text and "1.1.1×1" in text
+    assert "另有 1 份未标注版本" in text
+
+
+def test_a_window_without_any_stamp_says_nothing(tmp_path: Path) -> None:
+    """An all-legacy window must not grow a line that reads "unknown" forever."""
+
+    import xenon.observability as obs
+
+    ledger = _ledger(tmp_path, "mcp-legacy.jsonl")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+
+    text = obs.render_stats(obs.aggregate(collect(tmp_path)))
+
+    assert "产出者" not in text

@@ -513,3 +513,25 @@ def test_event_sink_receives_events() -> None:
     runtime.run(_calc_spec(), ScriptedStrategy([Finish("done")]))
     assert sink.events
     assert sink.events[0].kind is EventKind.TASK_STARTED
+
+
+def test_task_started_records_who_produced_the_ledger(tmp_path) -> None:
+    """Provenance, not decoration: an undated failure cannot be triaged.
+
+    Every local ledger carried the same ``schema_version`` and nothing else,
+    so "is this still broken?" had to be answered from file mtimes.
+    """
+
+    from xenon import __version__
+
+    ledger = Ledger.in_memory("task-1")
+    runtime = _runtime(ledger)
+    runtime.run(_calc_spec(), ScriptedStrategy([]))
+
+    started = next(
+        event for event in ledger.read() if event.kind is EventKind.TASK_STARTED
+    )
+    stamp = started.payload["producer"]
+    assert stamp["app"] == __version__
+    assert stamp["platform"]
+    assert stamp["python"].count(".") == 1
