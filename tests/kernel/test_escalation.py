@@ -228,21 +228,38 @@ def test_a_refused_escalation_blocks_with_the_reason(tmp_path) -> None:
     assert "shell" in reasons and "user rejected" in reasons
 
 
-# ── 3. no approver: fail closed, actionable ──────────────────────
+# ── 3. no approver: fail closed, and do not kill the task ───────
 
 
 def test_no_approver_fails_closed_with_an_actionable_reason(tmp_path) -> None:
+    """The call never runs; the task does not die for lack of a channel.
+
+    Blocking here read as "the environment said no" and threw away the steps
+    already taken: 23 of the 24 multi-step runs on the reference machine that
+    never delivered ended on this path, most of them with the work already
+    correct and only `pytest` left.  A refusal is an outcome of *this action*
+    (#423); a missing approver is a property of the environment, not a verdict
+    on the goal.
+    """
+
     ledger = Ledger.in_memory("esc-notty")
     gateway = _Gateway()
     runtime = _shell_runtime(ledger, _read_only(tmp_path), None, gateway)
 
-    result = runtime.run(_spec("esc-notty"), ScriptedStrategy([_escalate("curl x")]))
+    result = runtime.run(
+        _spec("esc-notty"), ScriptedStrategy([_escalate("curl x"), _shell("curl x")])
+    )
 
     assert result.accepted is False
     assert gateway.calls == [], "nothing may execute without an approver"
-    reasons = " ".join(str(item.get("reason")) for item in _decisions(ledger))
-    assert "no interactive terminal" in reasons
-    assert "--permission bypass" in reasons
+    controls = _controls(ledger)
+    refused = [item for item in controls if item.get("decision") == "refuse"]
+    assert refused and refused[0]["cause"] == "needs_approver"
+    assert "no interactive terminal" in str(refused[0]["reason"])
+    assert refused[0]["continued"] is True
+    # The refusal is not the end of the run: the next action is still handled.
+    assert result.phase is not TaskPhase.BLOCKED
+    assert len(_controls(ledger)) >= 2, "the loop kept going after the refusal"
 
 
 # ── 4. hard rules are refused without prompting ──────────────────

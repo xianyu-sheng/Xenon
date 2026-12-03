@@ -840,3 +840,43 @@ def test_auto_edit_asks_before_running_a_command(tmp_path) -> None:
     )
 
     assert decision.kind is PolicyDecisionKind.REQUIRE_APPROVAL
+
+
+def test_a_whole_suite_run_is_a_structured_verify(tmp_path) -> None:
+    """`test` with no test_paths is the documented default, not a command.
+
+    It used to require a path to escape the approval gate, so a run that
+    edited the workspace correctly and then asked to run the suite was refused
+    — measured: refused three times, then the whole turn blocked.
+    """
+
+    policy = PermissionPolicy(
+        mode=PermissionMode.AUTO_EDIT, workspace=str(tmp_path)
+    )
+    for params in ({}, {"test_framework": "pytest"}, {"test_args": ["-x"]}):
+        action = _call(Capability.VERIFY, **params)
+        decision = _decision(policy, action, str(tmp_path))
+        assert decision.kind is PolicyDecisionKind.ALLOW, params
+
+
+def test_a_command_wearing_the_test_tools_name_is_not_structured(tmp_path) -> None:
+    """The exemption is a parameter whitelist, not a tool name.
+
+    ``test`` executes ``test_command`` / ``action`` as an argv vector and
+    ``framework="custom"`` selects it, so those shapes must keep the approval
+    gate even with no ``command`` key.
+    """
+
+    policy = PermissionPolicy(
+        mode=PermissionMode.AUTO_EDIT, workspace=str(tmp_path)
+    )
+    for params in (
+        {"test_command": ["rm", "-rf", "."]},
+        {"action": "pytest"},
+        {"test_framework": "custom"},
+        {"unexpected_key": "x"},
+    ):
+        action = _call(Capability.VERIFY, **params)
+        assert (
+            _decision(policy, action, str(tmp_path)).kind is PolicyDecisionKind.VETO
+        ), params

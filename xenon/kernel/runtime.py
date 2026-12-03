@@ -3106,11 +3106,30 @@ class LoopRuntime:
                 return blocked
 
         if self._approval is None:
-            return _refuse(
+            # "Nobody could be asked" is a property of the environment, not a
+            # verdict on the task.  Blocking here returned ABSTAINED and threw
+            # away every step already taken: on the reference machine 23 of the
+            # 24 multi-step tasks that never delivered had ended on exactly
+            # this line, most of them after the work was already correct and
+            # only `pytest` was left.  It is the same mistake #423 fixed one
+            # branch above -- a refusal is an outcome of *this action*.
+            #
+            # What stays true: the call never runs, and the reason still names
+            # the two ways to grant it.  A human who *did* answer "no" keeps
+            # the hard stop below: that is a decision, not a missing channel.
+            blocked = self._refuse_and_continue(
+                action,
                 "escalation needs an approver: no interactive terminal; "
                 "re-run with --permission bypass or from a TTY",
+                EventSource.GATE,
                 cause="needs_approver",
+                advice=(
+                    " No approver exists in this run, so asking again cannot "
+                    "help. Either use the structured verify (workspace paths, "
+                    "no command) or finish with the gap recorded."
+                ),
             )
+            return blocked
         decision = PolicyDecision(
             kind=PolicyDecisionKind.REQUIRE_APPROVAL,
             reason=f"escalation requested: {action.reason}",
