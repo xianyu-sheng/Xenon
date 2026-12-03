@@ -140,3 +140,16 @@ def test_the_block_does_not_depend_on_the_phase(phase: TaskPhase) -> None:
     other = replace(running, phase=phase)
 
     assert progress_lines(running) == progress_lines(other)
+
+
+def test_an_absurd_head_is_clipped_rather_than_emitted_unbounded() -> None:
+    """The bound is a contract, not an estimate: a caller can pass any max_chars."""
+
+    steps = _steps(3)
+    view = _view(steps=steps, active_step=steps[0], closed_steps=())
+
+    lines = progress_lines(view, max_chars=12)
+
+    assert len(lines) == 1
+    assert len(lines[0]) <= 12
+    assert lines[0].endswith("…")
