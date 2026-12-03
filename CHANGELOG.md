@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### feat(stats)：`gate_wait_ms` —— 等人批准等了多久（#131 P2 收尾）
+
+以前只有「需批准 N 次」，没有「等了多久」。现在 runtime 让开门与放行共享 `gate_id`：
+
+- `POLICY_DECISION(require_approval)` 带 `gate_id`，`USER_APPROVAL` 带同一个；
+- 升级审批（escalation）那条路径没有开门决策，就把 `opened_at` 写在放行事件上；
+- `xenon stats` 输出 `审批等待 p50/p95（N 次可测）`；Prometheus 输出
+  `xenon_gate_wait_ms{quantile}` 与 `xenon_gate_wait_unresolved_total`。
+
+三条不猜：没有开门记录 → 计入 `unresolved`；时钟倒退 → 同样计入，不算负数；
+prometheus 无样本时不出 0。
+
+
 ### feat(stats)：`--format prometheus`（#131 P2 收尾）
 
 `xenon stats --format prometheus` 输出 Prometheus 文本格式，命名冻结在

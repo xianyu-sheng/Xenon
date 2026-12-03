@@ -2840,6 +2840,13 @@ class LoopRuntime:
                         },
                     )
                 continue
+            # One id across "opened" and "resolved", so the wait can be measured
+            # instead of inferred from adjacency (`gate_wait_ms`, #131 §7).
+            gate_id = (
+                f"gate-{uuid.uuid4().hex[:12]}"
+                if decision.kind is PolicyDecisionKind.REQUIRE_APPROVAL
+                else ""
+            )
             self._append(
                 EventKind.POLICY_DECISION,
                 EventSource.GATE,
@@ -2855,6 +2862,7 @@ class LoopRuntime:
                     "ttl_seconds": decision.ttl_seconds,
                     # The code travels with the decision that produced it.
                     "cause": decision.cause or "unknown",
+                    **({"gate_id": gate_id} if gate_id else {}),
                 },
             )
             if decision.kind is PolicyDecisionKind.REQUIRE_APPROVAL:
@@ -2867,6 +2875,7 @@ class LoopRuntime:
                     {
                         "approved": approved,
                         "reason": approval_reason,
+                        "gate_id": gate_id,
                         "scope": list(decision.scope),
                         "tool": (
                             action.intent.capability.value
@@ -3108,6 +3117,9 @@ class LoopRuntime:
             scope=scope,
             ttl_seconds=None,
         )
+        # This path has no opening POLICY_DECISION, so the timestamp travels
+        # with the approval itself; without it the wait would be unmeasurable.
+        opened_at = time.time()
         approved, approval_reason = self._request_approval(view, call, decision)
         self._append(
             EventKind.USER_APPROVAL,
@@ -3118,6 +3130,7 @@ class LoopRuntime:
                 "scope": list(scope),
                 "tool": capability.value,
                 "escalation": True,
+                "opened_at": opened_at,
             },
         )
         if not approved:
