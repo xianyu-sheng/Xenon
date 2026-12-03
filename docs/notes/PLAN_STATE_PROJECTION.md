@@ -77,8 +77,12 @@ system 里追加自己的协议，结果 actor 请求 1280 token、plan/finish/r
 
 - `tests/harness/test_progress_projection.py`：同 view 两次渲染相等；预算耗尽输出
   `steps 12/12`；空 view 不输出；不含哈希/seq。
-- 真实任务对比：同一 objective 跑 before/after，数
-  `step_verified` 同一 step 的重复次数（账本里能直接数）+ `xenon stats` 交付率。
+- ~~真实任务对比：同一 objective 跑 before/after，数重复次数 + 交付率。~~
+  **已做，结论是否定的**：两臂 5/5 交付、步数与 token 无差异；本机 24 个「忙碌但
+  未交付」的任务里 23 个是 `blocked`（权限/审批），不是状态失明。
+  见 `docs/evidence/mcp-dogfood/2026-12-03-progress-ab.md`。
+  所以 A 的价值改成两条，且都不是交付率：修掉 `get_state what="plan"` 的
+  `AttributeError`；代价可测（≤400 字符，缓存命中 0.62→0.61 在噪声内）。
 
 **成本**：一个 PR，半天。
 
