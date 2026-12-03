@@ -333,6 +333,14 @@ def cli() -> None:
         help="closure: workspace root to compare against (default: cwd)",
     )
     parser.add_argument(
+        "--since-seq",
+        dest="since_seq",
+        type=int,
+        default=0,
+        help="closure: only consider events after this seq (a long session's "
+        "older truncation would otherwise make every path 'possibly truncated')",
+    )
+    parser.add_argument(
         "--trace-dir",
         dest="trace_dir",
         default=None,
@@ -1070,6 +1078,7 @@ def _cmd_closure(args: argparse.Namespace) -> int:
         workspace=str(getattr(args, "root", None) or "."),
         base=getattr(args, "base", None),
         directory=getattr(args, "trace_dir", None),
+        since_seq=int(getattr(args, "since_seq", 0) or 0),
     )
     if getattr(args, "json", False):
         print(to_json(report))

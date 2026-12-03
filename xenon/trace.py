@@ -327,12 +327,17 @@ class ClosureReport:
             "changed_but_uncalled": list(self.changed_but_uncalled),
             "called_but_unchanged": list(self.called_but_unchanged),
             "write_capable_calls": self.write_capable_calls,
+            "possibly_in_truncated_args": list(self.possibly_in_truncated_args),
+            "truncated_calls": self.truncated_calls,
             "limits": {
                 "note": (
                     "比较的是「调用记录」与「工作区观测」两条通道。"
                     "调用记录证明发生过，不证明结果正确；"
                     "`changed_but_uncalled` 说明没有调用能解释这次改动，"
                     "但在有写能力的调用（bash 等）时，不能反推是谁写的。"
+                    "历史上有参数被截断的调用时，未匹配的路径会进 "
+                    "`possibly_in_truncated_args`——长会话可用 --since-seq "
+                    "从干净点（例如 recorder 重启后的第一个 seq）开始评估。"
                 ),
             },
         }
@@ -345,6 +350,7 @@ def closure(
     base: str | None = None,
     directory: Path | str | None = None,
     events: Iterable[Any] | None = None,
+    since_seq: int = 0,
 ) -> ClosureReport:
     """Cross-check the call record against what the workspace actually shows."""
 
@@ -372,6 +378,8 @@ def closure(
     truncated_calls = 0
 
     for event in events:
+        if since_seq and int(getattr(event, "seq", 0) or 0) <= since_seq:
+            continue
         kind = getattr(getattr(event, "kind", None), "value", "")
         payload = dict(getattr(event, "payload", None) or {})
         if kind == EventKind.TOOL_STARTED.value:
