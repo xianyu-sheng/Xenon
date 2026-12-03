@@ -674,3 +674,111 @@ def test_note_busy_writes_the_sidecar_it_promises(tmp_path: Path) -> None:
     assert payload["session"] == "s28"
     assert "another window" in payload["reason"]
     rec.close()
+
+
+def test_an_absolute_path_from_the_caller_is_matched_against_git_names(
+    tmp_path: Path,
+) -> None:
+    """Measured false accusation: args carry `D:/repo/x.py`, git says `x.py`."""
+
+    repo = _repo(tmp_path)
+    (repo / "made.txt").write_text("x", encoding="utf-8")
+    rec = TraceRecorder("s30", directory=tmp_path)
+    rec.start("c1", "edit", {"path": str(repo / "made.txt")})
+    rec.end("c1", tool="edit", status="ok")
+
+    report = closure("s30", workspace=repo, directory=tmp_path)
+
+    assert report.called_but_unchanged == ()
+    assert report.consistent is True
+
+
+def test_a_windows_style_absolute_path_is_normalized_too(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "win.txt").write_text("x", encoding="utf-8")
+    rec = TraceRecorder("s31", directory=tmp_path)
+    rec.start("c1", "edit", {"path": str(repo / "win.txt").replace("/", "\\")})
+    rec.end("c1", tool="edit", status="ok")
+
+    report = closure("s31", workspace=repo, directory=tmp_path)
+
+    assert report.called_but_unchanged == ()
+
+
+def test_a_truncated_argument_is_not_read_as_absence_of_a_call(tmp_path: Path) -> None:
+    """A 2000-char cut can hide the path; asserting "nobody mentioned it" lies."""
+
+    repo = _repo(tmp_path)
+    (repo / "hidden.txt").write_text("x", encoding="utf-8")
+    rec = TraceRecorder("s32", directory=tmp_path)
+    rec.start(
+        "c1",
+        "bash",
+        {"command": "python - << 'PY'\n" + "x" * 2100, "command__truncated": 5000},
+    )
+    rec.end("c1", tool="bash", status="ok")
+
+    report = closure("s32", workspace=repo, directory=tmp_path)
+
+    assert report.changed_but_uncalled == ()
+    assert "hidden.txt" in report.possibly_in_truncated_args
+    assert report.truncated_calls == 1
+    assert report.consistent is False
+    assert "截断" in render_closure(report)
+
+
+def test_a_named_path_is_still_explained_even_when_other_args_were_cut(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s33", directory=tmp_path)
+    rec.start(
+        "c1",
+        "bash",
+        {"command": "printf x > named.txt", "command__truncated": 3000},
+    )
+    rec.end("c1", tool="bash", status="ok")
+    (repo / "named.txt").write_text("x", encoding="utf-8")
+
+    report = closure("s33", workspace=repo, directory=tmp_path)
+
+    assert report.possibly_in_truncated_args == ()
+    assert report.changed_but_uncalled == ()
+
+
+def test_normalization_handles_dot_slash_and_unresolvable_paths(tmp_path: Path) -> None:
+    from xenon.trace import _normalize
+
+    workspace = tmp_path
+
+    assert _normalize("./x.py", workspace) == "x.py"
+    # An absolute path outside the workspace cannot be made relative; keep it.
+    outside = tmp_path.parent / "elsewhere.txt"
+    assert _normalize(str(outside), workspace).endswith("elsewhere.txt")
+    assert _normalize("", workspace) == ""
+
+
+def test_a_mentioned_path_is_matched_through_normalization(tmp_path: Path) -> None:
+    from xenon.trace import _mentioned
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    assert _mentioned("x.py", [f"{workspace}/x.py"], workspace) is True
+    # Substring fails ("./x.py" does not contain "./x.py" as a clean path),
+    # normalization carries it.
+    assert _mentioned("./x.py", ["x.py"], workspace) is True
+    assert _mentioned("x.py", ["nothing here"], workspace) is False
+
+
+def test_the_card_elides_more_than_ten_truncated_paths(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s34", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "python x", "command__truncated": 9000})
+    rec.end("c1", tool="bash", status="ok")
+    for index in range(12):
+        (repo / f"hidden{index}.txt").write_text("x", encoding="utf-8")
+
+    card = render_closure(closure("s34", workspace=repo, directory=tmp_path))
+
+    assert "…另有 2 个" in card
