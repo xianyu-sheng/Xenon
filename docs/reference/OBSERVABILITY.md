@@ -223,7 +223,10 @@ P1 实现前需核对当时的 GenAI 语义约定版本，映射表以文档形�
 > 已实现 `--format prometheus`：命名冻结在 `xenon/observability.py::PROMETHEUS_NAMES`，测试逐名比对。
 > **未知即缺省**：成本未知时输出 `xenon_llm_cost_unknown 1` 且不输出估值；
 > 没有样本的序列（如没有耗时回执时的 `xenon_tool_duration_ms`）不输出 0。
-> 仍未实现：跨会话 turn spans、OTLP 导出、`gate_wait_ms`（账本里还没有 gate 开闭时间）。
+> 已实现 `gate_wait_ms`：开门与放行两条事件共享 `gate_id`（runtime 写入），
+> 升级审批那条没有开门决策，就把 `opened_at` 写在放行事件上。
+> 没有开门记录或时钟倒退 → 计入 `unresolved`，**不算出负数或 0**。
+> 仍未实现：跨会话 turn spans、OTLP 导出。
 
 
 | 指标 | 定义 | 来源 |
