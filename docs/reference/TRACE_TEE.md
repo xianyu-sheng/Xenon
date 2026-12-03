@@ -54,8 +54,17 @@ xenon closure <session-id> --root <workspace> [--base <commit>] [--json]
 2. **只有 start 没有 end 是证据**：进程崩了要看得见，`orphans` 会把它列出来。
 3. **`recording_gap` 是一等字段**：fail-open（不阻断原工具）不能悄悄退化成「什么都没记」。
 
-另外两条实现细节：参数超过 2000 字符会截断并记下原长度；账本读取器会静默跳过坏行，
-所以 `closure` 自己数坏行，报 `unreadable`——**看不见的东西必须留在报告里。**
+另外几条实现细节，每一条都是被真实数据打出来的：
+
+- **参数超过 2000 字符会截断**并记下原长度。截断会藏住路径，所以 `closure` 不把它算进
+  「没有调用提到」：这些路径进 `possibly_in_truncated_args`，并报 `truncated_calls`。
+  「没匹配上」和「没读全」是两件事。
+- **路径先归一化再比较**。调用参数里常是绝对路径（`D:/repo/x.py`），git 报的是
+  `x.py`；直接比会**把真改动说成没做**（一次会话里误报 3 条）。
+- **账本读取器会静默跳过坏行**，所以 `closure` 自己数坏行，报 `unreadable`。
+- **同一会话只允许一个 recorder**（会话级排他锁）。两个写者交错会丢行、写半行；
+  输掉的窗口把原因写进 `trace-<session>.gaps.jsonl`，`closure` 并入 `gaps`。
+  `xenon record` 在锁被占时退出码 **3**，适配器见此停止重试。
 
 ## Pi 适配器
 

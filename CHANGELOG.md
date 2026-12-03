@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### fix(trace)：路径归一化 + 截断可识别，`closure` 不再误报
+
+第一次真实收尾暴露了两个**误报**，都属于「把看不见当成看见了」：
+
+- 调用参数是绝对路径（`D:/Xenon/xenon/trace.py`），git 报 `xenon/trace.py`，
+  直接比较把 3 次真实 `edit` 判成 `called_but_unchanged`。现在先按工作区归一化。
+- 命令文本超过 2000 字符被截断，路径落在被砍掉的尾巴里，却被断言「没有调用提到」。
+  现在进 `possibly_in_truncated_args`，并报 `truncated_calls` 与卡片上的「截断」段。
+
+第二条是取舍：**「没匹配上」可以下结论，「没读全」只能报告没读全**。
+
+
 ### fix(trace)：同一会话只允许一个 recorder；输掉的一方留下 sidecar gap
 
 第一次真实收尾（`xenon closure`）就发现 `orphans` 与 `orphan_results` 同时出现。

@@ -299,6 +299,8 @@ class ClosureReport:
     changed_but_uncalled: tuple[str, ...]
     called_but_unchanged: tuple[dict[str, Any], ...]
     write_capable_calls: int
+    possibly_in_truncated_args: tuple[str, ...] = ()
+    truncated_calls: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -356,6 +358,7 @@ def closure(
     gaps: list[dict[str, Any]] = []
     named_text: list[str] = []
     write_capable = 0
+    truncated_calls = 0
 
     for event in events:
         kind = getattr(getattr(event, "kind", None), "value", "")
@@ -366,6 +369,8 @@ def closure(
                 calls[call_id] = dict(payload)
                 args = payload.get("args") or {}
                 named_text.extend(_strings(args))
+                if any(str(key).endswith("__truncated") for key in args):
+                    truncated_calls += 1
         elif kind == EventKind.TOOL_RECEIPT.value:
             receipt = payload.get("receipt") or {}
             call_id = str(receipt.get("call_id") or "")
@@ -382,10 +387,10 @@ def closure(
     changed_known = changed is not None
     changed_tuple = tuple(sorted(changed or ()))
 
-    unexplained: list[str] = []
-    for item in changed_tuple:
-        if not any(item in text for text in named_text):
-            unexplained.append(item)
+    changed_set = {_normalize(item, workspace) for item in changed_tuple}
+    unexplained: list[str] = [
+        item for item in changed_tuple if not _mentioned(item, named_text, workspace)
+    ]
 
     mismatches: list[dict[str, Any]] = []
     for call_id, call in calls.items():
@@ -397,8 +402,18 @@ def closure(
         target = _target_path(call.get("args") or {})
         if not target or not changed_known:
             continue
-        if call_id in finished and not any(target in item for item in changed_tuple):
+        # The adapter records what the model sent (often an absolute path),
+        # while git reports repo-relative names.  Comparing the two verbatim
+        # accused three real edits of not happening; normalize first.
+        normalized = _normalize(target, workspace)
+        if call_id in finished and normalized not in changed_set:
             mismatches.append({"call_id": call_id, "tool": tool, "target": target})
+
+    # A truncated command can hide the path: "no call mentions it" would then be
+    # an assertion about a region nobody read.  Split the bucket instead.
+    possibly_truncated = unexplained if truncated_calls else []
+    if truncated_calls:
+        unexplained = []
 
     orphans = tuple(sorted(set(calls) - finished))
     consistent = (
@@ -407,6 +422,7 @@ def closure(
         and not orphan_results
         and not gaps
         and not unexplained
+        and not possibly_truncated
         and not mismatches
         and not unreadable
     )
@@ -424,6 +440,8 @@ def closure(
         changed_but_uncalled=tuple(unexplained),
         called_but_unchanged=tuple(mismatches),
         write_capable_calls=write_capable,
+        possibly_in_truncated_args=tuple(possibly_truncated),
+        truncated_calls=truncated_calls,
     )
 
 
@@ -471,6 +489,38 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(item)
 
 
+def _normalize(path: str, workspace: str | Path) -> str:
+    """Compare the way git names files, not the way the model typed them.
+
+    Call args carry whatever the caller wrote (`D:/Xenon/xenon/trace.py`), while
+    `changed_since` reports `xenon/trace.py`.  Comparing them verbatim accused
+    three real edits of never happening.
+    """
+
+    raw = str(path or "").replace("\\", "/").strip()
+    if raw.startswith("./"):
+        raw = raw[2:]
+    candidate = Path(raw)
+    try:
+        if candidate.is_absolute():
+            return candidate.resolve(strict=False).relative_to(
+                Path(workspace).resolve()
+            ).as_posix()
+    except (OSError, ValueError):
+        return raw
+    return raw
+
+
+def _mentioned(item: str, named_text: list[str], workspace: str | Path) -> bool:
+    target = _normalize(item, workspace)
+    for text in named_text:
+        if item in text:
+            return True
+        if _normalize(text, workspace) == target:
+            return True
+    return False
+
+
 def _target_path(args: Mapping[str, Any]) -> str:
     for key in ("path", "target", "file_path", "file"):
         value = args.get(key)
@@ -507,6 +557,15 @@ def render_closure(report: ClosureReport) -> str:
             lines.append(f"            {path}")
         if len(report.changed_but_uncalled) > 10:
             lines.append(f"            …另有 {len(report.changed_but_uncalled) - 10} 个")
+    if report.truncated_calls:
+        lines.append(
+            f"截断      {report.truncated_calls} 次调用的参数超长被截断；"
+            "下列路径可能在被砍掉的部分里，不能断言「没有调用提到」"
+        )
+        for path in report.possibly_in_truncated_args[:10]:
+            lines.append(f"            {path}")
+        if len(report.possibly_in_truncated_args) > 10:
+            lines.append(f"            …另有 {len(report.possibly_in_truncated_args) - 10} 个")
     if report.write_capable_calls:
         lines.append(
             f"注意      有 {report.write_capable_calls} 次可写入的调用（bash 等），"
