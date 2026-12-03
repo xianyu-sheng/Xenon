@@ -3222,3 +3222,10 @@ read-before-write 证据链完整）；独立复核 `add(2,3)==5` 等断言全�
 - Q1 续：`ContextManager` 用真实 usage 替代启发式估算（需把 completion_tokens 随
   assistant turn 回填，触及各引擎 `add_message`）。
 - E2 范围内「迷你 ReAct」（无工具步 3 轮）暂缓（独立 M 项，语义待定）。
+
+### docs(trace)：热重载会留洞，写进已知限制
+
+`/reload` 之后记录可能不完整（实测 32 调用 / 32 结果里 3+3 不配对，哈希链本身完好）。
+判据不是 `gaps=0`（洞可能没被上报），而是**孤儿/无来源是否为 0**；长会话用
+`--since-seq` 从干净点评估，要绝对干净就重启进程。
+证据：[`evidence/mcp-dogfood/2026-12-03-hot-reload-gap.md`](docs/evidence/mcp-dogfood/2026-12-03-hot-reload-gap.md)。
