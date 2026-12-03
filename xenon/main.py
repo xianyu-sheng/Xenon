@@ -1074,7 +1074,7 @@ def _cmd_closure(args: argparse.Namespace) -> int:
     if getattr(args, "json", False):
         print(to_json(report))
     else:
-        console.print(render_closure(report))
+        console.print(render_closure(report), soft_wrap=True)
     return 0 if report.consistent else 1
 
 

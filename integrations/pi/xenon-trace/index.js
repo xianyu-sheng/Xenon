@@ -36,7 +36,7 @@ export default function xenonTrace(pi) {
   let buffered = [];
   let dropped = 0;
   let retry = null;
-  let disabled = false;
+  let disabledUntil = 0;
 
   const spawnRecorder = () => {
     const args = ["record", "--session", session];
@@ -50,11 +50,13 @@ export default function xenonTrace(pi) {
       if (code === 3) {
         // Another window owns this session's ledger. Writing from two
         // recorders interleaves lines and breaks the chain, so this adapter
-        // stops instead of fighting for the file; Xenon recorded the reason
-        // in the sidecar gap file.
-        disabled = true;
+        // backs off instead of fighting for the file; Xenon recorded the
+        // reason in the sidecar gap file.  Backoff, not "disabled": a stale
+        // lock from a killed process must not silence the rest of the session.
+        disabledUntil = Date.now() + 60_000;
         buffered = [];
         dropped = 0;
+        scheduleFlush();
       } else if (buffered.length > 0) {
         scheduleFlush();
       }
@@ -63,12 +65,18 @@ export default function xenonTrace(pi) {
     // take the session down with it.
     proc.stdin.on("error", () => {
       child = null;
+      // EPIPE arrives asynchronously after the child died; without this the
+      // next event buffers but nothing ever retries.
+      scheduleFlush();
     });
     return proc;
   };
 
   const flush = () => {
-    if (disabled) return;
+    if (Date.now() < disabledUntil) {
+      scheduleFlush();
+      return;
+    }
     if (retry) {
       clearTimeout(retry);
       retry = null;
@@ -102,7 +110,7 @@ export default function xenonTrace(pi) {
   };
 
   const send = (event) => {
-    if (disabled) return;
+    if (Date.now() < disabledUntil) return;
     if (!child) {
       // Keep the tool path fast: buffer, and let `flush` declare the gap.
       buffered.push(JSON.stringify(event));

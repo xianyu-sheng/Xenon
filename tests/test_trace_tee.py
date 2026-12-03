@@ -167,15 +167,17 @@ def test_a_workspace_without_vcs_says_it_cannot_tell(tmp_path: Path) -> None:
 def test_args_are_bounded_so_one_huge_command_cannot_fill_the_ledger(
     tmp_path: Path,
 ) -> None:
+    from xenon.trace import ARGS_LIMIT
+
     rec = TraceRecorder("s10", directory=tmp_path)
-    rec.start("c1", "bash", {"command": "x" * 5000})
+    rec.start("c1", "bash", {"command": "x" * (ARGS_LIMIT + 1000)})
 
     payload = json.loads(
         (tmp_path / "trace-s10.jsonl").read_text(encoding="utf-8").splitlines()[0]
     )["payload"]
 
-    assert len(payload["args"]["command"]) == 2000
-    assert payload["args"]["command__truncated"] == 5000
+    assert len(payload["args"]["command"]) == ARGS_LIMIT
+    assert payload["args"]["command__truncated"] == ARGS_LIMIT + 1000
 
 
 def test_the_cli_record_and_closure_round_trip(tmp_path: Path, monkeypatch) -> None:
@@ -782,3 +784,23 @@ def test_the_card_elides_more_than_ten_truncated_paths(tmp_path: Path) -> None:
     card = render_closure(closure("s34", workspace=repo, directory=tmp_path))
 
     assert "…另有 2 个" in card
+
+
+def test_the_lock_is_taken_at_offset_zero(tmp_path: Path) -> None:
+    """`a+b` parks the position at EOF; msvcrt locks from the position.
+
+    Two processes would then lock different bytes, both "succeed", and the
+    multi-writer corruption would come back — measured on Windows, invisible on
+    Linux because flock locks the whole file.
+    """
+
+    from xenon.trace import _acquire_lock
+
+    target = tmp_path / "pos.lock"
+    target.write_text("preexisting\n", encoding="utf-8")
+
+    handle = _acquire_lock(target)
+    try:
+        assert handle.tell() == 0
+    finally:
+        handle.close()

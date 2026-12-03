@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+### fix(trace)：锁从偏移 0 开始；单次参数上限 2000 → 20000；失败不放弃
+
+重启后的验收发现配对仍然错。根因不是锁没加，而是**锁在了错误的字节**：
+`a+b` 打开后位置在 EOF，`msvcrt.locking` 从当前位置锁 1 字节，两个进程各锁各的，
+等于没锁。POSIX 的 `flock` 锁整文件，所以在 Linux 上永远测不出来。
+
+- `_acquire_lock` 先 `seek(0)` 再锁；回归测试断言 `tell() == 0`；
+- 参数上限 2000 → **20000**：真实 heredoc 几乎条条超 2000，导致「有截断」变成整个会话的
+  万能免责声明，`changed_but_uncalled` 从此永远为空。上限提高到 20k 后命令基本完整；
+- 适配器：`stdin` 的 EPIPE 也触发重试（子进程被杀后不再永久沉默）；退出码 3 改为
+  60 秒退避而不是永久禁用（遗留锁会自愈）。
+
+证据：[`evidence/mcp-dogfood/2026-12-03-lock-offset.md`](docs/evidence/mcp-dogfood/2026-12-03-lock-offset.md)。
+
+
 ### fix(trace)：路径归一化 + 截断可识别，`closure` 不再误报
 
 第一次真实收尾暴露了两个**误报**，都属于「把看不见当成看见了」：
