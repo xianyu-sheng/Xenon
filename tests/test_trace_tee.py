@@ -744,3 +744,38 @@ def test_a_named_path_is_still_explained_even_when_other_args_were_cut(
 
     assert report.possibly_in_truncated_args == ()
     assert report.changed_but_uncalled == ()
+
+
+def test_normalization_handles_dot_slash_and_unresolvable_paths(tmp_path: Path) -> None:
+    from xenon.trace import _normalize
+
+    workspace = tmp_path
+
+    assert _normalize("./x.py", workspace) == "x.py"
+    # An absolute path outside the workspace cannot be made relative; keep it.
+    outside = tmp_path.parent / "elsewhere.txt"
+    assert _normalize(str(outside), workspace).endswith("elsewhere.txt")
+    assert _normalize("", workspace) == ""
+
+
+def test_a_mentioned_path_is_matched_through_normalization(tmp_path: Path) -> None:
+    from xenon.trace import _mentioned
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    assert _mentioned("x.py", [f"{workspace}/x.py"], workspace) is True
+    assert _mentioned("x.py", ["nothing here"], workspace) is False
+
+
+def test_the_card_elides_more_than_ten_truncated_paths(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s34", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "python x", "command__truncated": 9000})
+    rec.end("c1", tool="bash", status="ok")
+    for index in range(12):
+        (repo / f"hidden{index}.txt").write_text("x", encoding="utf-8")
+
+    card = render_closure(closure("s34", workspace=repo, directory=tmp_path))
+
+    assert "…另有 2 个" in card
