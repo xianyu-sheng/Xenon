@@ -999,3 +999,38 @@ def test_commits_after_says_it_cannot_tell_outside_a_repository(tmp_path: Path) 
     plain.mkdir()
 
     assert GitWorktreeProbe(str(plain)).commits_after(1.0, "a.txt") is None
+
+
+def test_the_adapter_sidecar_record_is_counted_as_a_gap(tmp_path: Path) -> None:
+    """The JS adapter writes this shape when a recorder dies mid-stream (#508).
+
+    Its reason carries the count; `closure` must surface both, because "the
+    adapter lost eleven events" is exactly the kind of hole the report exists
+    to make visible.
+    """
+
+    sidecar = tmp_path / "trace-s-adapter.gaps.jsonl"
+    sidecar.write_text(
+        json.dumps(
+            {
+                "session": "s-adapter",
+                "reason": "recorder exited before writing everything "
+                "(11 event(s) not recorded)",
+                "at": 1.0,
+                "adapter": "pi",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rec = TraceRecorder("s-adapter", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "ls"})
+    rec.end("c1", tool="bash", status="ok")
+    rec.close()
+
+    report = closure("s-adapter", workspace=tmp_path, directory=tmp_path)
+
+    assert len(report.gaps) == 1
+    assert "11 event(s) not recorded" in str(report.gaps[0]["reason"])
+    assert report.consistent is False
+    assert "缺口" in render_closure(report)
