@@ -309,7 +309,14 @@ class ClosureReport:
     changed: tuple[str, ...]
     changed_but_uncalled: tuple[str, ...]
     called_but_unchanged: tuple[dict[str, Any], ...]
-    write_capable_calls: int
+    #: Declared edits with no diff in this window that a commit *after the
+    #: call* explains.  They landed; the baseline simply starts later.
+    landed_before_base: tuple[dict[str, Any], ...] = ()
+    #: Edits under the repository's own ``.git/``: ``git status`` never reports
+    #: its own directory, so a diff cannot confirm or deny them.  Collected
+    #: instead of accused — "invisible" is not "did not happen".
+    unobservable: tuple[dict[str, Any], ...] = ()
+    write_capable_calls: int = 0
     possibly_in_truncated_args: tuple[str, ...] = ()
     truncated_calls: int = 0
 
@@ -326,6 +333,8 @@ class ClosureReport:
             "changed": list(self.changed),
             "changed_but_uncalled": list(self.changed_but_uncalled),
             "called_but_unchanged": list(self.called_but_unchanged),
+            "landed_before_base": list(self.landed_before_base),
+            "unobservable": list(self.unobservable),
             "write_capable_calls": self.write_capable_calls,
             "possibly_in_truncated_args": list(self.possibly_in_truncated_args),
             "truncated_calls": self.truncated_calls,
@@ -385,7 +394,7 @@ def closure(
         if kind == EventKind.TOOL_STARTED.value:
             call_id = str(payload.get("call_id") or "")
             if call_id:
-                calls[call_id] = dict(payload)
+                calls[call_id] = {**payload, "_ts": _event_epoch(event)}
                 args = payload.get("args") or {}
                 named_text.extend(_strings(args))
                 if any(str(key).endswith("__truncated") for key in args):
@@ -412,6 +421,8 @@ def closure(
     ]
 
     mismatches: list[dict[str, Any]] = []
+    landed_before_base: list[dict[str, Any]] = []
+    unobservable: list[dict[str, Any]] = []
     for call_id, call in calls.items():
         tool = str(call.get("tool") or "")
         if tool in {"bash", "shell", "exec", "run"}:
@@ -425,8 +436,35 @@ def closure(
         # while git reports repo-relative names.  Comparing the two verbatim
         # accused three real edits of not happening; normalize first.
         normalized = _normalize(target, workspace)
-        if call_id in finished and normalized not in changed_set:
-            mismatches.append({"call_id": call_id, "tool": tool, "target": target})
+        if call_id not in finished or normalized in changed_set:
+            continue
+        # No diff in this window is not the same as "the edit did not happen".
+        # The change may have been committed before the baseline was taken:
+        # the declaration carries a wall-clock time, git carries commit dates,
+        # and the two were never compared.  Measured on a real session, this
+        # accused ten edits that were already in main (#509).
+        if _under_git_dir(normalized):
+            unobservable.append(
+                {"call_id": call_id, "tool": tool, "target": target}
+            )
+            continue
+        stamp = calls[call_id].get("_ts")
+        landed = (
+            probe.commits_after(float(stamp), normalized)
+            if isinstance(stamp, (int, float))
+            else None
+        )
+        if landed:
+            landed_before_base.append(
+                {
+                    "call_id": call_id,
+                    "tool": tool,
+                    "target": target,
+                    "commit": landed[0][:12],
+                }
+            )
+            continue
+        mismatches.append({"call_id": call_id, "tool": tool, "target": target})
 
     # A truncated command can hide the path: "no call mentions it" would then be
     # an assertion about a region nobody read.  Split the bucket instead.
@@ -458,6 +496,8 @@ def closure(
         changed=changed_tuple,
         changed_but_uncalled=tuple(unexplained),
         called_but_unchanged=tuple(mismatches),
+        landed_before_base=tuple(landed_before_base),
+        unobservable=tuple(unobservable),
         write_capable_calls=write_capable,
         possibly_in_truncated_args=tuple(possibly_truncated),
         truncated_calls=truncated_calls,
@@ -540,6 +580,41 @@ def _mentioned(item: str, named_text: list[str], workspace: str | Path) -> bool:
     return False
 
 
+def _event_epoch(event: Any) -> float | None:
+    """The event's wall-clock time, or None when it cannot be read.
+
+    ``None`` must stay None: an edit with no timestamp cannot be compared with
+    a commit, and guessing "now" would accuse work that merely predates the
+    run.
+    """
+
+    raw = getattr(event, "ts", None)
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    text = str(raw or "")
+    if not text:
+        return None
+    try:
+        from datetime import datetime
+
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _under_git_dir(normalized: str) -> bool:
+    """Is this path inside a repository's own ``.git`` directory?
+
+    ``git status`` and ``git diff`` never report their own directory, so every
+    path under it is unobservable by construction.  Measured: five edits in a
+    real session were written to ``.git/`` scratch files and then accused of
+    "not landing" — the record was right and the probe could not see it.
+    """
+
+    parts = normalized.strip("/").split("/")
+    return ".git" in parts[:-1]
+
+
 def _target_path(args: Mapping[str, Any]) -> str:
     for key in ("path", "target", "file_path", "file"):
         value = args.get(key)
@@ -563,6 +638,22 @@ def render_closure(report: ClosureReport) -> str:
         lines.append(f"无来源   {len(report.orphan_results)} 条结果没有对应的开始")
     if not report.changed_known:
         lines.append("工作区   无法读取改动（不是 git 仓库或无基线）")
+    if report.unobservable:
+        lines.append(
+            f"看不见    {len(report.unobservable)} 条路径在 .git/ 下，git 不报告自己的目录，"
+            "不能断言说改了没变"
+        )
+        for row in report.unobservable[:5]:
+            lines.append(f"            {row['tool']} → {row['target']}")
+    if report.landed_before_base:
+        lines.append(
+            f"已落地    {len(report.landed_before_base)} 条比基线早（有晚于调用的提交，"
+            "不算「说改了没变」）"
+        )
+        for row in report.landed_before_base[:5]:
+            lines.append(
+                f"            {row['tool']} → {row['target']}（{row['commit']}）"
+            )
     if report.called_but_unchanged:
         for row in report.called_but_unchanged:
             lines.append(

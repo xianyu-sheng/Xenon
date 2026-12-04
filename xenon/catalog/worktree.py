@@ -136,6 +136,28 @@ class GitWorktreeProbe:
         }
         return _filtered(sorted(paths | set(uncommitted)))
 
+    def commits_after(self, when: float, path: str = "") -> tuple[str, ...] | None:
+        """Commits touching ``path`` newer than ``when`` (UNIX seconds).
+
+        The caller is asking a temporal question that a diff cannot answer:
+        "this edit is not in ``base..HEAD`` — did it land anyway, before the
+        baseline was taken?"  An empty tuple means "no commit says so", not
+        "cannot tell"; ``None`` says the repository could not be asked.
+
+        ``--since`` filters on *commit* date, which is the right clock here:
+        the declaration carries a wall-clock timestamp and the commit that
+        carried the change out was made at some wall-clock moment.
+        """
+
+        args = ["log", f"--since=@{int(when)}", "--format=%H"]
+        if path:
+            args += ["--", path]
+        result = self._run(*args)
+        if result is None or result.returncode != 0:
+            return None
+        text = result.stdout.decode("utf-8", errors="replace")
+        return tuple(line.strip() for line in text.splitlines() if line.strip())
+
     def commit_before(self, when: float) -> str:
         """Newest commit at or before ``when`` (a UNIX timestamp).
 

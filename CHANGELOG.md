@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### fix(trace)：`closure` 的「说改了没变」改成三档判定，并识别 `.git/` 盲区
+
+`closure --base X` 拿「相对基线的 diff」核对一条没有时间范围的声明，于是
+**「改早于基线」被报成「说改了没变」**：实测 10 条，其中 `xenon/trace.py` 的最后
+改动明明是基线的祖先。
+
+- 新增 `GitWorktreeProbe.commits_after(when, path)`：查「晚于调用时刻的提交」；
+- 声明带 `ts`（读不出就是 None，**不猜「现在」**），与 commit date 比较后分三档：
+  有 diff / 有晚于调用的提交（`landed_before_base`，已落地）/ 都没有（才是指控）；
+- 新增 `unobservable`：`.git/` 下的路径 `git status` 从不报告，属于「看不见」，
+  不能印成「没发生」。
+
+同一会话修后：`说改了没变` 从 10 条降到 0；判定仍是不一致，但剩下的都是真问题
+（未收尾调用是 #508）。
+
+
 ### feat(evidence)：第二套 Gate —— 视图一致性，只看账本本身
 
 世界变更用外部证据核（声明 vs 收据 vs git）；视图变更（「忽略某条证据」）核不了世界，
