@@ -329,25 +329,25 @@ def _iter_records(path: Path) -> Iterator[Mapping[str, Any]]:
             yield record
 
 
-def _iter_tool_uses(path: Path) -> Iterable[Mapping[str, Any]]:
-    """Yield ``tool_use`` blocks from a Claude Code transcript.
-
-    The transcript is JSONL with one event per line and a few event types
-    (queue opacity, attachments, snapshots) that carry no tool calls.  Parsing
-    is line-by-line and forgiving: a truncated final line is normal for a
-    session that is still running, and it must not abort the audit.
-    """
-
+def _claude_tool_blocks(
+    path: Path, role: str, block_type: str
+) -> Iterator[Mapping[str, Any]]:
+    """Select a block kind from the Claude Code event role that emits it."""
     for event in _iter_records(path):
-        if event.get("type") != "assistant":
+        if event.get("type") != role:
             continue
         message = event.get("message")
         content = message.get("content") if isinstance(message, Mapping) else None
         if not isinstance(content, list):
             continue
         for block in content:
-            if isinstance(block, Mapping) and block.get("type") == "tool_use":
+            if isinstance(block, Mapping) and block.get("type") == block_type:
                 yield block
+
+
+def _iter_tool_uses(path: Path) -> Iterable[Mapping[str, Any]]:
+    """Yield assistant tool calls from a Claude Code transcript."""
+    return _claude_tool_blocks(path, "assistant", "tool_use")
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,6 +477,13 @@ def read_claude_code_claims(
 ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
     """Extract what the session *claims* it did.  Claims only, never facts."""
 
+    failed_ids = {
+        call_id
+        for result in _claude_tool_blocks(transcript, "user", "tool_result")
+        if result.get("is_error") is True
+        and isinstance(call_id := result.get("tool_use_id"), str)
+        and call_id.strip()
+    }
     builder = ClaimBuilder(workspace)
     for block in _iter_tool_uses(transcript):
         name = str(block.get("name") or "")
@@ -488,7 +495,13 @@ def read_claude_code_claims(
                 (payload.get(key) for key in _EDIT_KEYS if payload.get(key)), None
             )
             if isinstance(raw, str) and raw.strip():
-                builder.change(raw.strip(), created=name in _CREATE_TOOLS, tool=name)
+                call_id = block.get("id")
+                builder.change(
+                    raw.strip(),
+                    created=name in _CREATE_TOOLS,
+                    tool=name,
+                    failed=isinstance(call_id, str) and call_id in failed_ids,
+                )
             continue
         if name == "Bash":
             command = payload.get("command")
@@ -516,14 +529,12 @@ class ClaimAdapter(Protocol):
         """(claimed changes, claimed commands) — claims only."""
 
 
-def _codex_records(transcript: Path) -> Iterable[Mapping[str, Any]]:
-    """Yield ``response_item`` payloads from a Codex rollout transcript.
+def _codex_records(transcript: Path) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """Yield the envelope type and payload for Codex responses and events.
 
-    The file is JSONL of envelope records (``session_meta``, ``turn_context``,
-    ``response_item``, ``event_msg``).  Only ``response_item`` carries calls;
-    ``event_msg`` repeats some of them as progress notices, and counting both
-    would double every claim.  Parsing is forgiving: a session that is still
-    running has a truncated tail, and that must not abort the audit.
+    Only ``response_item`` records declare calls. A ``patch_apply_end`` event
+    can supply the outcome for a declared call. Skip incomplete final records
+    from sessions that are still running.
     """
 
     with transcript.open("r", encoding="utf-8", errors="replace") as stream:
@@ -535,11 +546,12 @@ def _codex_records(transcript: Path) -> Iterable[Mapping[str, Any]]:
                 event = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(event, Mapping) or event.get("type") != "response_item":
+            if not isinstance(event, Mapping):
                 continue
+            envelope = event.get("type")
             payload = event.get("payload")
-            if isinstance(payload, Mapping):
-                yield payload
+            if envelope in ("response_item", "event_msg") and isinstance(payload, Mapping):
+                yield envelope, payload
 
 
 #: Response-item types Codex writes; presence of any one is a format signal.
@@ -561,6 +573,9 @@ _CODEX_COMMAND_TOOLS = frozenset(
     {"shell_command", "shell", "container.exec", "exec_command"}
 )
 
+# The Codex text formatter puts the exit code on the first line, before tool output.
+_CODEX_NONZERO_EXIT_HEADER = re.compile(r"Exit code: -?0*[1-9][0-9]*[ \t]*(?:\r?\n|$)")
+
 #: Patch markers, in the order Codex writes them inside one ``apply_patch``.
 _PATCH_FILE_RE = re.compile(
     r"^\*\*\* (Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$",
@@ -568,10 +583,8 @@ _PATCH_FILE_RE = re.compile(
 )
 
 
-def _codex_arguments(payload: Mapping[str, Any]) -> Mapping[str, Any]:
-    """``arguments`` is a JSON string for function calls; be forgiving."""
-
-    raw = payload.get("arguments")
+def _codex_object(raw: Any) -> Mapping[str, Any]:
+    """Arguments and structured tool outputs may be JSON-encoded strings."""
     if isinstance(raw, Mapping):
         return raw
     if isinstance(raw, str) and raw.strip():
@@ -581,6 +594,26 @@ def _codex_arguments(payload: Mapping[str, Any]) -> Mapping[str, Any]:
             return {}
         return parsed if isinstance(parsed, Mapping) else {}
     return {}
+
+
+def _codex_result_failed(envelope: str, payload: Mapping[str, Any]) -> bool:
+    kind = payload.get("type")
+    if envelope == "event_msg":
+        return kind == "patch_apply_end" and (
+            payload.get("success") is False or payload.get("status") in ("failed", "declined")
+        )
+    if kind not in ("function_call_output", "custom_tool_call_output"):
+        return False
+    raw = payload.get("output")
+    if isinstance(raw, str) and _CODEX_NONZERO_EXIT_HEADER.match(raw):
+        return True
+    output = _codex_object(raw)
+    for status in (payload, output, output.get("metadata")):
+        if isinstance(status, Mapping):
+            code = status.get("exit_code")
+            if status.get("success") is False or (type(code) is int and code != 0):
+                return True
+    return False
 
 
 def _is_apply_patch(payload: Mapping[str, Any]) -> bool:
@@ -641,14 +674,27 @@ def read_codex_claims(
     claim and is ignored rather than guessed at.
     """
 
+    failed_ids = {
+        call_id
+        for envelope, result in _codex_records(transcript)
+        if isinstance(call_id := result.get("call_id"), str)
+        and call_id.strip()
+        and _codex_result_failed(envelope, result)
+    }
     builder = ClaimBuilder(workspace)
-    for payload in _codex_records(transcript):
+    for envelope, payload in _codex_records(transcript):
+        if envelope != "response_item":
+            continue
         kind = str(payload.get("type") or "")
         name = str(payload.get("name") or "")
 
         if kind in {"custom_tool_call", "function_call"} and _is_apply_patch(payload):
+            call_id = payload.get("call_id")
+            failed = isinstance(call_id, str) and call_id in failed_ids
             for raw, verb in _patch_paths(_patch_text(payload)):
-                builder.change(raw, created=verb == "add", tool="apply_patch")
+                builder.change(
+                    raw, created=verb == "add", tool="apply_patch", failed=failed
+                )
             continue
 
         # ``local_shell_call`` is a command by its record type, whatever it
@@ -658,7 +704,7 @@ def read_codex_claims(
         )
         if not shell_record:
             continue
-        arguments = _codex_arguments(payload)
+        arguments = _codex_object(payload.get("arguments"))
         command = arguments.get("command")
         if isinstance(command, str) and command.strip():
             builder.command(command, tool=name or "shell_command")
