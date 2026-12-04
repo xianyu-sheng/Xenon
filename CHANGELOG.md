@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+### fix(trace)：Pi 适配器丢事件不再静默——用账本自己当回执
+
+真实会话 225 次调用里 51 条只有开始、49 条只有结果，而 Pi 自己的日志证明工具都
+返回了（#508）。受控复现（假 `pi` + 可控的假录制品）定位到三层：
+
+- **三个未定义标识符**（`scheduleFlush` / `sendRaw` / `misses`）：缓冲进去以后再没人来取；
+- **重连时丢弃缓冲**：把 `buffered.length` 报成 missed，然后把缓冲清空——既宣布丢了又真丢了；
+- **`stdin.write` 是异步的**：字节进管道就算成功，录制品随后死掉，回调照常、不抛错、
+  缓冲为空。实测 12 条只落 1 条而适配器毫无察觉。
+
+修法：前两层补定义与顺序；第三层改成**交叉核对**——`sentTotal` 对比账本实际增加的行数，
+差多少就写多少到 sidecar `trace-<session>.gaps.jsonl`（`xenon closure` 已经在读的格式）。
+会话名按 `trace_path` 的规则净化，否则 sidecar 会写到别的目录。
+
+不变量现在成立：**fail-open，但丢了就要说**。新增 `node --test` 套件（6 条，
+含与 Python 命名规则的跨语言契约）与 CI 作业 `pi-tee`。
+
+
 ### fix(trace)：`closure` 的「说改了没变」改成三档判定，并识别 `.git/` 盲区
 
 `closure --base X` 拿「相对基线的 diff」核对一条没有时间范围的声明，于是

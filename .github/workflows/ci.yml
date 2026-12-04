@@ -171,6 +171,25 @@ jobs:
         working-directory: frontend
         run: npm test
 
+  pi-tee:
+    # The Pi adapter is the only thing that records other harnesses' calls
+    # (#496).  Its recovery paths are where the record quietly stops being true,
+    # so they get a suite of their own: a recorder that dies mid-stream must be
+    # *declared* missing, not silently dropped (#508).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Test the Pi tee adapter
+        run: node --test integrations/pi/xenon-trace/test/adapter.test.mjs
+
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 10
