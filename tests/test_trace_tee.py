@@ -955,3 +955,36 @@ def test_an_edit_under_dot_git_is_unobservable_not_an_accusation(tmp_path: Path)
     assert [row["target"] for row in report.unobservable] == [".git/scratch/note.txt"]
     assert "看不见" in render_closure(report)
     assert "说改了没变  write" not in render_closure(report)
+
+
+def test_event_epoch_refuses_to_guess() -> None:
+    """No timestamp means "cannot compare", not "now".
+
+    Guessing "now" would accuse every edit that merely predates the run.
+    """
+
+    from types import SimpleNamespace
+
+    from xenon.trace import _event_epoch
+
+    assert _event_epoch(SimpleNamespace(ts=1700000000.5)) == 1700000000.5
+    assert _event_epoch(SimpleNamespace(ts=None)) is None
+    assert _event_epoch(SimpleNamespace(ts="")) is None
+    assert _event_epoch(SimpleNamespace(ts="not a date")) is None
+    parsed = _event_epoch(SimpleNamespace(ts="2026-12-03T11:38:15.529+00:00"))
+    assert parsed is not None and parsed > 0
+
+
+def test_commits_after_filters_by_path(tmp_path: Path) -> None:
+    """The tier is per path: another file's commit must not excuse this one."""
+
+    from xenon.catalog.worktree import GitWorktreeProbe
+
+    repo = _repo(tmp_path)
+    when = int(time.time()) + 60
+    _committed_edit(repo, "a.txt", when=when)
+
+    probe = GitWorktreeProbe(str(repo))
+
+    assert probe.commits_after(when - 120, "a.txt")
+    assert probe.commits_after(when - 120, "b.txt") == ()
