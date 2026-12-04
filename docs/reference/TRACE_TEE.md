@@ -90,6 +90,23 @@ cp -r integrations/pi/xenon-trace ~/.pi/agent/extensions/   # 全局
 它**只观察、不阻断**：Xenon 不可达时工具照常执行，事件先缓冲，重连后先写一条
 `gap` 再把缓冲补上；会话退出时仍未送出的部分也会记成 gap。热路径上只有一次管道写。
 
+## 丢失必须被数出来（2026-12-03）
+
+真实会话 225 次调用里 51 条只有开始、49 条只有结果，而 Pi 自己的日志证明工具都返回了。
+受控复现（`docs/evidence/mcp-dogfood/2026-12-03-adapter-lost-events.md`）说明：
+**`stdin.write` 是异步的，字节进管道就算「成功」**，录制品随后死掉时回调照常触发、
+不抛错、缓冲为空——适配器这边毫无察觉。
+
+所以适配器现在用账本自己当回执：
+
+```text
+missing = sentTotal - (recordedLines - baselineLines)
+if missing > 0: 写 sidecar trace-<session>.gaps.jsonl
+```
+
+`xenon closure` 已经在读这个 sidecar，所以不需要新通道。报告说的是**数量**，
+不是「哪几行」——这是这套机制能给出的最诚实的粒度。
+
 ## 已知限制：热重载
 
 `/reload` 之后不要相信这一段的完整性。实测（2026-12-03，一段真实任务）：

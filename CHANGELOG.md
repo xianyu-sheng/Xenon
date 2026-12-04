@@ -4,6 +4,139 @@
 
 ## [Unreleased]
 
+### fix(trace)：Pi 适配器丢事件不再静默——用账本自己当回执
+
+真实会话 225 次调用里 51 条只有开始、49 条只有结果，而 Pi 自己的日志证明工具都
+返回了（#508）。受控复现（假 `pi` + 可控的假录制品）定位到三层：
+
+- **三个未定义标识符**（`scheduleFlush` / `sendRaw` / `misses`）：缓冲进去以后再没人来取；
+- **重连时丢弃缓冲**：把 `buffered.length` 报成 missed，然后把缓冲清空——既宣布丢了又真丢了；
+- **`stdin.write` 是异步的**：字节进管道就算成功，录制品随后死掉，回调照常、不抛错、
+  缓冲为空。实测 12 条只落 1 条而适配器毫无察觉。
+
+修法：前两层补定义与顺序；第三层改成**交叉核对**——`sentTotal` 对比账本实际增加的行数，
+差多少就写多少到 sidecar `trace-<session>.gaps.jsonl`（`xenon closure` 已经在读的格式）。
+会话名按 `trace_path` 的规则净化，否则 sidecar 会写到别的目录。
+
+不变量现在成立：**fail-open，但丢了就要说**。新增 `node --test` 套件（6 条，
+含与 Python 命名规则的跨语言契约）与 CI 作业 `pi-tee`。
+
+
+### fix(trace)：`closure` 的「说改了没变」改成三档判定，并识别 `.git/` 盲区
+
+`closure --base X` 拿「相对基线的 diff」核对一条没有时间范围的声明，于是
+**「改早于基线」被报成「说改了没变」**：实测 10 条，其中 `xenon/trace.py` 的最后
+改动明明是基线的祖先。
+
+- 新增 `GitWorktreeProbe.commits_after(when, path)`：查「晚于调用时刻的提交」；
+- 声明带 `ts`（读不出就是 None，**不猜「现在」**），与 commit date 比较后分三档：
+  有 diff / 有晚于调用的提交（`landed_before_base`，已落地）/ 都没有（才是指控）；
+- 新增 `unobservable`：`.git/` 下的路径 `git status` 从不报告，属于「看不见」，
+  不能印成「没发生」。
+
+同一会话修后：`说改了没变` 从 10 条降到 0；判定仍是不一致，但剩下的都是真问题
+（未收尾调用是 #508）。
+
+
+### feat(evidence)：第二套 Gate —— 视图一致性，只看账本本身
+
+世界变更用外部证据核（声明 vs 收据 vs git）；视图变更（「忽略某条证据」）核不了世界，
+只能核账本内部。两者的误杀率特性相反：前者受环境噪声影响（`closure` 在「改早于基线」
+时会开可证假指控），后者天然零误杀，但也天然证不了「视图是对的」。
+
+- 新模块 `xenon/kernel/view_consistency.py`：`unknown_target` / `future_target` /
+  `unexpected_target` / `not_idempotent`，确定性、零 LLM；
+- `report["integrity"]["view"]` 与哈希链的 `valid` **分开报**：视图问题不是坏文件，
+  混在一起会把读者引向不存在的原因；
+- `xenon report` 中英渲染各多一行「视图一致性」；MCP `xenon_evidence` 返回整份报告，
+  字段随之出现（**不新增第 6 个工具**）。
+
+现状核对：忽略证据本来就是账本事件（`USER_INPUT kind="correction"` + `target_seq`），
+投影折叠也早就存在——所以这次只补了校验，没有另造一套记录。
+
+263 份真实账本上 0 问题。
+
+### feat(ledger)：`task_started` 记下产出它的构建
+
+审计本机 260 份账本时，「这个失败还在不在」只能靠文件 mtime 和 `git log` 反推 ——
+`strategy error` 缺细节那个问题早在 #477 就修了，但账本本身没法说明自己是谁写的。
+
+- `ProducerStamp`：`{app, python, platform}`，每任务写一次，不参与任何判定；
+  `platform` 不是装饰：本仓有 Windows 独有缺陷（`msvcrt` 锁、路径分隔符），
+  没有它在账本里是隐形的。
+- `xenon stats` 多一行「产出者」，只在窗口里确有标注过的账本时才打印 ——
+  全遗留窗口不会长出一条永远写 unknown 的行。
+
+顺带纠正一次分母：260 份账本里 226 份是 e2e 夹具。真实工作区 37 份、交付 26 份；
+11 个未交付里 6 个是旧版本或实验产物，`#511` 之后没有可复现的活跃失败模式。
+
+
+### fix(permissions)：没人可问不再是任务失败；`test` 的默认用法可执行
+
+本机 24 个「忙碌但未交付」的任务里 23 个最后状态是 `blocked`，其中多数是
+「文件已改对、只差跑一次测试」时被两条规则拦下：
+
+- **`_request_escalation` 在无审批人时 `_refuse`** —— 把整个任务标成 BLOCKED +
+  ABSTAINED。同一个函数上方 #423 的原则写着「拒绝是这一次动作的结果，不是任务的
+  结果」。改成 `_refuse_and_continue`：调用仍不执行，但循环能换个动作继续；
+  真人明确拒绝仍硬停。
+- **`test` 工具「省略 test_paths 跑全量」被要求非空路径挡住** —— schema 承诺的
+  默认用法在 `auto-edit` 下不可执行。免审批判据改成参数白名单
+  （`test_paths`/`test_args`/`test_framework`/`timeout`），带
+  `command`/`action`/`test_command` 或 `framework=custom` 仍走审批：那些是
+  `test` 工具会原样执行的 argv。
+- 拒绝文案补上替代路径：`verify requires a grant; run the structured `test` tool`。
+
+实测：同一条任务、同样 `--permission auto-edit`、无 bypass，从
+`blocked/abstained` 变为 `finalized evidence=verified`（模型被拒一次后改用 `test {}`）。
+
+
+### feat(loop)：把「我做到哪了」推到每轮 tail（state on demand 的补充）
+
+`build_messages()` 只发固定前缀 + 本轮事件，进度要模型主动 `get_state` 才看得到。
+实测教训就写在 `ModelView.obligations_status` 的注释里：一次运行通过了测试、问了状态、
+读到 `debt: []`，然后又重跑了同一个测试 5 次直到步数预算耗尽。
+
+- 新模块 `xenon/kernel/view/progress.py`：纯函数 `progress_lines(view)`，一行
+  `steps 3/7 closed, active 4 (edit) · obligations 2/4 proven`，第二行只在放得下时
+  列出未证明的目标；
+- 挂到 `_tail_context()` 的末尾：**tail 变了，缓存前缀一个字节没动**；
+- `ModelView.closed_steps`（来自 `step_closed`）+ runtime 接线；不进 view hash，
+  因为同一账本前缀导出的视图必然相同，进 hash 只会让旧视图失效；
+- 顺带修掉 `get_state what="plan"`：它读 `step.status`——`StepContract` 从来没有
+  这个字段，`getattr` 的默认值又是饿求值，于是**任何有步骤的计划都会抛
+  AttributeError**，而这正是唯一不能失败的路径；
+- 三条硬约束各有测试：有界（≤400 字符，放不下整行就丢掉而不是截断）、确定性
+  （同 view 同字节）、空 view 不输出。
+
+
+### refactor(quality)：宽异常守卫改为只数「没有理由的」；ratchet 361 → 155
+
+准备收窄 `frontend/` 时发现 47 条**全都有理由**（面板失败不能拖垮会话），
+真正的问题是守卫的数法：它把「诚实说明」和「悄悄忽略」算成同一类。
+
+- `elsewhere` 与 `core` 同规则：只数没有 `# noqa: BLE001 — why` / `# broad-ok:` 的；
+- `RATCHET` 换成实测的 180，并在注释里说明为什么换口径；
+- 本批收窄 `repl/graceful_restart.py`（json 读取）与 `repl/library.py`
+  （stat/write/json/yaml 共 9 处），并给 16 处 best-effort 路径补上理由；
+- ratchet 180 → **155**。
+
+证据：[`evidence/mcp-dogfood/2026-12-03-broad-except-ratchet.md`](docs/evidence/mcp-dogfood/2026-12-03-broad-except-ratchet.md)。
+
+
+### feat(stats)：`gate_wait_ms` —— 等人批准等了多久（#131 P2 收尾）
+
+以前只有「需批准 N 次」，没有「等了多久」。现在 runtime 让开门与放行共享 `gate_id`：
+
+- `POLICY_DECISION(require_approval)` 带 `gate_id`，`USER_APPROVAL` 带同一个；
+- 升级审批（escalation）那条路径没有开门决策，就把 `opened_at` 写在放行事件上；
+- `xenon stats` 输出 `审批等待 p50/p95（N 次可测）`；Prometheus 输出
+  `xenon_gate_wait_ms{quantile}` 与 `xenon_gate_wait_unresolved_total`。
+
+三条不猜：没有开门记录 → 计入 `unresolved`；时钟倒退 → 同样计入，不算负数；
+prometheus 无样本时不出 0。
+
+
 ### feat(stats)：`--format prometheus`（#131 P2 收尾）
 
 `xenon stats --format prometheus` 输出 Prometheus 文本格式，命名冻结在

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
@@ -843,3 +844,193 @@ def test_since_seq_lets_a_long_session_be_judged_from_a_clean_point(
     assert whole.possibly_in_truncated_args == ("later.txt",)
     assert fresh.changed_but_uncalled == ("later.txt",)
     assert fresh.truncated_calls == 0
+
+
+def _committed_edit(repo: Path, name: str, when: int) -> str:
+    """Commit a file with a fixed author/commit date; return the SHA."""
+
+    path = repo / name
+    path.write_text("changed\n", encoding="utf-8")
+    _git(repo, "add", name)
+    stamp = f"{when} +0000"
+    subprocess.run(
+        ["git", "commit", "-q", "-m", f"edit {name}"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        env={**_env(), "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp},
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _env() -> dict:
+    import os
+
+    return dict(os.environ)
+
+
+def test_an_edit_committed_before_the_base_is_not_an_accusation(tmp_path: Path) -> None:
+    """The false accusation that motivated the third tier (#509).
+
+    `closure --base <commit>` compared "declared" with "diff since base".  An
+    edit that landed *before* the base has no diff in that window, so the tool
+    said "you claimed an edit that did not happen" — ten times on a real
+    session, for edits that were already in main.  The declaration carries a
+    time and git carries commit dates; comparing them separates "did not
+    happen" from "happened earlier".
+    """
+
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s-landed", directory=tmp_path)
+    rec.start("c1", "write", {"path": "a.txt"})
+    rec.end("c1", tool="write", status="ok")
+    rec.close()
+
+    # Committed one minute after the call, then taken as the baseline: the
+    # diff since then is empty by construction.
+    sha = _committed_edit(repo, "a.txt", when=int(time.time()) + 60)
+
+    report = closure("s-landed", workspace=repo, directory=tmp_path, base=sha)
+
+    assert report.called_but_unchanged == ()
+    assert [row["target"] for row in report.landed_before_base] == ["a.txt"]
+    assert report.landed_before_base[0]["commit"] == sha[:12]
+    assert "说改了没变  write" not in render_closure(report)
+    assert "已落地" in render_closure(report)
+
+
+def test_an_edit_with_no_commit_after_it_is_still_an_accusation(tmp_path: Path) -> None:
+    """The other half of the tier: nothing explains it, so it stays accused."""
+
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s-ghost", directory=tmp_path)
+    rec.start("c1", "write", {"path": "ghost.txt"})
+    rec.end("c1", tool="write", status="ok")
+    rec.close()
+
+    report = closure("s-ghost", workspace=repo, directory=tmp_path)
+
+    assert [row["target"] for row in report.called_but_unchanged] == ["ghost.txt"]
+    assert report.landed_before_base == ()
+
+
+def test_landed_before_base_reaches_the_json_report(tmp_path: Path) -> None:
+    """A field the machine reader cannot see is a field the operator lacks."""
+
+    repo = _repo(tmp_path)
+    rec = TraceRecorder("s-json", directory=tmp_path)
+    rec.start("c1", "write", {"path": "a.txt"})
+    rec.end("c1", tool="write", status="ok")
+    rec.close()
+    sha = _committed_edit(repo, "a.txt", when=int(time.time()) + 60)
+
+    data = closure("s-json", workspace=repo, directory=tmp_path, base=sha).to_dict()
+
+    assert data["landed_before_base"][0]["target"] == "a.txt"
+
+
+def test_an_edit_under_dot_git_is_unobservable_not_an_accusation(tmp_path: Path) -> None:
+    """`git status` never reports its own directory.
+
+    Five edits in a real session went to `.git/` scratch files and were then
+    accused of not landing.  The record was right; the probe cannot see that
+    directory by construction, and "invisible" must never be printed as "did
+    not happen".
+    """
+
+    repo = _repo(tmp_path)
+    scratch = repo / ".git" / "scratch"
+    scratch.mkdir()
+    (scratch / "note.txt").write_text("x", encoding="utf-8")
+    rec = TraceRecorder("s-gitdir", directory=tmp_path)
+    rec.start("c1", "write", {"path": ".git/scratch/note.txt"})
+    rec.end("c1", tool="write", status="ok")
+    rec.close()
+
+    report = closure("s-gitdir", workspace=repo, directory=tmp_path)
+
+    assert report.called_but_unchanged == ()
+    assert [row["target"] for row in report.unobservable] == [".git/scratch/note.txt"]
+    assert "看不见" in render_closure(report)
+    assert "说改了没变  write" not in render_closure(report)
+
+
+def test_event_epoch_refuses_to_guess() -> None:
+    """No timestamp means "cannot compare", not "now".
+
+    Guessing "now" would accuse every edit that merely predates the run.
+    """
+
+    from types import SimpleNamespace
+
+    from xenon.trace import _event_epoch
+
+    assert _event_epoch(SimpleNamespace(ts=1700000000.5)) == 1700000000.5
+    assert _event_epoch(SimpleNamespace(ts=None)) is None
+    assert _event_epoch(SimpleNamespace(ts="")) is None
+    assert _event_epoch(SimpleNamespace(ts="not a date")) is None
+    parsed = _event_epoch(SimpleNamespace(ts="2026-12-03T11:38:15.529+00:00"))
+    assert parsed is not None and parsed > 0
+
+
+def test_commits_after_filters_by_path(tmp_path: Path) -> None:
+    """The tier is per path: another file's commit must not excuse this one."""
+
+    from xenon.catalog.worktree import GitWorktreeProbe
+
+    repo = _repo(tmp_path)
+    when = int(time.time()) + 60
+    _committed_edit(repo, "a.txt", when=when)
+
+    probe = GitWorktreeProbe(str(repo))
+
+    assert probe.commits_after(when - 120, "a.txt")
+    assert probe.commits_after(when - 120, "b.txt") == ()
+
+
+def test_commits_after_says_it_cannot_tell_outside_a_repository(tmp_path: Path) -> None:
+    """None is not an empty tuple: "could not ask" must not read as "no commit"."""
+
+    from xenon.catalog.worktree import GitWorktreeProbe
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+
+    assert GitWorktreeProbe(str(plain)).commits_after(1.0, "a.txt") is None
+
+
+def test_the_adapter_sidecar_record_is_counted_as_a_gap(tmp_path: Path) -> None:
+    """The JS adapter writes this shape when a recorder dies mid-stream (#508).
+
+    Its reason carries the count; `closure` must surface both, because "the
+    adapter lost eleven events" is exactly the kind of hole the report exists
+    to make visible.
+    """
+
+    sidecar = tmp_path / "trace-s-adapter.gaps.jsonl"
+    sidecar.write_text(
+        json.dumps(
+            {
+                "session": "s-adapter",
+                "reason": "recorder exited before writing everything "
+                "(11 event(s) not recorded)",
+                "at": 1.0,
+                "adapter": "pi",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rec = TraceRecorder("s-adapter", directory=tmp_path)
+    rec.start("c1", "bash", {"command": "ls"})
+    rec.end("c1", tool="bash", status="ok")
+    rec.close()
+
+    report = closure("s-adapter", workspace=tmp_path, directory=tmp_path)
+
+    assert len(report.gaps) == 1
+    assert "11 event(s) not recorded" in str(report.gaps[0]["reason"])
+    assert report.consistent is False
+    assert "缺口" in render_closure(report)

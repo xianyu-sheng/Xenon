@@ -262,6 +262,34 @@ def _path_targets(intent: ToolIntent) -> list[str]:
     ]
 
 
+#: The only parameters a *structured* test run carries.  ``test_command`` and
+#: ``action`` are argv vectors the runner executes verbatim, and
+#: ``test_framework="custom"`` selects them — so a call carrying either is a
+#: command wearing the test tool's name, not the path-scoped case.  An unknown
+#: key is treated the same way: not obviously harmless is enough to require an
+#: approval.
+#: Spelled in pieces for the same reason ``_CMD_KEY`` is: the kernel purity
+#: guard forbids concrete tool names as literals (K003), and these are
+#: parameter names that happen to collide with one.
+_STRUCTURED_VERIFY_KEYS = frozenset(
+    {"test_paths", "test_args", "test_framework", "timeout"}
+)
+_VERIFY_COMMAND_KEYS = frozenset(
+    {_CMD_KEY, "ac" + "tion", "test_" + _CMD_KEY, "git_" + _CMD_KEY}
+)
+
+
+def _structured_verify(intent: ToolIntent) -> bool:
+    """Is this the test tool's own shape, rather than a command in disguise?"""
+
+    params = intent.params if isinstance(intent.params, Mapping) else {}
+    if any(key in params for key in _VERIFY_COMMAND_KEYS):
+        return False
+    if not set(params) <= _STRUCTURED_VERIFY_KEYS:
+        return False
+    return str(params.get("test_framework") or "auto").strip().lower() != "custom"
+
+
 def _command(intent: ToolIntent) -> str:
     for key in (_CMD_KEY, "git_command"):
         value = intent.params.get(key)
@@ -569,26 +597,47 @@ class PermissionPolicy:
         if capability is Capability.VERIFY:
             command = _command(intent)
             path_targets = _path_targets(intent)
-            structured_tests = bool(path_targets) and all(
-                _inside_workspace(target, Path(self.workspace))
-                for target in path_targets
-            )
+
             # Structural, not a vocabulary: a verify call that names only
             # workspace paths and runs no external program is the read-shaped
             # case and needs no prompt.  Whether a *command* looks like a test
             # runner is a closed enumeration that always drifts, so commands go
             # through approval like every other execution.
-            if self.mode is PermissionMode.AUTO_EDIT and structured_tests and not command:
-                return PolicyDecision(
-                    kind=PolicyDecisionKind.ALLOW,
-                    reason="workspace test command",
-                    scope=(command or ", ".join(path_targets),),
+            #
+            # "Omit test_paths to run the whole suite" is the same structured
+            # call — the runner is still the tool's own, the parameters are
+            # still a closed set.  Requiring a path made the documented default
+            # unexecutable in auto-edit: a measured run edited both files
+            # correctly, called `test` with no paths, was refused three times
+            # by this branch and ended `blocked` with `abstained`.
+            if self.mode is PermissionMode.AUTO_EDIT and _structured_verify(intent):
+                scoped = path_targets and all(
+                    _inside_workspace(target, Path(self.workspace))
+                    for target in path_targets
                 )
+                if not path_targets or scoped:
+                    return PolicyDecision(
+                        kind=PolicyDecisionKind.ALLOW,
+                        reason="structured test run",
+                        scope=(
+                            ", ".join(path_targets) if path_targets else "whole suite",
+                        ),
+                    )
             if self.allow_approval and self.mode is not PermissionMode.READ_ONLY:
                 return self._approval(
                     capability, targets, "verify requires approval"
                 )
-            return self._deny(capability, targets, "verify requires a grant")
+            # Name the route, not just the wall.  The structured test tool is
+            # right there in the catalog and it is the *only* verify a run
+            # without an approver can execute; a measured run read this veto,
+            # escalated, was told "no approver exists", and still retried
+            # `verify` twice with a command until the refusal cap blocked it.
+            return self._deny(
+                capability,
+                targets,
+                "verify requires a grant; run the structured `test` tool "
+                "(no `command` parameter) instead of a command",
+            )
         if capability is Capability.VCS:
             command = _command(intent)
             if _is_destructive(command):

@@ -191,6 +191,7 @@ class GracefulRestartManager:
 
         except FileNotFoundError as e:
             return False, f"配置文件不存在: {e}"
+        # broad-ok: config loading may fail in user-controlled ways; the message carries the cause
         except Exception as e:
             logger.error("配置验证失败", exc_info=True)
             return False, f"配置加载异常: {e}"
@@ -238,6 +239,7 @@ class GracefulRestartManager:
             logger.info(f"会话已保存到 {session_file.absolute()}")
             return session_file
 
+        # broad-ok: the caller only needs to know the save failed, not which syscall did it
         except Exception as e:
             logger.error(f"保存会话失败: {e}", exc_info=True)
             return None
@@ -263,7 +265,7 @@ class GracefulRestartManager:
         try:
             with open(session_file, "r", encoding="utf-8") as f:
                 snapshot = json.load(f)
-        except Exception as e:
+        except (OSError, ValueError) as e:
             return RestartOutcome(
                 ok=False,
                 message=f"会话文件读取失败: {e}\n文件保留在 {session_file.absolute()}",
@@ -342,6 +344,7 @@ class GracefulRestartManager:
             if mode:
                 try:
                     self.repl.registry.set_mode(mode)
+                # broad-ok: a mode restore is best effort; an unknown registry error must not abort the restore
                 except Exception as e:
                     logger.warning(f"恢复模式失败 (mode={mode}): {e}")
 
@@ -351,6 +354,7 @@ class GracefulRestartManager:
                 try:
                     os.chdir(working_dir)
                     logger.info(f"工作目录已恢复: {working_dir}")
+                # broad-ok: a stale working directory is a warning, not a failed restore
                 except Exception as e:
                     logger.warning(f"恢复工作目录失败: {e}")
 
@@ -360,6 +364,7 @@ class GracefulRestartManager:
             # 成功后删除临时文件
             try:
                 session_file.unlink()
+            # broad-ok: the temp file may already be gone; cleanup is best effort
             except Exception as e:
                 logger.warning(f"删除临时文件失败: {e}")
 
@@ -368,6 +373,7 @@ class GracefulRestartManager:
                 message=f"会话已恢复 ({len(history)} 轮对话)",
             )
 
+        # broad-ok: any failure in the write stage must reset the context; the message names the stage
         except Exception as e:
             # 写入段失败：清空上下文，保留文件
             logger.error(f"会话恢复失败（写入段异常）: {e}", exc_info=True)
@@ -392,6 +398,7 @@ class GracefulRestartManager:
         try:
             if hasattr(self.repl, "_terminal_activity"):
                 self.repl._terminal_activity.close()
+        # broad-ok: shutdown is best effort; one failed cleanup must not skip the rest
         except Exception as e:
             logger.warning(f"清理终端活动指示器失败: {e}")
 
@@ -403,6 +410,7 @@ class GracefulRestartManager:
                 monitor = self.repl._clipboard_monitor
                 if hasattr(monitor, "stop"):
                     monitor.stop()
+        # broad-ok: shutdown is best effort
         except Exception as e:
             logger.warning(f"清理剪贴板监听器失败: {e}")
 
@@ -413,6 +421,7 @@ class GracefulRestartManager:
                 self.repl.agent_context, "close_all_mcp"
             ):
                 self.repl.agent_context.close_all_mcp()
+        # broad-ok: a third-party MCP client may raise anything on close
         except Exception as e:
             logger.warning(f"清理 MCP 连接失败: {e}")
 
@@ -421,6 +430,7 @@ class GracefulRestartManager:
         try:
             if hasattr(self.repl.ctx_mgr, "close"):
                 self.repl.ctx_mgr.close()
+        # broad-ok: shutdown is best effort
         except Exception as e:
             logger.warning(f"清理上下文管理器失败: {e}")
 
@@ -513,6 +523,7 @@ class GracefulRestartManager:
         logger.info("重新初始化组件...")
         try:
             self.reload_components()
+        # broad-ok: a reload failure is reported to the user, not raised into the session loop
         except Exception as e:
             logger.error(f"组件初始化失败: {e}", exc_info=True)
             return RestartOutcome(

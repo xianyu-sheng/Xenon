@@ -85,6 +85,7 @@ def aggregate(
 
     read = reader or _default_reader()
     unreadable: list[str] = []
+    producers: dict[str, int] = {}
     turns = {"ledgers": 0, "delivered": 0, "not_delivered": 0, "codes": {}}
     tools: dict[str, dict[str, Any]] = {}
     tool_durations: dict[str, list[float]] = {}
@@ -100,6 +101,9 @@ def aggregate(
         "cost_unknown_models": [],
     }
     gates = {"allow": 0, "veto": 0, "require_approval": 0, "user_denied": 0}
+    gate_opened: dict[str, float] = {}
+    gate_waits: list[float] = []
+    gate_unresolved = 0
 
     for path in window.paths:
         try:
@@ -116,7 +120,15 @@ def aggregate(
         for event in events:
             kind = _kind(event)
             payload = _payload(event)
-            if kind == "finalized":
+            if kind == "task_started":
+                # Which build wrote this ledger.  Without it a failure cannot be
+                # dated, and "is this still broken?" collapses into guessing
+                # from the file's mtime.
+                stamp = payload.get("producer") or {}
+                version = str(stamp.get("app") or "") if isinstance(stamp, dict) else ""
+                key = version or "unlabelled"
+                producers[key] = producers.get(key, 0) + 1
+            elif kind == "finalized":
                 delivered = True
             elif kind == "delivered":
                 if payload.get("accepted") is not None:
@@ -170,9 +182,20 @@ def aggregate(
                 decision = str(payload.get("kind") or "")
                 if decision in gates:
                     gates[decision] += 1
+                gate_id = str(payload.get("gate_id") or "")
+                if gate_id and decision == "require_approval":
+                    gate_opened[gate_id] = _epoch(event)
             elif kind == "user_approval":
                 if payload.get("approved") is False:
                     gates["user_denied"] += 1
+                gate_id = str(payload.get("gate_id") or "")
+                opened = gate_opened.get(gate_id) if gate_id else payload.get("opened_at")
+                resolved = _epoch(event)
+                if isinstance(opened, (int, float)) and resolved is not None and resolved >= opened:
+                    gate_waits.append((resolved - float(opened)) * 1000.0)
+                else:
+                    # No opening record: count it, never assume a wait.
+                    gate_unresolved += 1
 
         if delivered:
             turns["delivered"] += 1
@@ -190,6 +213,7 @@ def aggregate(
             "unreadable": unreadable,
         },
         "turns": turns,
+        "producers": dict(sorted(producers.items())),
         "tools": {
             "calls": tool_calls,
             "failures": tool_failures,
@@ -225,6 +249,12 @@ def aggregate(
             "cost_unknown_models": llm["cost_unknown_models"],
         },
         "gates": gates,
+        "gate_wait": {
+            "p50_ms": _percentile(gate_waits, 50),
+            "p95_ms": _percentile(gate_waits, 95),
+            "samples": len(gate_waits),
+            "unresolved": gate_unresolved,
+        },
     }
 
 
@@ -246,6 +276,20 @@ def _kind(event: Any) -> str:
 def _payload(event: Any) -> dict[str, Any]:
     raw = getattr(event, "payload", None)
     return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _epoch(event: Any) -> float | None:
+    """Event timestamp as a POSIX second, or None when it cannot be parsed."""
+
+    from datetime import datetime
+
+    raw = getattr(event, "ts", None)
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw).timestamp()
+    except ValueError:
+        return None
 
 
 def _run_code(events: Sequence[Any]) -> str:
@@ -296,6 +340,15 @@ def render_stats(data: dict[str, Any]) -> str:
     turns = data["turns"]
     tools = data["tools"]
     llm = data["llm"]
+    producers = data.get("producers") or {}
+    known = {key: value for key, value in producers.items() if key != "unlabelled"}
+    producer_line = ""
+    if known:
+        labelled = " · ".join(f"{key}×{value}" for key, value in known.items())
+        missing = int(producers.get("unlabelled", 0) or 0)
+        producer_line = "产出者    " + labelled + (
+            f"（另有 {missing} 份未标注版本）" if missing else ""
+        )
     lines = [
         f"窗口      {window['directory']} · {window['readable']} 份账本"
         + (f"（{len(window['unreadable'])} 份读不出）" if window["unreadable"] else ""),
@@ -308,6 +361,8 @@ def render_stats(data: dict[str, Any]) -> str:
         f"工具      调用 {tools['calls']} · 失败 {tools['failures']}"
         + (f"（成功率 {tools['success_rate']:.0%}）" if tools["success_rate"] is not None else ""),
     ]
+    if producer_line:
+        lines.append(producer_line)
     duration = tools["duration_ms"]
     if duration["p50"] is not None:
         lines.append(f"工具耗时  p50 {duration['p50']:.0f}ms · p95 {duration['p95']:.0f}ms")
@@ -336,10 +391,20 @@ def render_stats(data: dict[str, Any]) -> str:
     else:
         lines.append(f"成本      ¥{llm['cost']:.4f}")
     gates = data["gates"]
+    wait = data.get("gate_wait") or {}
     lines.append(
         f"权限      放行 {gates['allow']} · 拒绝 {gates['veto']} · "
         f"需批准 {gates['require_approval']} · 用户拒绝 {gates['user_denied']}"
     )
+    if wait.get("p50_ms") is not None:
+        lines.append(
+            f"审批等待  p50 {wait['p50_ms']:.0f}ms · p95 {wait['p95_ms']:.0f}ms"
+            f"（{wait['samples']} 次可测）"
+        )
+    if wait.get("unresolved"):
+        lines.append(
+            f"          另有 {wait['unresolved']} 次批准没有开门记录，未计入分位"
+        )
     return "\n".join(lines)
 
 
@@ -364,6 +429,8 @@ PROMETHEUS_NAMES = (
     "xenon_llm_cost_estimate",
     "xenon_llm_cost_unknown",
     "xenon_gate_decisions_total",
+    "xenon_gate_wait_ms",
+    "xenon_gate_wait_unresolved_total",
 )
 
 
@@ -450,6 +517,16 @@ def render_prometheus(data: dict[str, Any]) -> str:
     lines.append("# TYPE xenon_gate_decisions_total counter")
     for decision, count in sorted(gates.items()):
         lines.append(_line("xenon_gate_decisions_total", count, {"decision": decision}))
+
+    wait = data.get("gate_wait") or {}
+    if wait.get("p50_ms") is not None:
+        lines.append("# TYPE xenon_gate_wait_ms gauge")
+        for name, value in (("0.5", wait["p50_ms"]), ("0.95", wait["p95_ms"])):
+            if value is not None:
+                lines.append(_line("xenon_gate_wait_ms", value, {"quantile": name}))
+    if wait.get("unresolved"):
+        lines.append("# TYPE xenon_gate_wait_unresolved_total counter")
+        lines.append(_line("xenon_gate_wait_unresolved_total", wait["unresolved"]))
     return "\n".join(lines) + "\n"
 
 

@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from xenon.kernel.view_consistency import check as check_view
 from xenon.ledger.store import Ledger
 from xenon.replay import resolve_ledger
 from xenon.utils.redact import redact_text
@@ -323,6 +324,7 @@ def build_report(ledger_path: Path, *, result_path: Path | None = None) -> dict[
         or ""
     )
 
+    view_problems = check_view(events)
     report = {
         "schema": SCHEMA,
         "task": {
@@ -356,6 +358,15 @@ def build_report(ledger_path: Path, *, result_path: Path | None = None) -> dict[
             "events": int(getattr(integrity, "events", len(events)) or 0),
             "last_seq": int(getattr(integrity, "last_seq", 0) or 0),
             "last_hash": str(getattr(integrity, "last_hash", "") or ""),
+            # The second gate.  ``valid`` above asks "was this chain written
+            # in order"; this asks "does the ledger agree with itself".
+            # They are reported separately on purpose: a view problem is
+            # never evidence about the world, and a chain that verifies says
+            # nothing about whether the projection is sane.
+            "view": {
+                "valid": not view_problems,
+                "problems": [item.to_dict() for item in view_problems],
+            },
         },
         "claims": resolved_claims,
         "unknown_calls": unknown_calls,
@@ -549,6 +560,19 @@ def render_comment(report: Mapping[str, Any]) -> str:
         f"- 链完整性：**{integrity.get('valid')}** "
         f"（{integrity.get('events')} 事件，head "
         f"`{str(integrity.get('last_hash', ''))[:12]}…`）",
+        *(
+            [
+                f"- 视图一致性：**{integrity['view'].get('valid')}**"
+                + "".join(
+                    chr(10)
+                    + f"  - `{item.get('code')}` @seq {item.get('seq')}: "
+                    + f"{item.get('detail')}"
+                    for item in (integrity["view"].get("problems") or [])[:5]
+                )
+            ]
+            if isinstance(integrity.get("view"), dict)
+            else []
+        ),
         "",
         "</details>",
         "",
@@ -669,6 +693,19 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         f"- Command: `{report.get('replay', {}).get('command', '')}`",
         f"- Chain valid: **{integrity.get('valid')}** "
         f"({integrity.get('events')} events, head `{str(integrity.get('last_hash', ''))[:12]}…`)",
+        *(
+            [
+                f"- View consistent: **{integrity['view'].get('valid')}**"
+                + "".join(
+                    chr(10)
+                    + f"  - `{item.get('code')}` @seq {item.get('seq')}: "
+                    + f"{item.get('detail')}"
+                    for item in (integrity["view"].get("problems") or [])[:5]
+                )
+            ]
+            if isinstance(integrity.get("view"), dict)
+            else []
+        ),
         "",
         "## Answer",
         "",

@@ -13,9 +13,11 @@ So the rule here is narrow and enforceable:
   `# broad-ok: <reason>` line directly above the `except`.  Both are checked by
   this script; the second one exists because a comment on an *existing* line
   makes the patch-coverage gate treat that line as new code.
-* **everywhere else** — a ratchet.  The count may not grow; it may shrink as
-  handlers get narrowed or annotated.  Boiling the ocean (212 in `repl/`) is how
-  this kind of cleanup dies.
+* **everywhere else** — the same rule, via a ratchet on *unjustified* handlers
+  only.  Counting raw broad catches measured the wrong thing: 181 of the 361
+  were already explained, and an honest `except Exception  # why` was being
+  treated exactly like a silent one.  A broad handler that says why is not the
+  problem; a silent one is.
 
 Run: `python scripts/check_broad_except.py` (also exercised by
 `tests/test_broad_except_guard.py`, so it runs on all three platforms).
@@ -43,10 +45,11 @@ CORE = (
     "observability.py",
 )
 
-#: Everything else: the count at the time this guard was added (373), lowered as
-#: handlers are narrowed.  Lower it whenever you narrow one; never raise it
-#: without a reason in the PR.
-RATCHET = 361
+#: Unjustified broad handlers outside the core.  Was 361 when the guard counted
+#: every handler; after switching to "silent ones only" the measured count is
+#: 180.  Lower it whenever you narrow or explain one; never raise it without a
+#: reason in the PR.
+RATCHET = 155
 
 MARKER = "noqa: BLE001"
 ABOVE = "# broad-ok:"
@@ -94,6 +97,7 @@ def main() -> int:
     unjustified: list[str] = []
     core_total = 0
     other_total = 0
+    other_unjustified = 0
     for path in _iter_files():
         for lineno, text in _broad_handlers(path):
             relative = path.relative_to(ROOT).as_posix()
@@ -104,6 +108,8 @@ def main() -> int:
                     unjustified.append(f"{relative}:{lineno}: {text.strip()}")
             else:
                 other_total += 1
+                if not (MARKER in text or ABOVE in text):
+                    other_unjustified += 1
 
     problems: list[str] = []
     if unjustified:
@@ -113,10 +119,11 @@ def main() -> int:
             + "\n\n  add `# noqa: BLE001 — <why the breadth is correct>` to the "
             "`except` line, or catch something narrower."
         )
-    if other_total > RATCHET:
+    if other_unjustified > RATCHET:
         problems.append(
-            f"broad handlers outside the core grew: {other_total} > {RATCHET}. "
-            "Narrow or annotate one instead of adding another."
+            f"unjustified broad handlers outside the core grew: "
+            f"{other_unjustified} > {RATCHET}. Narrow one, or say why the "
+            "breadth is correct (`# noqa: BLE001 — <why>`)."
         )
 
     if problems:
@@ -124,7 +131,8 @@ def main() -> int:
         return 1
     print(
         f"broad-except guard OK: core {core_total} all justified; "
-        f"elsewhere {other_total}/{RATCHET} (ratchet)"
+        f"elsewhere {other_total - other_unjustified} justified, "
+        f"{other_unjustified}/{RATCHET} silent (ratchet)"
     )
     return 0
 

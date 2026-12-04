@@ -91,6 +91,7 @@ from xenon.ledger.events import (
     receipt_event_payload,
     receipt_from_payload,
 )
+from xenon.ledger.producer import producer_stamp
 from xenon.utils.errors import envelope
 from xenon.utils.redact import mask_sensitive_params, redact_text
 
@@ -579,6 +580,11 @@ class LoopRuntime:
                 # history query filters on it instead of guessing from the
                 # ledger directory, which every project shares.
                 "session_id": spec.session_id,
+                # Who wrote this file.  Without it, "is this failure still
+                # live?" can only be answered by the file's mtime and
+                # ``git log`` — which is how an audit of the local ledgers spent
+                # an hour sorting stale failures from real ones.
+                "producer": producer_stamp(),
             },
         )
         if spec.intent:
@@ -2840,6 +2846,13 @@ class LoopRuntime:
                         },
                     )
                 continue
+            # One id across "opened" and "resolved", so the wait can be measured
+            # instead of inferred from adjacency (`gate_wait_ms`, #131 §7).
+            gate_id = (
+                f"gate-{uuid.uuid4().hex[:12]}"
+                if decision.kind is PolicyDecisionKind.REQUIRE_APPROVAL
+                else ""
+            )
             self._append(
                 EventKind.POLICY_DECISION,
                 EventSource.GATE,
@@ -2855,6 +2868,7 @@ class LoopRuntime:
                     "ttl_seconds": decision.ttl_seconds,
                     # The code travels with the decision that produced it.
                     "cause": decision.cause or "unknown",
+                    **({"gate_id": gate_id} if gate_id else {}),
                 },
             )
             if decision.kind is PolicyDecisionKind.REQUIRE_APPROVAL:
@@ -2867,6 +2881,7 @@ class LoopRuntime:
                     {
                         "approved": approved,
                         "reason": approval_reason,
+                        "gate_id": gate_id,
                         "scope": list(decision.scope),
                         "tool": (
                             action.intent.capability.value
@@ -3097,17 +3112,39 @@ class LoopRuntime:
                 return blocked
 
         if self._approval is None:
-            return _refuse(
+            # "Nobody could be asked" is a property of the environment, not a
+            # verdict on the task.  Blocking here returned ABSTAINED and threw
+            # away every step already taken: on the reference machine 23 of the
+            # 24 multi-step tasks that never delivered had ended on exactly
+            # this line, most of them after the work was already correct and
+            # only `pytest` was left.  It is the same mistake #423 fixed one
+            # branch above -- a refusal is an outcome of *this action*.
+            #
+            # What stays true: the call never runs, and the reason still names
+            # the two ways to grant it.  A human who *did* answer "no" keeps
+            # the hard stop below: that is a decision, not a missing channel.
+            blocked = self._refuse_and_continue(
+                action,
                 "escalation needs an approver: no interactive terminal; "
                 "re-run with --permission bypass or from a TTY",
+                EventSource.GATE,
                 cause="needs_approver",
+                advice=(
+                    " No approver exists in this run, so asking again cannot "
+                    "help. Either use the structured verify (workspace paths, "
+                    "no command) or finish with the gap recorded."
+                ),
             )
+            return blocked
         decision = PolicyDecision(
             kind=PolicyDecisionKind.REQUIRE_APPROVAL,
             reason=f"escalation requested: {action.reason}",
             scope=scope,
             ttl_seconds=None,
         )
+        # This path has no opening POLICY_DECISION, so the timestamp travels
+        # with the approval itself; without it the wait would be unmeasurable.
+        opened_at = time.time()
         approved, approval_reason = self._request_approval(view, call, decision)
         self._append(
             EventKind.USER_APPROVAL,
@@ -3118,6 +3155,7 @@ class LoopRuntime:
                 "scope": list(scope),
                 "tool": capability.value,
                 "escalation": True,
+                "opened_at": opened_at,
             },
         )
         if not approved:
@@ -3503,6 +3541,7 @@ class LoopRuntime:
             may_compact=self._compact_arm,
             session_history=self._session_history(spec),
             session_tasks=self._session_tasks(spec),
+            closed_steps=tuple(sorted(self._closed_steps)),
         )
 
     def _session_tasks(self, spec: TaskSpec) -> tuple[Any, ...]:

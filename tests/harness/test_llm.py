@@ -2385,3 +2385,56 @@ def test_the_plan_protocol_pins_what_no_stray_changes_means() -> None:
     # …and explicitly not the reading the model invented.
     assert "the workspace is" in _PLAN_PROTOCOL
     assert "baseline, not a" in _PLAN_PROTOCOL
+
+
+def test_get_state_plan_reports_closed_steps_instead_of_raising() -> None:
+    """Regression: ``what="plan"`` read ``step.status`` — a field ``StepContract``
+    never had.  The ``getattr`` default was evaluated eagerly, so *any* plan
+    with steps raised AttributeError inside the loop, which is the one place a
+    state read must never fail.  Completion now comes from the view.
+    """
+
+    from dataclasses import replace
+
+    from xenon.harness.llm import action_or_state
+    from xenon.kernel.contracts import StateRead, StepContract, StepKind
+
+    steps = (
+        StepContract(id=1, kind=StepKind.INSPECT),
+        StepContract(id=2, kind=StepKind.EDIT),
+    )
+    view = replace(_reflect_view(), steps=steps, closed_steps=(1,))
+
+    action = action_or_state(view, json.dumps({"action": "get_state", "what": "plan"}))
+
+    assert isinstance(action, StateRead)
+    payload = json.loads(action.text)
+    assert [row["status"] for row in payload["steps"]] == ["closed", "open"]
+
+
+def test_the_turn_pushes_progress_without_moving_the_cached_prefix() -> None:
+    """The block is the point; where it sits is the constraint.
+
+    A per-turn block is only affordable at the tail: the provider prices the
+    request from its first byte, so the system prompt and tool schemas must be
+    byte-identical whether or not there is progress to report.
+    """
+
+    from dataclasses import replace
+
+    from xenon.harness.llm import build_messages
+    from xenon.kernel.contracts import StepContract, StepKind
+
+    steps = (
+        StepContract(id=1, kind=StepKind.INSPECT),
+        StepContract(id=2, kind=StepKind.EDIT),
+    )
+    plain = _reflect_view()
+    working = replace(plain, steps=steps, closed_steps=(1,))
+
+    quiet = build_messages(plain)
+    busy = build_messages(working)
+
+    assert quiet[0] == busy[0]
+    assert "Progress: steps 1/2 closed" not in quiet[-1]["content"]
+    assert "Progress: steps 1/2 closed" in busy[-1]["content"]

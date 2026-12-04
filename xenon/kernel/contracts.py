@@ -1107,6 +1107,17 @@ class ModelView:
     # fuller record on demand.  Like ``session_history`` it is context from
     # outside this task's ledger, so it never enters the view hash.
     session_tasks: tuple[SessionTaskRecord, ...] = ()
+    #: Plan steps the runtime has closed (``step_closed`` in the ledger), in
+    #: ascending id order.  Separate from ``steps`` because ``StepContract`` is
+    #: the plan the model wrote, not its progress: without this the model could
+    #: not answer "which of these did I already do?" from the view, and
+    #: ``get_state what="plan"`` used to reach for a ``status`` attribute that
+    #: never existed (AttributeError on any non-empty plan).
+    #:
+    #: It is derived from the same ledger prefix as the rest of the view, so
+    #: two views at the same watermark cannot differ here; it is therefore not
+    #: in the hash payload, and adding it does not re-hash existing ledgers.
+    closed_steps: tuple[int, ...] = ()
     schema_version: str = SCHEMA_VERSION
 
 
