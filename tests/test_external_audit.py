@@ -596,6 +596,17 @@ CODEX_FIXTURE = Path(__file__).parent / "fixtures" / "codex" / "rollout-sanitize
         ),
         ("custom_tool_call", {"output": "invalid hunk at line 2"}),
         ("custom_tool_call", {"output": "Error: Failed to read file to update absent.py"}),
+        (
+            "custom_tool_call",
+            {
+                "output": (
+                    "The automatic permission approval review did not finish before "
+                    "its deadline. Do not assume the action is unsafe based on the "
+                    "timeout alone. You may retry once, or ask the user for guidance "
+                    "or explicit approval."
+                )
+            },
+        ),
     ],
 )
 def test_codex_drops_all_paths_of_only_the_failed_patch(
@@ -646,6 +657,36 @@ def test_codex_drops_all_paths_of_only_the_failed_patch(
     ]
     assert result.claimed_changes[0].kind is PropositionKind.FILE_CREATED
     assert result.contradicted_paths == ("old.py", "pending.py")
+
+
+def test_codex_keeps_patch_that_only_quotes_the_gate_notice(tmp_path: Path) -> None:
+    """A success whose output merely mentions the approval notice stays a claim."""
+
+    items = [
+        {
+            "type": "custom_tool_call",
+            "name": "apply_patch",
+            "call_id": "quoted",
+            "input": "*** Begin Patch\n*** Add File: ok.py\n+ok\n*** End Patch",
+        },
+        {
+            "type": "custom_tool_call_output",
+            "call_id": "quoted",
+            "output": (
+                "Tool output:\nThe automatic permission approval review did not finish\n"
+                "Exit code: 0"
+            ),
+        },
+    ]
+    transcript = _write_transcript(
+        tmp_path / "rollout.jsonl",
+        [{"type": "response_item", "payload": item} for item in items],
+    )
+
+    result = audit(transcript, workspace=tmp_path, probe=FakeProbe(dirty=("ok.py",)))
+
+    assert [(c.path, c.calls) for c in result.claimed_changes] == [("ok.py", 1)]
+    assert result.contradicted_paths == ()
 
 
 @pytest.mark.parametrize(

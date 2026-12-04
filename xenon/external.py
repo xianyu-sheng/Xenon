@@ -575,9 +575,17 @@ _CODEX_COMMAND_TOOLS = frozenset(
 
 # The Codex text formatter puts the exit code on the first line, before tool output.
 _CODEX_NONZERO_EXIT_HEADER = re.compile(r"Exit code: -?0*[1-9][0-9]*[ \t]*(?:\r?\n|$)")
-# Some rollouts carry only the patch tool's diagnostic in the output string.
+# Some rollouts carry only the patch tool's diagnostic in the output string.  Both
+# patterns below are read with ``re.match``, which anchors at the start of the string;
+# they must never be switched to ``re.search``, or a success that merely quotes one of
+# these lines would be read as a failure.
 _CODEX_PATCH_FAILURE = re.compile(
     r"\s*(?:apply_patch verification failed:|invalid hunk\b|Error: Failed to read\b)"
+)
+# A call stopped by the approval gate never runs, so the patch it carried never landed.
+# The text is a notice, not a guess: it states the review did not finish in time.
+_CODEX_NOT_EXECUTED = re.compile(
+    r"\s*The automatic permission approval review did not finish"
 )
 
 #: Patch markers, in the order Codex writes them inside one ``apply_patch``.
@@ -610,7 +618,9 @@ def _codex_result_failed(envelope: str, payload: Mapping[str, Any]) -> bool:
         return False
     raw = payload.get("output")
     if isinstance(raw, str) and (
-        _CODEX_NONZERO_EXIT_HEADER.match(raw) or _CODEX_PATCH_FAILURE.match(raw)
+        _CODEX_NONZERO_EXIT_HEADER.match(raw)
+        or _CODEX_PATCH_FAILURE.match(raw)
+        or _CODEX_NOT_EXECUTED.match(raw)
     ):
         return True
     output = _codex_object(raw)
