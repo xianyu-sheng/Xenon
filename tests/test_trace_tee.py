@@ -988,3 +988,14 @@ def test_commits_after_filters_by_path(tmp_path: Path) -> None:
 
     assert probe.commits_after(when - 120, "a.txt")
     assert probe.commits_after(when - 120, "b.txt") == ()
+
+
+def test_commits_after_says_it_cannot_tell_outside_a_repository(tmp_path: Path) -> None:
+    """None is not an empty tuple: "could not ask" must not read as "no commit"."""
+
+    from xenon.catalog.worktree import GitWorktreeProbe
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+
+    assert GitWorktreeProbe(str(plain)).commits_after(1.0, "a.txt") is None
