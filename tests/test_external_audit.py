@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from xenon.external import (
     ClaimedChange,
     ExternalAudit,
@@ -136,6 +138,42 @@ def test_a_tool_result_saying_tests_passed_is_not_evidence(tmp_path: Path) -> No
     assert [item.command for item in result.claimed_commands] == ["python -m pytest -q"]
     assert result.evidence_status == "unverified"
     assert to_report(result)["tools"]["tests"] == []
+
+
+def test_claude_drops_only_the_write_or_edit_that_reported_an_error(
+    tmp_path: Path,
+) -> None:
+    results = [
+        {"type": "tool_result", "tool_use_id": "retry", "is_error": False},
+        {"type": "tool_result", "tool_use_id": "edit", "is_error": True},
+        {"type": "tool_result", "tool_use_id": "write", "is_error": True},
+        {"type": "tool_result", "is_error": True},
+        {"type": "tool_result", "tool_use_id": " ", "is_error": True},
+        {"type": "tool_result", "tool_use_id": "legacy", "is_error": "false"},
+    ]
+    transcript = _write_transcript(
+        tmp_path / "claude.jsonl",
+        [
+            _tool_use("Write", {"file_path": "absent.py"}, "write"),
+            _tool_use("Edit", {"file_path": "ok.py"}, "edit"),
+            _tool_use("Write", {"file_path": "ok.py"}, "retry"),
+            _tool_use("Edit", {"file_path": "old.py"}, "legacy"),
+            _tool_use("Write", {"file_path": "pending.py"}, " "),
+            {"type": "user", "message": {"content": results}},
+        ],
+    )
+
+    audit_result = audit(
+        transcript, workspace=tmp_path, probe=FakeProbe(dirty=("ok.py",))
+    )
+
+    assert [(c.path, c.calls) for c in audit_result.claimed_changes] == [
+        ("ok.py", 1),
+        ("old.py", 1),
+        ("pending.py", 1),
+    ]
+    assert audit_result.claimed_changes[0].kind is PropositionKind.FILE_CREATED
+    assert audit_result.contradicted_paths == ("old.py", "pending.py")
 
 
 def test_work_committed_by_the_session_counts_via_the_baseline(tmp_path: Path) -> None:
@@ -541,6 +579,132 @@ def test_the_audit_cli_strict_allows_unverifiable_claims(tmp_path: Path) -> None
 # ── Codex rollouts (#428) ───────────────────────────────────────────
 
 CODEX_FIXTURE = Path(__file__).parent / "fixtures" / "codex" / "rollout-sanitized.jsonl"
+
+
+@pytest.mark.parametrize(
+    ("kind", "failed_result"),
+    [
+        ("function_call", {"output": json.dumps({"exit_code": 1})}),
+        ("custom_tool_call", {"output": {"success": False}}),
+        ("custom_tool_call", {"output": json.dumps({"metadata": {"exit_code": -1}})}),
+        ("function_call", {"success": False, "output": "tool error"}),
+        ("function_call", {"output": "Exit code: 1\nWall time: 0.1 seconds\nOutput:\n"}),
+        ("custom_tool_call", {"output": "Exit code: -9\r\nOutput:\r\n"}),
+        (
+            "custom_tool_call",
+            {"output": "apply_patch verification failed: Failed to find expected lines in ok.py"},
+        ),
+        ("custom_tool_call", {"output": "invalid hunk at line 2"}),
+        ("custom_tool_call", {"output": "Error: Failed to read file to update absent.py"}),
+    ],
+)
+def test_codex_drops_all_paths_of_only_the_failed_patch(
+    tmp_path: Path,
+    kind: str,
+    failed_result: dict,
+) -> None:
+    def patch(call_id: str, body: str) -> dict:
+        text = "*** Begin Patch\n" + body + "\n*** End Patch"
+        args = (
+            {"input": text}
+            if kind == "custom_tool_call"
+            else {"arguments": json.dumps({"input": text})}
+        )
+        return {"type": kind, "name": "apply_patch", "call_id": call_id, **args}
+
+    def output(call_id: str, fields: dict) -> dict:
+        return {"type": kind + "_output", "call_id": call_id, **fields}
+
+    items = [
+        patch(
+            "bad", "*** Update File: ok.py\n@@\n-old\n+new\n*** Add File: absent.py\n+x"
+        ),
+        patch("retry", "*** Add File: ok.py\n+ok"),
+        patch("legacy", "*** Update File: old.py\n@@\n-old\n+new"),
+        patch(" ", "*** Add File: pending.py\n+x"),
+        output("retry", {"output": "Exit code: 0\nOutput:\nExit code: 1"}),
+        output(
+            "legacy",
+            {
+                "output": "Tool output:\napply_patch verification failed: missing context\nExit code: 1"
+            },
+        ),
+        output("bad", failed_result),
+        output(" ", {"output": {"success": False}}),
+    ]
+    transcript = _write_transcript(
+        tmp_path / "rollout.jsonl",
+        [{"type": "response_item", "payload": item} for item in items],
+    )
+
+    result = audit(transcript, workspace=tmp_path, probe=FakeProbe(dirty=("ok.py",)))
+
+    assert [(c.path, c.calls) for c in result.claimed_changes] == [
+        ("ok.py", 1),
+        ("old.py", 1),
+        ("pending.py", 1),
+    ]
+    assert result.claimed_changes[0].kind is PropositionKind.FILE_CREATED
+    assert result.contradicted_paths == ("old.py", "pending.py")
+
+
+@pytest.mark.parametrize(
+    "failure", [{"success": False}, {"status": "failed"}, {"status": "declined"}]
+)
+def test_codex_pairs_patch_end_with_its_call(tmp_path: Path, failure: dict) -> None:
+    def record(envelope: str, kind: str, call_id: str, **fields: object) -> dict:
+        return {
+            "type": envelope,
+            "payload": {"type": kind, "call_id": call_id, **fields},
+        }
+
+    def patch(call_id: str, path: str) -> dict:
+        return record(
+            "response_item",
+            "custom_tool_call",
+            call_id,
+            name="apply_patch",
+            input=f"*** Begin Patch\n*** Add File: {path}\n+ok\n*** End Patch",
+        )
+
+    transcript = _write_transcript(
+        tmp_path / "rollout.jsonl",
+        [
+            patch("bad", "absent.py"),
+            patch("good", "ok.py"),
+            record(
+                "event_msg",
+                "patch_apply_end",
+                "good",
+                success=True,
+                changes={"ok.py": {"type": "add", "content": "ok"}},
+            ),
+            record(
+                "response_item",
+                "custom_tool_call_output",
+                "good",
+                output={"exit_code": 0, "stdout": '{"success": false}'},
+            ),
+            record("event_msg", "patch_apply_end", "bad", **failure),
+            record(
+                "response_item",
+                "custom_tool_call_output",
+                "bad",
+                output="patch did not apply",
+            ),
+            # Other notices and lookalikes in the wrong envelope carry no patch result.
+            record("event_msg", "patch_apply_begin", "good", success=False),
+            record("response_item", "patch_apply_end", "good", success=False),
+            record("event_msg", "custom_tool_call_output", "good", success=False),
+        ],
+    )
+
+    result = audit(transcript, workspace=tmp_path, probe=FakeProbe(dirty=("ok.py",)))
+
+    assert [(claim.path, claim.calls) for claim in result.claimed_changes] == [
+        ("ok.py", 1)
+    ]
+    assert result.evidence_status == "verified"
 
 
 def test_codex_adapter_reads_files_and_commands(tmp_path: Path) -> None:
