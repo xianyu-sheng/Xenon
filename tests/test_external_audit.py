@@ -590,6 +590,12 @@ CODEX_FIXTURE = Path(__file__).parent / "fixtures" / "codex" / "rollout-sanitize
         ("function_call", {"success": False, "output": "tool error"}),
         ("function_call", {"output": "Exit code: 1\nWall time: 0.1 seconds\nOutput:\n"}),
         ("custom_tool_call", {"output": "Exit code: -9\r\nOutput:\r\n"}),
+        (
+            "custom_tool_call",
+            {"output": "apply_patch verification failed: Failed to find expected lines in ok.py"},
+        ),
+        ("custom_tool_call", {"output": "invalid hunk at line 2"}),
+        ("custom_tool_call", {"output": "Error: Failed to read file to update absent.py"}),
     ],
 )
 def test_codex_drops_all_paths_of_only_the_failed_patch(
@@ -620,7 +626,7 @@ def test_codex_drops_all_paths_of_only_the_failed_patch(
         output(
             "legacy",
             {
-                "output": "apply_patch verification failed: missing context\nExit code: 1"
+                "output": "Tool output:\napply_patch verification failed: missing context\nExit code: 1"
             },
         ),
         output("bad", failed_result),

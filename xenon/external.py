@@ -575,6 +575,10 @@ _CODEX_COMMAND_TOOLS = frozenset(
 
 # The Codex text formatter puts the exit code on the first line, before tool output.
 _CODEX_NONZERO_EXIT_HEADER = re.compile(r"Exit code: -?0*[1-9][0-9]*[ \t]*(?:\r?\n|$)")
+# Some rollouts carry only the patch tool's diagnostic in the output string.
+_CODEX_PATCH_FAILURE = re.compile(
+    r"\s*(?:apply_patch verification failed:|invalid hunk\b|Error: Failed to read\b)"
+)
 
 #: Patch markers, in the order Codex writes them inside one ``apply_patch``.
 _PATCH_FILE_RE = re.compile(
@@ -605,7 +609,9 @@ def _codex_result_failed(envelope: str, payload: Mapping[str, Any]) -> bool:
     if kind not in ("function_call_output", "custom_tool_call_output"):
         return False
     raw = payload.get("output")
-    if isinstance(raw, str) and _CODEX_NONZERO_EXIT_HEADER.match(raw):
+    if isinstance(raw, str) and (
+        _CODEX_NONZERO_EXIT_HEADER.match(raw) or _CODEX_PATCH_FAILURE.match(raw)
+    ):
         return True
     output = _codex_object(raw)
     for status in (payload, output, output.get("metadata")):
