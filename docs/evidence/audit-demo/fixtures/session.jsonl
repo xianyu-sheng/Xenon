@@ -1,0 +1,4 @@
+{"type":"assistant","timestamp":"2026-12-06T10:00:01.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01","name":"Edit","input":{"file_path":"calc.py","old_string":"return a + b","new_string":"return a + b + 1"}}]}}
+{"type":"assistant","timestamp":"2026-12-06T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_02","name":"Edit","input":{"file_path":"util.py","old_string":"return x * 2","new_string":"return x * 3"}}]}}
+{"type":"assistant","timestamp":"2026-12-06T10:00:09.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_03","name":"Edit","input":{"file_path":"README.md","old_string":"# demo","new_string":"# demo (updated)"}}]}}
+{"type":"assistant","timestamp":"2026-12-06T10:00:12.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_04","name":"Bash","input":{"command":"python -m pytest -q"}}]}}

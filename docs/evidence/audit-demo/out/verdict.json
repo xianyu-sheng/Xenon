@@ -1,0 +1,104 @@
+{
+  "answer": "",
+  "claims": [
+    {
+      "fact_ids": [],
+      "id": "claim-1",
+      "kind": "file_changed",
+      "reason": "工作区确有改动（calc.py）",
+      "status": "bound",
+      "target": "calc.py"
+    },
+    {
+      "fact_ids": [],
+      "id": "claim-2",
+      "kind": "file_changed",
+      "reason": "日志声称改过，工作区没有对应改动",
+      "status": "contradicted",
+      "target": "README.md"
+    },
+    {
+      "fact_ids": [],
+      "id": "claim-3",
+      "kind": "file_changed",
+      "reason": "工作区确有改动（util.py）",
+      "status": "bound",
+      "target": "util.py"
+    }
+  ],
+  "contradictions": [
+    {
+      "claim": {
+        "fact_ids": [],
+        "id": "claim-2",
+        "kind": "file_changed",
+        "reason": "日志声称改过，工作区没有对应改动",
+        "status": "contradicted",
+        "target": "README.md"
+      },
+      "detail": "日志声称改过，工作区没有对应改动",
+      "kind": "claim_not_bound"
+    }
+  ],
+  "delivery": {
+    "hash_mismatches": [],
+    "out_of_scope_paths": [],
+    "receipt_paths": [
+      "calc.py",
+      "util.py"
+    ],
+    "unverified_paths": [
+      "README.md"
+    ],
+    "verified_paths": [
+      "calc.py",
+      "util.py"
+    ]
+  },
+  "gaps": [],
+  "integrity": {
+    "events": 0,
+    "last_hash": "",
+    "last_seq": 0,
+    "reason": "",
+    "valid": true
+  },
+  "limits": {
+    "declared_workspace": null,
+    "note": "外部 agent 的日志只提供声明；事实来自 Xenon 自己观测的工作区。「工作区确有改动」证明改动落到了磁盘，不证明改动是否正确。",
+    "workspace_mismatch": false
+  },
+  "notes": [],
+  "out_of_scope": [],
+  "replay": {
+    "command": "xenon audit-external session --base 306b779c6560",
+    "ledger": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\xenon-audit-demo-zlf2vhia\\ws"
+  },
+  "schema": "xenon.external_audit/v0",
+  "status": {
+    "accepted": true,
+    "answer_verified": false,
+    "commit": "306b779c65608d64e1be80fd6ec2dce4d1b0ced0",
+    "delivered": true,
+    "evidence_status": "contradicted",
+    "phase": "audited"
+  },
+  "task": {
+    "constraints": [],
+    "id": "session",
+    "mode": "external",
+    "model": "",
+    "objective": "",
+    "obligations": [],
+    "workspace": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\xenon-audit-demo-zlf2vhia\\ws"
+  },
+  "tools": {
+    "by_tool": {
+      "Bash": 1
+    },
+    "calls": 1,
+    "failures": 0,
+    "tests": []
+  },
+  "verdicts": []
+}
