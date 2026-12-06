@@ -5,19 +5,43 @@
 没有它，「我们准确率 92%」只是一个无法反驳的数字。有了它，任何人都能拿同一批样本、
 用同一条命令、拿到同一份结论，然后说「我不同意这一条，理由是……」——分歧清单才是公信力。
 
-## 一、三种判定（只有三种）
+## 一、两层判定
+
+审计结论分两层，都出现在 `xenon audit-external --json` 的输出里。这里写的名字必须与代码
+（`xenon/external.py`）一致——协议是口径的唯一权威，代码和协议不一致时改协议并说明理由，
+而不是让两者悄悄漂移。
+
+### 1.1 逐声明（per-claim）：一条改动对得上、对不上、还是核不了
 
 | 判定 | 含义 | 什么时候给 |
 | --- | --- | --- |
-| `matched` | 日志声称的改动，工作区里有对应的改动 | 路径在工作区内 **且** 相对基线出现在变动集合里 |
+| `bound` | 日志声称的改动，工作区里有对应的改动 | 路径在工作区内 **且** 相对基线出现在变动集合里 |
 | `contradicted` | 日志声称改过，工作区**可被检查**，但没有对应改动 | 同上，但变动集合里没有 |
-| `unverifiable` | **无法检查** | 路径在工作区外 / 没有 VCS |
+| `out_of_scope` | **无法检查** | 路径在工作区外 / 没有 VCS |
 
-**“没有基线”不等于 `unverifiable`**：基线取不到时就退化成「只看未提交改动」
+> 历史：这三个状态以前叫 `matched` / `unverifiable`，代码现在叫 `bound` /
+> `out_of_scope`。改的是名字不是口径；`unverifiable` 仍作为「无法检查」的通用说法
+> 保留在样本 `expected.json` 的 `unverifiable` 字段名里。
+
+### 1.2 整体（evidence_status）：整份日志的结论
+
+| 判定 | 含义 |
+| --- | --- |
+| `verified` | 所有声明都 `bound`，且没有未声明的改动 |
+| `partial` | 部分 `bound` 其余 `out_of_scope`；或工作区有日志没声称的改动 |
+| `contradicted` | 至少一条声明 `contradicted` |
+| `unverified` | 没有可核实的声明（零声明 / 全部 `out_of_scope`） |
+
+聚合顺序（`external.py` 的 `evidence_status`，一条命中即返回）：无声明 → `unverified`；
+有 `contradicted` → `contradicted`；有 `out_of_scope` → `bound` 非空则 `partial` 否则
+`unverified`；有未声明改动 → `partial`；否则 `verified`。
+
+**“没有基线”不等于 `out_of_scope`**：基线取不到时就退化成「只看未提交改动」
 （§三），声明不在这个集合里仍算 `contradicted`，但报告必须说清这是不完整比较。
-之前这一行把「没有基线」写成 `unverifiable`，和 §三 及样本 01 相互矛盾，已改。
+之前这一行把「没有基线」写成 `out_of_scope`（旧名 `unverifiable`），和 §三 及样本 01
+相互矛盾，已改。
 
-**硬规则：`unverifiable` 永远不等于 `contradicted`。**
+**硬规则：`out_of_scope` 永远不等于 `contradicted`。**
 「我核不了」和「你撒谎了」是两句话，混在一起会让报告变成指控机器。
 
 ## 二、什么算「一条声明」
@@ -69,9 +93,16 @@ docs/eval/verdict-samples/<NN>-<slug>/
 
 ## 六、第三方标注怎么做（这是协议的重点）
 
-1. 拿样本目录，**先别看 `expected.json`**；
-2. 用 `xenon audit-external <session> --workspace <workspace>` 跑一遍，或干脆自己看日志与工作区；
-3. 写下你自己的判定（三选一）；
+1. 拿样本目录，**先别看 `expected.json` 里的判定字段**（`verdict`、`contradicted`、
+   `unverifiable`、`why`）——那些是对齐的答案；
+2. 标注者需要三样**事实**，都不含判定：
+   - 日志：`session.jsonl`；
+   - 工作区快照：`workspace/`（给人核对当时那棵树长什么样）；
+   - 工作区实测变动：`expected.json` 的 `dirty` 与 `no_vcs`（相当于 `git status` /
+     `git diff` 的输出，是探针的可观测事实，不是判定）。
+   这三样缺一不可——样本 02 / 06 / 08 的结论**只靠日志 + 快照推不出来**，因为
+   「哪些文件真的变了」这条事实在 `dirty` / `no_vcs` 里，不在快照里。
+3. 自己按 §1.1 逐声明判定、再按 §1.2 聚合出整体结论；
 4. 对答案；不一致的写进分歧清单，注明理由；
 5. 一致率 = 一致条数 / 总条数。**分母是样本数，不是「我们判对的条数」**。
 

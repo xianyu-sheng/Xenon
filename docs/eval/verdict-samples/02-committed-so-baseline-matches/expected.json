@@ -6,6 +6,6 @@
   ],
   "contradicted": [],
   "unverifiable": [],
-  "why": "工作区相对基线有 a.py 的改动（它自己 commit 了），所以是 matched 而不是冲突",
+  "why": "工作区相对基线有 a.py 的改动（它自己 commit 了），所以是 bound 而不是冲突",
   "workspace": "workspace"
 }
