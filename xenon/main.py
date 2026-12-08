@@ -430,6 +430,7 @@ def cli() -> None:
     )
     parser.add_argument(
         "--resume",
+        "--re",  # Preserve the old abbreviation alongside --redact.
         nargs="?",
         const="list",
         default=None,
@@ -879,7 +880,8 @@ def _cmd_audit_external(target: str, args: argparse.Namespace) -> int:
         agent=getattr(args, "agent", None) or "",
     )
     if getattr(args, "redact", False):
-        result = redact_paths(result, home=Path.home())
+        home = Path.home()
+        result = redact_paths(result, home=home, resolved_home=Path(os.path.realpath(home)))
     report = to_report(result)
 
     if getattr(args, "json", False):

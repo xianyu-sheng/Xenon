@@ -74,6 +74,8 @@ class ClaimedChange:
     #: that location no matter which directory the session ran in — a relative
     #: path is only meaningful beside the session's own `cwd`.
     absolute: bool = False
+    #: Set when the adapter maps a native absolute path into the workspace.
+    _mapped_to_workspace: bool = field(default=False, repr=False, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +146,7 @@ class ExternalAudit:
     declared_workspace: str = ""
     notes: list[str] = field(default_factory=list)
     _path_links: _ReportPathLinks | None = field(default=None, repr=False, compare=False)
+    _worktree_paths_are_relative: bool = field(default=False, repr=False, compare=False)
 
     @property
     def verified_paths(self) -> tuple[str, ...]:
@@ -432,6 +435,8 @@ class ClaimBuilder:
         entry["tools"].add(tool)
         entry["calls"] += 1
         entry["absolute"] = entry.get("absolute", False) or anchored
+        if relative == entry["path"] and relative != raw and Path(raw).is_absolute():
+            entry["mapped_to_workspace"] = True
         if not created:
             entry["kind"] = PropositionKind.FILE_CHANGED
 
@@ -451,6 +456,7 @@ class ClaimBuilder:
                 tools=tuple(sorted(entry["tools"])),
                 calls=entry["calls"],
                 absolute=entry.get("absolute", False),
+                _mapped_to_workspace=entry.get("mapped_to_workspace", False),
             )
             for entry in sorted(
                 self._changes.values(), key=lambda item: _normalized(item["path"])
@@ -1296,6 +1302,8 @@ def compare_claims(
     changed = tuple(getattr(changed, "dirty_paths", changed))
     dirty = {_normalized(path): path for path in changed}
     result.dirty_paths = tuple(changed)
+    # Git status and diff report paths within the repository.
+    result._worktree_paths_are_relative = True
     result.head = _head_of(probe)
     if unrecognised:
         # The worktree facts are real, but nothing can be compared against
@@ -1460,9 +1468,21 @@ def _report_path_links(result: ExternalAudit) -> _ReportPathLinks:
     )
 
 
-def redact_paths(result: ExternalAudit, *, home: Path) -> ExternalAudit:
+def redact_paths(
+    result: ExternalAudit, *, home: Path, resolved_home: Path | None = None
+) -> ExternalAudit:
     """Make a display copy with absolute paths folded or hashed."""
-    home_text = str(home)
+    home_roots = (str(home),)
+    if resolved_home is not None and resolved_home != home:
+        home_roots += (str(resolved_home),)
+
+    workspace_files = {
+        claim.path for claim in result.claimed_changes if claim._mapped_to_workspace
+    }
+    if result._worktree_paths_are_relative:
+        workspace_files.update(
+            path for path in result.dirty_paths if not Path(path).is_absolute()
+        )
 
     @cache
     def display(path: str) -> str:
@@ -1474,12 +1494,18 @@ def redact_paths(result: ExternalAudit, *, home: Path) -> ExternalAudit:
             candidate = PurePosixPath(posixpath.normpath(path))
             if not candidate.is_absolute():
                 return path
-        try:
-            relative = candidate.relative_to(home_text)
-        except ValueError:
-            digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:8]
-            return f"‹outside:{digest}›"
-        return f"~/{relative.as_posix()}" if relative.parts else "~"
+        for home_root in home_roots:
+            try:
+                relative = candidate.relative_to(home_root)
+            except ValueError:
+                continue
+            return f"~/{relative.as_posix()}" if relative.parts else "~"
+        digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:8]
+        return f"‹outside:{digest}›"
+
+    def display_file(path: str) -> str:
+        # A known repository path can look like a Windows absolute path on POSIX.
+        return path if path in workspace_files else display(path)
 
     workspace = display(result.workspace)
     declared = display(result.declared_workspace)
@@ -1492,7 +1518,7 @@ def redact_paths(result: ExternalAudit, *, home: Path) -> ExternalAudit:
         for template in (_ALL_RELATIVE_MISMATCH, _RELATIVE_MISMATCH)
     }
     detail_replacements.update(
-        (_CHANGED_PATH_DETAIL.format(path), _CHANGED_PATH_DETAIL.format(display(path)))
+        (_CHANGED_PATH_DETAIL.format(path), _CHANGED_PATH_DETAIL.format(display_file(path)))
         for path in result.dirty_paths
     )
 
@@ -1501,20 +1527,20 @@ def redact_paths(result: ExternalAudit, *, home: Path) -> ExternalAudit:
         workspace=workspace,
         declared_workspace=declared,
         claimed_changes=tuple(
-            replace(claim, path=display(claim.path)) for claim in result.claimed_changes
+            replace(claim, path=display_file(claim.path)) for claim in result.claimed_changes
         ),
         findings=tuple(
             replace(
                 finding,
-                path=display(finding.path),
+                path=display_file(finding.path),
                 detail=detail_replacements.get(finding.detail, finding.detail),
             )
             for finding in result.findings
         ),
-        dirty_paths=tuple(map(display, result.dirty_paths)),
-        unclaimed_paths=tuple(map(display, result.unclaimed_paths)),
-        unclaimed_named_in_commands=tuple(map(display, result.unclaimed_named_in_commands)),
-        unclaimed_silent=tuple(map(display, result.unclaimed_silent)),
+        dirty_paths=tuple(map(display_file, result.dirty_paths)),
+        unclaimed_paths=tuple(map(display_file, result.unclaimed_paths)),
+        unclaimed_named_in_commands=tuple(map(display_file, result.unclaimed_named_in_commands)),
+        unclaimed_silent=tuple(map(display_file, result.unclaimed_silent)),
         notes=[shown_note if note == source_note else note for note in result.notes],
         # Keep decisions linked to the original paths even if two labels collide.
         _path_links=_report_path_links(result),

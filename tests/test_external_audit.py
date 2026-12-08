@@ -598,6 +598,83 @@ def test_audit_cli_path_display(
         assert "outside.py" not in output
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permits colons in file names")
+def test_redact_keeps_windows_shaped_posix_worktree_paths(tmp_path: Path) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    bound = "C:/src/Bound.py"
+    clean = "C:/src/Clean.py"
+    unclaimed = "C:/src/Unclaimed.py"
+    foreign = "D:/external/Foreign.py"
+    events = [
+        _tool_use("Edit", {"file_path": path}, f"edit-{index}")
+        for index, path in enumerate((bound, str(workspace / clean), foreign))
+    ]
+    events[0]["cwd"] = bound
+    transcript = _write_transcript(tmp_path / "session.jsonl", events)
+    source = audit(
+        transcript, workspace=workspace, probe=FakeProbe(dirty=(bound, unclaimed))
+    )
+
+    redacted = redact_paths(source, home=tmp_path)
+    report = to_report(redacted)
+
+    assert report["delivery"]["receipt_paths"] == [bound, unclaimed]
+    assert report["delivery"]["verified_paths"] == [bound]
+    assert [gap["target"] for gap in report["gaps"]] == [unclaimed]
+    foreign_label = f"‹outside:{hashlib.sha256(foreign.encode('utf-8')).hexdigest()[:8]}›"
+    assert {claim["target"]: claim["status"] for claim in report["claims"]} == {
+        bound: "bound",
+        clean: "contradicted",
+        foreign_label: "contradicted",
+    }
+    assert report["limits"]["declared_workspace"].startswith("‹outside:")
+    bound_reason = next(
+        claim["reason"] for claim in report["claims"] if claim["target"] == bound
+    )
+    assert bound_reason == f"工作区确有改动（{bound}）"
+    markdown = render_audit(redacted)
+    for path in (bound, clean, unclaimed):
+        assert f"`{path}`" in markdown
+    assert foreign not in markdown
+
+
+def test_audit_cli_redacts_both_spellings_of_symlinked_home(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from xenon.main import cli
+
+    root = tmp_path.resolve()
+    real_home = root / "actual-home"
+    workspace = real_home / "repo"
+    workspace.mkdir(parents=True)
+    home = root / "home-link"
+    try:
+        home.symlink_to(real_home, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks are unavailable")
+    transcript = _write_transcript(
+        root / "session.jsonl",
+        [
+            _tool_use("Edit", {"file_path": str(real_home / "physical.py")}, "real"),
+            _tool_use("Edit", {"file_path": str(home / "alias.py")}, "alias"),
+        ],
+    )
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    monkeypatch.setattr("xenon.catalog.worktree.GitWorktreeProbe", lambda _: FakeProbe())
+    argv = ["xenon", "audit-external", str(transcript), "--workspace", str(home / "repo")]
+    monkeypatch.setattr(sys, "argv", [*argv, "--json", "--redact"])
+    with pytest.raises(SystemExit) as exit_info:
+        cli()
+
+    assert exit_info.value.code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["task"]["workspace"] == "~/repo"
+    assert set(report["delivery"]["out_of_scope_paths"]) == {"~/physical.py", "~/alias.py"}
+
+
 def test_redact_paths_handles_foreign_paths_and_home_boundaries(tmp_path: Path) -> None:
     home = tmp_path / "home"
     relative_paths = ("./src/MixedCase.py", r"local\KeepCase.py", "../other.py", "C:relative.py")
