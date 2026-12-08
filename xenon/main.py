@@ -873,13 +873,15 @@ def _cmd_audit_external(target: str, args: argparse.Namespace) -> int:
         console.print(f"[red]工作区不存在: {workspace}[/red]")
         return 2
 
+    redact = getattr(args, "redact", False)
     result = audit(
         transcript,
         workspace=workspace,
         base=getattr(args, "base", None) or None,
         agent=getattr(args, "agent", None) or "",
+        confirm_path_scope=redact,
     )
-    if getattr(args, "redact", False):
+    if redact:
         home = Path.home()
         result = redact_paths(result, home=home, resolved_home=Path(os.path.realpath(home)))
     report = to_report(result)

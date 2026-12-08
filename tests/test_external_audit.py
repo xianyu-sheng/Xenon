@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
+from typing import Iterable
 
 import pytest
 
@@ -38,11 +40,13 @@ class FakeProbe:
         since: dict[str, tuple[str, ...]] | None = None,
         head: str = "head123",
         base: str = "",
+        tracked: tuple[str, ...] = (),
     ) -> None:
         self.dirty = dirty
         self.since = since or {}
         self._head = head
         self.base = base
+        self._known_paths = frozenset((*tracked, *dirty))
 
     def probe(self, *, verified_paths: tuple[str, ...] = ()) -> WorkspaceProbe:
         return WorkspaceProbe(
@@ -53,6 +57,9 @@ class FakeProbe:
 
     def changed_since(self, base: str) -> tuple[str, ...] | None:
         return self.since.get(base, self.dirty)
+
+    def known_paths(self, paths: Iterable[str], *, base: str = "") -> frozenset[str]:
+        return self._known_paths.intersection(paths)
 
     def commit_before(self, when: float) -> str:
         return self.base
@@ -606,14 +613,22 @@ def test_redact_keeps_windows_shaped_posix_worktree_paths(tmp_path: Path) -> Non
     clean = "C:/src/Clean.py"
     unclaimed = "C:/src/Unclaimed.py"
     foreign = "D:/external/Foreign.py"
+    for path in (bound, clean):
+        candidate = workspace / path
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        candidate.touch()
     events = [
         _tool_use("Edit", {"file_path": path}, f"edit-{index}")
-        for index, path in enumerate((bound, str(workspace / clean), foreign))
+        for index, path in enumerate((bound, clean, foreign))
     ]
-    events[0]["cwd"] = bound
+    events[0]["cwd"] = str(workspace)
+    events[-1]["cwd"] = "D:/external/repo"
     transcript = _write_transcript(tmp_path / "session.jsonl", events)
     source = audit(
-        transcript, workspace=workspace, probe=FakeProbe(dirty=(bound, unclaimed))
+        transcript,
+        workspace=workspace,
+        probe=FakeProbe(dirty=(bound, unclaimed), tracked=(clean,)),
+        confirm_path_scope=True,
     )
 
     redacted = redact_paths(source, home=tmp_path)
@@ -628,7 +643,6 @@ def test_redact_keeps_windows_shaped_posix_worktree_paths(tmp_path: Path) -> Non
         clean: "contradicted",
         foreign_label: "contradicted",
     }
-    assert report["limits"]["declared_workspace"].startswith("‹outside:")
     bound_reason = next(
         claim["reason"] for claim in report["claims"] if claim["target"] == bound
     )
@@ -637,6 +651,225 @@ def test_redact_keeps_windows_shaped_posix_worktree_paths(tmp_path: Path) -> Non
     for path in (bound, clean, unclaimed):
         assert f"`{path}`" in markdown
     assert foreign not in markdown
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permits colons in file names")
+@pytest.mark.parametrize(
+    ("cwd", "native_absolute", "deleted", "kept"),
+    [
+        ("local", False, False, True),
+        ("local", False, True, True),
+        (None, True, False, True),
+        (None, False, False, False),
+        ("foreign", False, False, False),
+    ],
+    ids=["clean", "deleted", "absolute-mapped-to-worktree", "missing-cwd", "foreign-cwd"],
+)
+def test_redact_classifies_claim_paths_from_the_session_workspace(
+    tmp_path: Path,
+    cwd: str | None,
+    native_absolute: bool,
+    deleted: bool,
+    kept: bool,
+) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    name = "C:/src/Clean.py"
+    candidate = workspace / name
+    candidate.parent.mkdir(parents=True)
+    candidate.touch()
+    if deleted:
+        candidate.unlink()
+    log_path = str(candidate) if native_absolute else name
+    event = _tool_use("Edit", {"file_path": log_path})
+    if cwd is not None:
+        event["cwd"] = str(workspace) if cwd == "local" else "D:/external/repo"
+    transcript = _write_transcript(tmp_path / "session.jsonl", [event])
+    source = audit(
+        transcript,
+        workspace=workspace,
+        probe=FakeProbe(dirty=(name,) if deleted else (), tracked=(name,)),
+        confirm_path_scope=True,
+    )
+
+    redacted = redact_paths(source, home=tmp_path)
+
+    label = name if kept else f"‹outside:{hashlib.sha256(name.encode('utf-8')).hexdigest()[:8]}›"
+    assert redacted.claimed_changes[0].path == redacted.findings[0].path == label
+    assert redacted.evidence_status == source.evidence_status
+    if deleted:
+        assert to_report(redacted)["claims"][0]["reason"] == f"工作区确有改动（{label}）"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permits colons in file names")
+def test_redact_requires_repository_evidence_for_ambiguous_paths(tmp_path: Path) -> None:
+    name = "R:/Unconfirmed.py"
+    event = _tool_use("Edit", {"file_path": name})
+    event["cwd"] = str(tmp_path)
+    transcript = _write_transcript(tmp_path / "session.jsonl", [event])
+    source = audit(
+        transcript, workspace=tmp_path, probe=FakeProbe(), confirm_path_scope=True
+    )
+
+    redacted = redact_paths(source, home=tmp_path)
+
+    label = f"‹outside:{hashlib.sha256(name.encode('utf-8')).hexdigest()[:8]}›"
+    assert redacted.claimed_changes[0].path == redacted.findings[0].path == label
+
+
+def test_git_confirms_names_from_index_head_and_base_within_workspace(tmp_path: Path) -> None:
+    from xenon.catalog.worktree import GitWorktreeProbe
+
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    for name in ("clean.py", "staged.py", "committed.py"):
+        (workspace / name).touch()
+    (tmp_path / "elsewhere.py").touch()
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+             "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+            cwd=tmp_path,
+            text=True,
+        ).strip()
+
+    git("init", "-q", "--template=")
+    git("add", ".")
+    git("commit", "-qm", "Seed tracked paths")
+    base = git("rev-parse", "HEAD")
+    git("rm", "-q", "repo/committed.py")
+    git("commit", "-qm", "Remove tracked path")
+    git("rm", "-q", "repo/staged.py")
+    (workspace / "untracked.py").touch()
+
+    requested = {"clean.py", "staged.py", "committed.py", "untracked.py", "elsewhere.py"}
+    probe = GitWorktreeProbe(workspace)
+
+    assert probe.known_paths(requested) == {"clean.py", "staged.py", "untracked.py"}
+    assert probe.known_paths(requested, base=base) == requested - {"elsewhere.py"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permits colons in file names")
+def test_redact_distinguishes_claim_paths_from_worktree_paths(tmp_path: Path) -> None:
+    name = "R:/example.py"
+    source = ExternalAudit(
+        agent="claude-code",
+        workspace=str(tmp_path),
+        claimed_changes=(
+            ClaimedChange(name, PropositionKind.FILE_CHANGED, ("Edit",), 1, absolute=True),
+        ),
+        findings=(Finding(name, False, "无法核验", verifiable=False),),
+        dirty_paths=(name,),
+        unclaimed_paths=(name,),
+        unclaimed_silent=(name,),
+        _worktree_paths_are_relative=True,
+    )
+
+    redacted = redact_paths(source, home=tmp_path)
+    report = to_report(redacted)
+
+    label = f"‹outside:{hashlib.sha256(name.encode('utf-8')).hexdigest()[:8]}›"
+    assert report["claims"][0]["target"] == label
+    assert report["delivery"]["out_of_scope_paths"] == [label]
+    assert report["delivery"]["receipt_paths"] == [name]
+    assert report["gaps"][0]["target"] == name
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permits colons in file names")
+def test_redact_uses_each_claim_target_in_its_worktree_reason(tmp_path: Path) -> None:
+    observed_path = "R:/Sample.py"
+    source = ExternalAudit(
+        agent="codex",
+        workspace=str(tmp_path),
+        claimed_changes=tuple(
+            ClaimedChange(path, PropositionKind.FILE_CHANGED, ("Edit",), 1, absolute=True)
+            for path in (observed_path, observed_path.lower())
+        ),
+        findings=(
+            Finding(observed_path, True, f"工作区确有改动（{observed_path}）"),
+        ),
+        dirty_paths=(observed_path,),
+        _worktree_paths_are_relative=True,
+    )
+
+    redacted = redact_paths(source, home=tmp_path)
+    report = to_report(redacted)
+
+    assert report["delivery"]["receipt_paths"] == [observed_path]
+    labels = [claim["target"] for claim in report["claims"]]
+    assert all(label.startswith("‹outside:") for label in labels)
+    assert len(set(labels)) == 2
+    assert [claim["status"] for claim in report["claims"]] == ["bound", "bound"]
+    assert [claim["reason"] for claim in report["claims"]] == [
+        f"工作区确有改动（{label}）" for label in labels
+    ]
+    assert redacted.findings[0].detail == f"工作区确有改动（{labels[0]}）"
+    assert to_report(redact_paths(redacted, home=tmp_path)) == report
+
+
+def test_redact_retains_git_spelling_in_a_local_claim_reason(tmp_path: Path) -> None:
+    claimed = "src/mixedcase.py"
+    observed = "src/MixedCase.py"
+    transcript = _write_transcript(
+        tmp_path / "session.jsonl", [_tool_use("Edit", {"file_path": claimed})]
+    )
+    source = audit(transcript, workspace=tmp_path, probe=FakeProbe(dirty=(observed,)))
+
+    redacted = redact_paths(source, home=tmp_path)
+    report = to_report(redacted)
+
+    assert report["claims"][0]["target"] == claimed
+    assert report["claims"][0]["reason"] == f"工作区确有改动（{observed}）"
+    assert report["delivery"]["receipt_paths"] == [observed]
+    assert to_report(redact_paths(redacted, home=tmp_path)) == report
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permits colons in file names")
+def test_redact_keeps_the_cwd_of_each_codex_turn(tmp_path: Path) -> None:
+    local = "C:/src/Deleted.py"
+    foreign = "D:/src/External.py"
+    events = [{"type": "session_meta", "payload": {"cwd": str(tmp_path)}}]
+    for path, cwd in ((local, str(tmp_path)), (foreign, "D:/another-repo")):
+        events.extend([
+            {"type": "turn_context", "payload": {"cwd": cwd}},
+            {"type": "response_item", "payload": {
+                "type": "custom_tool_call", "name": "apply_patch",
+                "input": f"*** Begin Patch\n*** Delete File: {path}\n*** End Patch",
+            }},
+        ])
+    transcript = _write_transcript(tmp_path / "session.jsonl", events)
+    source = audit(
+        transcript, workspace=tmp_path, probe=FakeProbe(dirty=(local,)), confirm_path_scope=True
+    )
+
+    report = to_report(redact_paths(source, home=tmp_path))
+
+    label = f"‹outside:{hashlib.sha256(foreign.encode('utf-8')).hexdigest()[:8]}›"
+    assert {claim["target"]: claim["status"] for claim in report["claims"]} == {
+        local: "bound",
+        label: "contradicted",
+    }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permits colons in file names")
+def test_redact_keeps_conservative_scope_for_combined_claims(tmp_path: Path) -> None:
+    name = "R:/example.py"
+    transcript = _write_transcript(
+        tmp_path / "session.jsonl",
+        [
+            _tool_use("Edit", {"file_path": str(tmp_path / name)}, "native"),
+            _tool_use("Edit", {"file_path": r"R:\example.py"}, "non-native"),
+        ],
+    )
+    source = audit(transcript, workspace=tmp_path, probe=FakeProbe())
+
+    redacted = redact_paths(source, home=tmp_path)
+
+    label = f"‹outside:{hashlib.sha256(name.encode('utf-8')).hexdigest()[:8]}›"
+    assert [claim.path for claim in redacted.claimed_changes] == [label]
+    assert redacted.claimed_changes[0].calls == 2
+    assert [finding.path for finding in redacted.findings] == [label]
 
 
 def test_audit_cli_redacts_both_spellings_of_symlinked_home(

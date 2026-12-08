@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Sequence
+from typing import Iterable, Sequence
 
 from xenon.kernel.contracts import WorkspaceProbe
 
@@ -135,6 +135,28 @@ class GitWorktreeProbe:
             if item
         }
         return _filtered(sorted(paths | set(uncommitted)))
+
+    def known_paths(self, paths: Iterable[str], *, base: str = "") -> frozenset[str]:
+        """Confirm exact workspace-relative names in the index, worktree or audit trees."""
+        requested = set(paths)
+        if not requested:
+            return frozenset()
+
+        def matches(*args: str) -> set[str]:
+            result = self._run(*args)
+            if result is None or result.returncode != 0:
+                return set()
+            names = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+            return requested.intersection(names)
+
+        confirmed = matches("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        if confirmed != requested:
+            confirmed.update(matches("ls-tree", "-r", "--name-only", "-z", "HEAD"))
+        if confirmed != requested and base and base != "HEAD":
+            commit = self.resolve(base)
+            if commit:
+                confirmed.update(matches("ls-tree", "-r", "--name-only", "-z", commit))
+        return frozenset(confirmed)
 
     def commits_after(self, when: float, path: str = "") -> tuple[str, ...] | None:
         """Commits touching ``path`` newer than ``when`` (UNIX seconds).

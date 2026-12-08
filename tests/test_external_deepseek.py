@@ -10,7 +10,9 @@ contract, so a fourth agent cannot quietly grow its own pipeline.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+from typing import Iterable
 
 import pytest
 
@@ -202,6 +204,26 @@ def test_compressed_sessions_are_read_without_the_adapter_knowing(
     assert [change.path for change in changes] == ["a.py"]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permits colons in file names")
+def test_compressed_session_keeps_its_relative_path_context(tmp_path: Path, monkeypatch) -> None:
+    relative = "C:/src/Deleted.py"
+    plain = _session(
+        tmp_path / "session.v4.jsonl",
+        [_call(1, "edit", {"file_path": relative}, "edit")],
+        cwd=str(tmp_path),
+    )
+    raw = plain.read_bytes()
+    compressed = tmp_path / "session.v4.jsonl.zstd"
+    compressed.write_bytes(external._ZSTD_MAGIC + b"not-really-zstd")
+    monkeypatch.setattr(external, "_zstd_decode", lambda body, path: raw)
+
+    source = audit(
+        compressed, workspace=tmp_path, probe=_Probe((relative,)), confirm_path_scope=True
+    )
+
+    assert external.redact_paths(source, home=tmp_path).claimed_changes[0].path == relative
+
+
 def test_a_compressed_session_without_a_decoder_says_how_to_fix(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -236,6 +258,9 @@ class _Probe:
 
     def changed_since(self, base: str) -> tuple[str, ...]:
         return self.dirty
+
+    def known_paths(self, paths: Iterable[str], *, base: str = "") -> frozenset[str]:
+        return frozenset(self.dirty).intersection(paths)
 
     def commit_before(self, when: float) -> str:
         return ""
