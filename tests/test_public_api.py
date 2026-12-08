@@ -59,7 +59,7 @@ class TestSingleLoop:
         is nothing to list, so the name must not resolve."""
         assert "list_engines" not in xenon.__all__
         with pytest.raises(AttributeError):
-            getattr(xenon, "list_engines")
+            _ = xenon.list_engines
 
     def test_engine_factories_are_retired(self):
         """create_engine / register_engine / bind_workspace went with the engines."""

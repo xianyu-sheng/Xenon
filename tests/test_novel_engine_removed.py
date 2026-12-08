@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 
-from xenon.repl.commands import COMMANDS
 from xenon.repl import model_registry
+from xenon.repl.commands import COMMANDS
 
 
 def test_novel_is_not_a_mode_command_or_importable_engine():

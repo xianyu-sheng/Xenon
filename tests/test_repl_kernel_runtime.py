@@ -808,7 +808,6 @@ def test_run_kernel_turn_records_raw_user_objective(tmp_path: Path) -> None:
 
 
 def test_model_config_errors_and_defaults() -> None:
-    from xenon.repl.runtime_adapter import KernelAdapterError
 
     with pytest.raises(KernelAdapterError, match="no model"):
         model_config_for(None, [])
@@ -818,7 +817,6 @@ def test_model_config_errors_and_defaults() -> None:
 
 
 def test_runtime_adapter_rejects_missing_workspace(tmp_path: Path) -> None:
-    from xenon.repl.runtime_adapter import KernelAdapterError
 
     with pytest.raises(KernelAdapterError, match="not a directory"):
         RuntimeAdapter(
