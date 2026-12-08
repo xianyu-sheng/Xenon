@@ -60,7 +60,7 @@ children of batch-parent: 3
 | 生成 | `run_child_tasks` 每次派发一个；`run_child_task` 未给时也生成（长度为 1 的批次） |
 | 读取 | `children_of()` 返回 `batch_id`；`render_children()` 按批次分组 |
 | 旧账本 | 没有 `batch_id` 的显示为 `[batch (no batch)]`，**不被悄悄并进任何一批** |
-| 写进会话事件 | `child_evidence` 带 `batch_id`，REPL 侧可按批次聚合 |
+| 生命周期入账 | `CHILD_STARTED`/`CHILD_FINISHED` 带 `batch_id` 写进父账（会话事件里的 `child_task` 影子已退役） |
 
 ## 明确不做
 

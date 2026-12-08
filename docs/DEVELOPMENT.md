@@ -47,6 +47,13 @@ python -m pytest tests \
   --timeout=120
 ```
 
+> **Clean offline run** (no keys, no network): set the provider keys empty and
+> run the line above. `live` tests auto-skip unless `--run-live` is passed, and
+> git-dependent tests skip with a reason when `git` is absent from `PATH`.
+> CI gates **Python 3.10–3.12**; 3.13+ is not covered by the matrix, so a
+> failure that only appears on 3.13 should first be confirmed against 3.12.
+
+
 ### A2. Kernel Contract Checks (单循环内核)
 The kernel (`xenon/kernel/`) is a semantic layer: it must not import the legacy
 engine, branch on concrete tool names, or perform direct side effects.  These

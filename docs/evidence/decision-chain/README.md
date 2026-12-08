@@ -48,3 +48,20 @@ debt requirement_met tests/test_x.py: no successful tool receipt
 原因截断、折叠保留 why、预算紧张时让步、顺序保持。
 
 全量：3776 passed, 97 skipped；ruff / 三重守卫通过。
+
+## 语义兜底（`semantic_backstop`，2026-12-07 补）
+
+`decision_lines` 保的是"为什么"（历史原因）；折叠还会丢**当前不变量**——模型
+仍然要遵守/看到的事实：`write-scope`（能写哪些路径）、`plan-goal`（当前目标）、
+`worktree-vs-baseline`（finalizer 对比的基线）。补 `semantic_backstop(dropped)`：
+
+- 纯函数、零 LLM、latest-wins，只从**被折叠**的事件里抽——事件还在工作集里就
+  不重复注入。
+- `fold_dropped` 把它挂到 digest 条目的 `backstop` 字段；trim 从尾往前
+  （baseline → goal → write-scope），write-scope 是安全关键，最晚让位。
+- `_summary` 顺带把 `intake_recorded` / `workspace_probed` 从 string-repr 收成
+  结构化字段（`write_scope` / `head` / `baseline_paths`）。
+- 未结 debt 不在此列：`debt` 是 `build_model_view` 的独立字段（不参与折叠），
+  且 `_priority` 已 pin `debt_opened`/`debt_closed`。
+
+测试：`tests/kernel/test_decision_chain.py` +5；全量 4706 passed, 100 skipped。

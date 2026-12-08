@@ -198,7 +198,6 @@ class ApprovalUxMixin:
                     return {"approved": False, "feedback": "用户取消"}
         if choice == "y":
             self._plan_mode_active = False
-            self._record_event("plan/approved", plan=str(plan_text)[:200])
             console.print("[dim]· 计划已批准，退出计划模式开始执行[/dim]")
             if hasattr(callback, "resume_after_prompt"):
                 callback.resume_after_prompt("submit_plan", {})

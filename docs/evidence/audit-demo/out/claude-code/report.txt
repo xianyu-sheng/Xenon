@@ -1,0 +1,26 @@
+# External Audit — `claude-code` · `session`
+
+**❌ 声明与工作区冲突**
+
+**工作区：** `C:\Users\Administrator\AppData\Local\Temp\xenon-audit-demo-ervwgu52\ws` · **基线：** `306b779c6560`
+**日志声明：** 改动 3 个文件 · 命令 1 条；声明只是声明，不是证据。
+**工作区实测：** 相对基线变动 2 个文件 · **HEAD** `306b779c6560`
+
+## 已获工作区佐证（2）
+
+- `calc.py`
+- `util.py`
+
+## 与工作区冲突（1）
+
+> 这些路径在工作区可被检查，但相对基线没有对应的改动。
+
+- `README.md` — 日志声称改过，工作区没有对应改动
+
+## 如何复现
+
+- 会话日志：`session`
+- 命令：`xenon audit-external session --base 306b779c6560`
+
+> 外部 agent 的日志只提供声明；事实来自 Xenon 自己观测的工作区。「工作区确有改动」证明改动落到了磁盘，不证明改动是否正确。
+

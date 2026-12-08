@@ -136,14 +136,16 @@ def required_execution_level(tool_name: str, params: dict[str, Any]) -> int:
         # Unknown remote tools are not assumed to be read-only merely because
         # they travel through a generic MCP transport.
         return 3
+    # 注册表是唯一来源（与 ``classify_tool`` 一致）；硬编码集合仅作迁移期兜底，
+    # 注册表查不到才走。若先查硬编码集合，``register_tool`` 这类已在注册表标
+    # SENSITIVE 的工具会被误降到 WRITE。
+    defn = BUILTIN_TOOL_REGISTRY.get(tool_name)
+    if defn is not None:
+        return {"INFO": 1, "WRITE": 2, "SENSITIVE": 3}.get(defn.risk, 3)
     if tool_name in _SENSITIVE_TOOLS or tool_name in _DYNAMIC_TOOLS:
         return 3
     if tool_name in _WRITE_TOOLS or tool_name == "create_skill":
         return 2
-    # 查注册表 risk 字段（优先级高于旧的硬编码集合）
-    defn = BUILTIN_TOOL_REGISTRY.get(tool_name)
-    if defn is not None:
-        return {"INFO": 1, "WRITE": 2, "SENSITIVE": 3}.get(defn.risk, 3)
     # 未知工具从严：不假设只读（同 MCP 未知远端工具）
     return 3
 

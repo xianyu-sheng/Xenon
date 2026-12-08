@@ -3,10 +3,24 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 from pathlib import Path
 
 import pytest
+
+
+def require_git() -> None:
+    """Skip the current test when ``git`` is not on PATH.
+
+    The finalizer / commit-gate / real-gateway / worktree tests exercise the
+    real ``git`` binary; a clean offline checkout without it should skip (and
+    say so) rather than error, so ``pytest tests -m "not live"`` still yields a
+    readable report on a machine that only has Python.
+    """
+
+    if shutil.which("git") is None:
+        pytest.skip("git is required but not found on PATH")
 
 
 def symlink_or_skip(

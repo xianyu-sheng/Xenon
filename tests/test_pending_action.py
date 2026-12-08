@@ -225,7 +225,6 @@ def test_pending_derives_operations_from_policy_level(monkeypatch):
     from xenon.repl.turn_contract import contract_for_level
 
     repl._update_pending_action(
-        mode="plan-react",
         contract=contract_for_level(ExecutionLevel.ANSWER_ONLY),
         policy=ExecutionPolicy(ExecutionLevel.EXECUTE, "测试授权"),
     )

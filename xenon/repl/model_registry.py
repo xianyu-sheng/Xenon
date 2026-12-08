@@ -4,7 +4,6 @@ Model Registry — 运行时模型管理。
 支持：
 - /set_model 添加/修改模型配置
 - /models 查看当前模型列表
-- /mode 切换模式
 - 运行时动态修改模型优先级
 """
 
@@ -17,7 +16,6 @@ from typing import Any
 
 import yaml
 
-from xenon.modes import MODE_CATALOG, ModeSpec
 from xenon.utils.atomic_write import atomic_write_text
 
 logger = logging.getLogger(__name__)
@@ -51,22 +49,11 @@ class ModelConfig:
     derived: bool = False
 
 
-# 模式配置（兼容导出；实现由 :mod:`xenon.modes` 提供）。
-ThinkingMode = ModeSpec
-
-
-# ── 预置模式 ──────────────────────────────────────────
-# 名称、描述与路由能力都来自 xenon/modes.py。这里刻意不再 import
-# ``xenon.engine``：/mode 是模型配置入口，不应该为了列七个名字而加载整个
-# 模式目录的唯一来源：xenon/modes.py。这里只做引用，不复制描述。
-BUILTIN_MODES: dict[str, ThinkingMode] = dict(MODE_CATALOG)
-
-
 class ModelRegistry:
     """
     运行时模型注册表。
 
-    管理当前可用的模型、角色分配和模式。
+    管理当前可用的模型和角色分配。循环只有一个，不由注册表选择。
     """
 
     def __init__(self) -> None:
@@ -74,9 +61,6 @@ class ModelRegistry:
         self.models: dict[str, ModelConfig] = {}
         # 角色分配 {role_name: [alias, ...]}，如 {"planner": ["claude", "gpt4"]}
         self.role_priority: dict[str, list[str]] = {}
-        # 当前模式
-        self.current_mode: str = "direct"
-        self.modes: dict[str, ThinkingMode] = dict(BUILTIN_MODES)
         # File this registry was loaded from.  Commands that mutate the model
         # list (/remove_model) persist back here instead of guessing
         # ``~/.xenon/models.yaml``: a registry built in-process or in a test
@@ -252,19 +236,6 @@ class ModelRegistry:
         # 默认返回所有模型
         return [m.model_id for m in self.models.values()]
 
-    # ── 模式 ──────────────────────────────────────────
-
-    def set_mode(self, mode_name: str) -> ThinkingMode:
-        """切换模式。"""
-        if mode_name not in self.modes:
-            available = ", ".join(self.modes.keys())
-            raise ValueError(f"未知模式: {mode_name}。可用: {available}")
-        self.current_mode = mode_name
-        return self.modes[mode_name]
-
-    def get_current_mode(self) -> ThinkingMode:
-        return self.modes[self.current_mode]
-
     # ── 持久化 ────────────────────────────────────────────
 
     def export_config(self, *, include_derived: bool = True) -> dict[str, Any]:
@@ -289,7 +260,6 @@ class ModelRegistry:
                 if include_derived or not m.derived
             },
             "roles": self.role_priority,
-            "mode": self.current_mode,
         }
 
     def save_to_file(self, path: str | Path) -> None:
@@ -466,13 +436,6 @@ class ModelRegistry:
         for role, aliases in data.get("roles", {}).items():
             try:
                 self.assign_role(role, aliases)
-            except ValueError:
-                pass
-
-        # 加载模式
-        if "mode" in data:
-            try:
-                self.set_mode(data["mode"])
             except ValueError:
                 pass
 

@@ -191,6 +191,7 @@ def _cmd_save(
         "tool_results": ctx_mgr.export_tool_manifest(),
         "cwd": str(Path.cwd()),
         "conversation_id": getattr(repl, "_conversation_id", ""),
+        "plan_mode": bool(getattr(repl, "_plan_mode_active", False)),
     }
     if kernel_evidence is not None:
         extra["kernel_evidence"] = kernel_evidence
@@ -255,6 +256,7 @@ def _cmd_load(
     repl = session_state.get("_repl")
     if repl is not None:
         repl._conversation_id = str(extra.get("conversation_id") or uuid.uuid4().hex)
+        repl._plan_mode_active = bool(extra.get("plan_mode"))
     from xenon.repl.session import remap_workspace_paths
 
     saved_cwd = extra.get("cwd")
@@ -445,6 +447,7 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
         if not isinstance(extra, dict):
             extra = {}
         repl._conversation_id = str(extra.get("conversation_id") or uuid.uuid4().hex)
+        repl._plan_mode_active = bool(extra.get("plan_mode"))
         working_memory = extra.get("working_memory", {})
         if not isinstance(working_memory, dict):
             working_memory = {}
@@ -492,13 +495,6 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
         restore_session_pointer(repl, extra)
         restored_context.set_tool_checkpoint_callback(repl._persist_tool_checkpoint)
         recovery_notice = recover_tool_execution_checkpoint(restored_context)
-
-        paradigm = extra.get("paradigm")
-        if paradigm:
-            try:
-                repl.registry.set_mode(paradigm)
-            except ValueError:
-                pass
 
         mc = model_config
         if mc and repl.model_pool.is_empty():

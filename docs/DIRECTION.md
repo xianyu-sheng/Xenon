@@ -68,6 +68,7 @@ DeepSeek Harness / Claude Code / Codex / 第 N 个 agent
 - 新面板 / 新命令 / 新工具面 —— **这条现在由 `scripts/check_direction.py` 机械检查**：
   表面数量是棘轮，要加就得在同一个提交里改数字，让 review 看见「退役了什么」；
 - S3 原生插件（跟进上游版本的成本不划算，除非有外部需求）；
+- 可观测代码运行时 / code-mode（让一段代码在沙箱里 fan-out 工具调用并逐条落 receipt）：Pi/Codex 都有，我们不做——它会触到「只有证据交付」这条底座（实测 `docs/evidence/codemode-gap/measure_codemode_gap.py`：`run_script` 内写文件，账本 0 条 effect）。当前收益已覆盖：批量写 `batch_write`（有回执）、并行 `spawn_agent`、一次性脚本 `run_script`（叶子、无回执）。除非 §六 #1 有外部使用者点名要，否则不进。
 - 与 CC / Codex / DeepSeek Harness 比能力分数；
 - 付费与商业化（**先有人用**，再谈钱；真到那一步，买家最可能是团队/CI，那时账本要能出「审计包」——`--json` 全链路已经是雏形，现在不做）；
 - 跨会话记忆、语义教训（提案必须来自 harness 判定，先有可证伪条件）。

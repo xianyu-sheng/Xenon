@@ -229,7 +229,6 @@ class GracefulRestartManager:
                 "history": history_data,
                 "working_memory": dict(self.repl.ctx_mgr._working_memory),
                 "working_directory": str(Path.cwd()),
-                "current_mode": self.repl.registry.current_mode,
             }
 
             # 原子写入
@@ -338,15 +337,6 @@ class GracefulRestartManager:
             if working_memory:
                 for key, value in working_memory.items():
                     temp_ctx.update_working_memory(key, value)
-
-            # 切换模式（失败不中止）
-            mode = snapshot.get("current_mode")
-            if mode:
-                try:
-                    self.repl.registry.set_mode(mode)
-                # broad-ok: a mode restore is best effort; an unknown registry error must not abort the restore
-                except Exception as e:
-                    logger.warning(f"恢复模式失败 (mode={mode}): {e}")
 
             # 恢复工作目录（失败不中止）
             working_dir = snapshot.get("working_directory")

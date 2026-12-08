@@ -79,6 +79,47 @@ def _nearby_context(content: str, old_text: str) -> str:
     )
 
 
+def _resolve_edit(
+    content: str, old_text: str, new_text: str
+) -> tuple[str | None, str | None, str]:
+    """Apply one exact edit with the LLM-friendly fallbacks shared by every
+    edit path (``edit_file`` and ``batch_edit``/``apply_patch``).
+
+    Returns ``(new_content, None, "")`` on success, or ``(None, error, hint)``
+    on failure.  ``error`` is the *clean* classification-safe message (it never
+    embeds a file snippet, so the caller's terminal/retry classifier can regex
+    it without tripping over source text); ``hint`` is the optional
+    nearby-context snippet the model sees to fix its ``old_text``.  Matching:
+    exact first, then whitespace-insensitive ``_normalized_match`` (an LLM
+    ``old_text`` often differs from the file only by indentation / newlines /
+    trailing whitespace), then a nearby-context hint, and finally a no-op guard
+    so a ``new_text`` equal to ``old_text`` is reported instead of silently
+    producing an empty diff.
+    """
+    count = content.count(old_text)
+    if count == 0:
+        # v0.8.3: LLM 生成的 old_text 常因缩进/换行/空白与文件实际内容有
+        # 细微差异导致精确匹配失败，归一化空白后重试。
+        normalized_hit = _normalized_match(content, old_text)
+        if normalized_hit is None:
+            return None, "未找到匹配文本", _nearby_context(content, old_text)
+        # 归一化匹配成功：用实际内容作为替换目标，保留原格式
+        old_text = normalized_hit
+        count = content.count(old_text)
+    if count > 1:
+        return None, f"找到 {count} 处匹配，请提供更多上下文", ""
+    new_content = content.replace(old_text, new_text, 1)
+    # v0.8.3: 编辑无变化检测 —— new_text 与 old_text 相同（或归一化匹配吞掉
+    # 缩进后替换等价）时 edit 报告成功但工作区 git diff 为空 → patch 丢失。
+    # 视为失败让补救/验证循环接管，而不是静默产出空补丁。
+    if new_content == content:
+        return None, (
+            "编辑未产生任何变化：new_text 与 old_text 内容相同"
+            "（或替换结果与原文等价）。请重新生成真正修改内容的 new_text。"
+        ), ""
+    return new_content, None, ""
+
+
 class FileMutationToolsMixin:
     """Write, edit and batch-mutate files with rollback guarantees."""
 
@@ -230,38 +271,9 @@ class FileMutationToolsMixin:
         if not path.exists():
             return {"error": f"文件不存在: {path}", "success": False}
         content = path.read_text(encoding=self.encoding)
-        count = content.count(old_text)
-        if count == 0:
-            # v0.8.3: 智能匹配回退——LLM 生成的 old_text 常因缩进/换行/空白
-            # 与文件实际内容有细微差异导致精确匹配失败。归一化空白后重试。
-            normalized_hit = _normalized_match(content, old_text)
-            if normalized_hit is None:
-                hint = _nearby_context(content, old_text)
-                return {
-                    "error": "未找到匹配文本" + hint,
-                    "success": False,
-                }
-            # 归一化匹配成功：用实际内容作为替换目标，保留原格式
-            old_text = normalized_hit
-            count = content.count(old_text)
-        if count > 1:
-            return {"error": f"找到 {count} 处匹配，请提供更多上下文", "success": False}
-
-        new_content = content.replace(old_text, new_text, 1)
-        # v0.8.3: 编辑无变化检测——SWE-bench 实测（matplotlib-24970）：
-        # LLM 生成的 new_text 与 old_text 内容相同（或归一化匹配吞掉缩进后
-        # 替换等价），edit 报告成功但工作区 git diff 为空 → patch 丢失。
-        # 视为失败让补救/验证循环接管，而不是静默产出空补丁。
-        if new_content == content:
-            return {
-                "file": str(path),
-                "replacements": 0,
-                "success": False,
-                "error": (
-                    "编辑未产生任何变化：new_text 与 old_text 内容相同"
-                    "（或替换结果与原文等价）。请重新生成真正修改内容的 new_text。"
-                ),
-            }
+        new_content, edit_error, edit_hint = _resolve_edit(content, old_text, new_text)
+        if edit_error is not None:
+            return {"error": edit_error, "hint": edit_hint, "success": False}
         snapshot = self._snapshot_path(path)
         try:
             atomic_write_text(path, new_content, backup=True, encoding=self.encoding)
@@ -491,15 +503,17 @@ class FileMutationToolsMixin:
                                 encoding=self.encoding
                             )
                             path_order.append(path)
-                        count = staged_content[path].count(old_text)
-                        if count == 0:
-                            error = "未找到匹配文本"
-                        elif count > 1:
-                            error = f"找到 {count} 处匹配，请提供更多上下文"
+                        new_content, edit_error, edit_hint = _resolve_edit(
+                            staged_content[path], old_text, new_text
+                        )
+                        if edit_error is not None:
+                            # Per-edit error is model-facing only; append the
+                            # nearby-context hint here so the model sees it via
+                            # the mutation view, while the top-level `error`
+                            # stays clean for the terminal/retry classifier.
+                            error = edit_error + edit_hint
                         else:
-                            staged_content[path] = staged_content[path].replace(
-                                old_text, new_text, 1
-                            )
+                            staged_content[path] = new_content
                 except Exception as exc:  # noqa: BLE001 - aggregate validation
                     error = f"编辑预检异常: {exc}"
             results.append(

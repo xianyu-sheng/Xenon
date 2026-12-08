@@ -438,6 +438,25 @@ class TestToolNodeNewActions:
         assert result["success"] is False
         assert "未找到" in result["error"]
 
+    def test_edit_file_not_found_keeps_snippet_out_of_error(self, tmp_path):
+        """未找到时附近上下文放 hint 字段，error 保持干净（供终端分类）。"""
+        f = tmp_path / "test.py"
+        f.write_text("\n".join(f"line {i}" for i in range(10)))
+
+        node = ToolNode(
+            "e2b",
+            action_type="edit_file",
+            file_path=str(f),
+            old_text="no such text",
+            new_text="new",
+        )
+        result = node.execute(AgentContext())
+        assert result["success"] is False
+        # error 干净（不含文件片段），hint 携带最近片段供模型修正
+        assert result["error"] == "未找到匹配文本"
+        assert "相似度" in result["hint"]
+        assert "line" in result["hint"]
+
     def test_edit_file_multiple_matches(self, tmp_path):
         """edit_file 多处匹配时拒绝。"""
         f = tmp_path / "test.py"
@@ -569,3 +588,57 @@ class TestBatchOperations:
         result = node.execute(AgentContext())
         assert result["success"] is False
         assert "edits" in result["error"]
+
+    def test_batch_edit_fuzzy_match_whitespace(self, tmp_path):
+        """批量编辑对缩进差异做空白归一化匹配（与 edit_file 一致）。"""
+        f = tmp_path / "a.py"
+        f.write_text("def foo():\n  return 1\n")
+        edits = [
+            {
+                "file_path": str(f),
+                # LLM 用 4 空格，文件用 2 空格 → 归一化后仍应唯一命中
+                "old_text": "    return 1",
+                "new_text": "    return 2",
+            }
+        ]
+        node = ToolNode("be", action_type="batch_edit", edits=edits)
+        result = node.execute(AgentContext())
+        assert result["success"] is True
+        assert result["success_count"] == 1
+        assert "return 2" in f.read_text()
+
+    def test_batch_edit_failure_carries_nearby_context(self, tmp_path):
+        """批量编辑失败时，逐项诊断应带上附近上下文提示。"""
+        f = tmp_path / "a.py"
+        f.write_text("\n".join(f"line {i}" for i in range(10)))
+        edits = [
+            {
+                "file_path": str(f),
+                "old_text": "no such text",
+                "new_text": "x",
+            }
+        ]
+        node = ToolNode("be", action_type="batch_edit", edits=edits)
+        result = node.execute(AgentContext())
+        assert result["success"] is False
+        # 逐项诊断里应包含「未找到匹配文本」+ 附近上下文（相似度/old_text）
+        results = result["results"]
+        assert results and results[0]["error"].startswith("未找到匹配文本")
+        assert "相似度" in results[0]["error"]
+        assert "old_text" in results[0]["error"]
+
+    def test_batch_edit_no_op_change_detected(self, tmp_path):
+        """批量编辑的 old_text == new_text 应视为失败而非静默空补丁。"""
+        f = tmp_path / "a.py"
+        f.write_text("value = 1\n")
+        edits = [
+            {
+                "file_path": str(f),
+                "old_text": "value = 1",
+                "new_text": "value = 1",
+            }
+        ]
+        node = ToolNode("be", action_type="batch_edit", edits=edits)
+        result = node.execute(AgentContext())
+        assert result["success"] is False
+        assert "未产生任何变化" in result["results"][0]["error"]

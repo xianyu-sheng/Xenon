@@ -133,6 +133,96 @@ def test_cancel_is_not_a_budget_block():
     ] == [], "a cancel must not masquerade as a policy veto"
 
 
+def test_cancel_writes_a_resumable_interrupt_marker():
+    """A cancel is a first-class fact: the next turn may resume from it."""
+
+    ledger = Ledger.in_memory("task-cancel")
+    runtime = _runtime(ledger)
+    runtime.request_cancel()
+
+    runtime.run(
+        TaskSpec(task_id="task-cancel", objective="inspect", workspace="."),
+        __import__("tests.kernel.test_north_star", fromlist=["ScriptedStrategy"]).ScriptedStrategy([]),
+    )
+
+    interrupts = [e for e in ledger.read() if e.kind is EventKind.INTERRUPT]
+    assert interrupts, "a cancelled run must record an INTERRUPT marker"
+    assert interrupts[-1].payload == {"reason": "cancelled", "resumable": True}
+
+
+def test_model_cancel_during_propose_is_also_resumable():
+    """The in-flight cancel path and the between-calls path share one marker."""
+
+    from tests.kernel.test_north_star import ScriptedStrategy
+
+    ledger = Ledger.in_memory("task-cancel")
+    runtime = _runtime(ledger)
+
+    class Cancelling(ScriptedStrategy):
+        def propose(self, view):
+            raise ModelCancelled("model call cancelled by the operator")
+
+    runtime.run(
+        TaskSpec(task_id="task-cancel", objective="inspect", workspace="."),
+        Cancelling([]),
+    )
+
+    interrupts = [e for e in ledger.read() if e.kind is EventKind.INTERRUPT]
+    assert interrupts and interrupts[-1].payload == {
+        "reason": "cancelled",
+        "resumable": True,
+    }
+
+
+def test_canceled_turn_projects_as_resumable():
+    """The reader learns "can I continue?" from a machine field, not prose."""
+
+    from tests.kernel.test_north_star import ScriptedStrategy
+    from xenon.ledger.projections import project_task_state
+
+    ledger = Ledger.in_memory("task-cancel")
+    runtime = _runtime(ledger)
+    runtime.request_cancel()
+    runtime.run(
+        TaskSpec(task_id="task-cancel", objective="inspect", workspace="."),
+        ScriptedStrategy([]),
+    )
+
+    state = project_task_state(ledger.read())
+    assert state["resumable"] is True
+    assert state["last_interrupt"] == {"reason": "cancelled", "resumable": True}
+
+
+def test_a_crash_is_an_interrupt_not_a_verdict():
+    """A strategy that raises leaves an INTERRUPT marker, not just a FAILED."""
+
+    from tests.kernel.test_north_star import ScriptedStrategy
+    from xenon.ledger.projections import project_task_state
+
+    ledger = Ledger.in_memory("task-crash")
+    runtime = _runtime(ledger)
+
+    class Crasher(ScriptedStrategy):
+        def propose(self, view):
+            raise RuntimeError("provider died")
+
+    with pytest.raises(RuntimeError):
+        runtime.run(
+            TaskSpec(task_id="task-crash", objective="inspect", workspace="."),
+            Crasher([]),
+        )
+
+    interrupts = [e for e in ledger.read() if e.kind is EventKind.INTERRUPT]
+    assert interrupts, "a crashed run must record an INTERRUPT marker"
+    assert interrupts[-1].payload == {"reason": "crashed", "resumable": True}
+
+    # A crash is still a FAILED phase — resumable rides the marker, not prose.
+    state = project_task_state(ledger.read())
+    assert state["phase"] == "failed"
+    assert state["resumable"] is True
+    assert state["last_interrupt"] == {"reason": "crashed", "resumable": True}
+
+
 # ── 进度可见（kernel 流式）─────────────────────────────────────────
 
 

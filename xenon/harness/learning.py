@@ -28,6 +28,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
 from xenon.harness.lessons import (
+    applied_lesson_ids,
     design_debt_payload,
     record_recurrences,
     store_proposals,
@@ -124,7 +125,7 @@ class LearningGateway:
                 f"[lesson {lesson.id}] {lesson.action_text}" for lesson in applied
             ),
         )
-        already = self._applied_ids(ledger)
+        already = applied_lesson_ids(ledger)
         # The event is written on every execution: the plan phase and the
         # resumed execution both genuinely carried the lesson, and the latest
         # application sequence is what bounds the recurrence scan.
@@ -151,20 +152,6 @@ class LearningGateway:
                 except Exception:  # noqa: BLE001 — counters are advisory
                     pass
         return spec
-
-    @staticmethod
-    def _applied_ids(ledger: Any) -> set[str]:
-        try:
-            events = ledger.read()
-        except Exception:  # noqa: BLE001 — learning is advisory
-            return set()
-        ids = {
-            str((getattr(event, "payload", {}) or {}).get("lesson_id") or "")
-            for event in events
-            if getattr(getattr(event, "kind", None), "value", "") == "lesson_applied"
-        }
-        ids.discard("")
-        return ids
 
     @staticmethod
     def _append(ledger: Any, kind: Any, payload: dict[str, Any]) -> bool:

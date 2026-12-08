@@ -105,17 +105,7 @@ class ApprovalRepl:
         self._last_kernel_ledger = path
         self._last_kernel_task_id = path.stem
         self._plan_mode_active = True
-        self.events: list[dict] = []
-        self._session_events = SimpleNamespace(read=lambda: list(self.events))
-
-    def _record_event(self, event_type: str, **data) -> str:
-        event = {
-            "id": f"event-{len(self.events)}",
-            "type": event_type,
-            **data,
-        }
-        self.events.append(event)
-        return event["id"]
+        self.events: list[dict] = []  # no session events are written anymore
 
 
 @pytest.fixture()
@@ -139,7 +129,7 @@ def test_planned_plan_parses_intents_and_expectations(planned) -> None:
     assert extracted.plan.steps[1].depends_on == (1,)
     assert extracted.plan.steps[1].expects[0].id == "edit-1"
     assert len(extracted.digest) == 64
-    assert plan_approval(_repl.events, "planned") is None
+    assert plan_approval(path, "planned") is None
 
 
 def test_plan_approve_records_binding_and_exits_plan_mode(planned) -> None:
@@ -150,21 +140,18 @@ def test_plan_approve_records_binding_and_exits_plan_mode(planned) -> None:
 
     assert "已批准并绑定" in out
     assert repl._plan_mode_active is False
-    assert [event["type"] for event in repl.events] == [
-        "plan/approved",
-        "plan_mode/set",
-    ]
-    binding = repl.events[0]
-    assert binding["task_id"] == "planned"
-    assert binding["ledger"] == str(path)
-    assert binding["step_count"] == 2
-    assert len(binding["plan_digest"]) == 64
-    assert len(Ledger(path, "planned").read()) == before
-    assert plan_approval(repl.events, "planned")["status"] == "approved"
+    # The decision is a ledger fact now, not a session-event write.
+    assert repl.events == []
+    assert len(Ledger(path, "planned").read()) == before + 1
+    decision = plan_approval(path, "planned")
+    assert decision is not None
+    assert decision["status"] == "approved"
+    assert len(decision["plan_digest"]) == 64
+    assert decision["event_id"]  # approval_id is a fresh 12-char id
 
     again = _cmd_plan(args="approve", session_state={"_repl": repl})
     assert "无需重复审批" in again
-    assert len(repl.events) == 2
+    assert len(Ledger(path, "planned").read()) == before + 1
 
 
 def test_plan_approve_executes_through_resume_kernel_plan(
@@ -194,8 +181,8 @@ def test_plan_approve_executes_through_resume_kernel_plan(
     assert "计划已批准并执行" in out
     assert "finalized" in out
     assert calls[0]["task_id"] == "planned"
-    assert calls[0]["approval_id"] == repl.events[0]["id"]
-    assert calls[0]["plan_digest"] == repl.events[0]["plan_digest"]
+    assert len(calls[0]["approval_id"]) == 12  # uuid.uuid4().hex[:12]
+    assert len(calls[0]["plan_digest"]) == 64
 
 
 def test_plan_approve_reports_execution_start_failure(planned, monkeypatch) -> None:
@@ -214,7 +201,7 @@ def test_plan_approve_reports_execution_start_failure(planned, monkeypatch) -> N
 
     assert "执行启动失败" in out
     assert "resume failed" in out
-    assert plan_approval(repl.events, "planned")["status"] == "approved"
+    assert plan_approval(_path, "planned")["status"] == "approved"
 
 
 def test_snapshot_persists_the_plan_approval(planned) -> None:
@@ -227,7 +214,9 @@ def test_snapshot_persists_the_plan_approval(planned) -> None:
     assert snapshot["task_id"] == "planned"
     approval = snapshot["approval"]
     assert approval["status"] == "approved"
-    assert approval["plan_digest"] == repl.events[0]["plan_digest"]
+    decision = plan_approval(path, "planned")
+    assert decision is not None
+    assert approval["plan_digest"] == decision["plan_digest"]
     assert path.exists()
 
 
@@ -248,13 +237,23 @@ def test_resume_restores_approved_state(planned) -> None:
 
 
 def test_resume_ignores_approval_for_a_different_plan_digest(planned) -> None:
-    _path, repl = planned
-    _cmd_plan(args="approve", session_state={"_repl": repl})
-    snapshot = snapshot_for_session(repl)
-    snapshot["approval"]["plan_digest"] = "0" * 64
+    """A snapshot approval for a different plan revision never grants authority.
 
-    restored = ApprovalRepl(_path)
-    restored.events = []
+    The decision is authoritative in the ledger, so the snapshot fallback is
+    only consulted when the ledger has no decision — and then it must still
+    match the ledger's accepted-plan digest.
+    """
+
+    path, repl = planned
+    snapshot = snapshot_for_session(repl)
+    assert snapshot is not None
+    snapshot["approval"] = {
+        "task_id": "planned",
+        "status": "approved",
+        "plan_digest": "0" * 64,
+    }
+
+    restored = ApprovalRepl(path)
     assert restore_session_pointer(
         restored, {"kernel_evidence": snapshot}
     )
@@ -281,13 +280,18 @@ def test_resume_without_approval_stays_pending(planned) -> None:
 
 
 def test_resume_ignores_approval_for_another_task(planned) -> None:
-    _path, repl = planned
-    _cmd_plan(args="approve", session_state={"_repl": repl})
-    snapshot = snapshot_for_session(repl)
-    snapshot["approval"]["task_id"] = "someone-else"
+    """A snapshot approval for another task never leaks into this one."""
 
-    restored = ApprovalRepl(_path)
-    restored.events = []
+    path, repl = planned
+    snapshot = snapshot_for_session(repl)
+    assert snapshot is not None
+    snapshot["approval"] = {
+        "task_id": "someone-else",
+        "status": "approved",
+        "plan_digest": "0" * 64,
+    }
+
+    restored = ApprovalRepl(path)
     assert restore_session_pointer(
         restored, {"kernel_evidence": snapshot}
     )
@@ -303,8 +307,8 @@ def test_plan_reject_keeps_plan_mode(planned) -> None:
 
     assert "已驳回" in out
     assert repl._plan_mode_active is True
-    assert [event["type"] for event in repl.events] == ["plan/rejected"]
-    assert plan_approval(repl.events, "planned")["status"] == "rejected"
+    assert repl.events == []
+    assert plan_approval(_path, "planned")["status"] == "rejected"
 
 
 def test_plan_status_shows_pending_and_approved(planned) -> None:
@@ -347,3 +351,37 @@ def test_plan_approve_fails_closed_when_chain_is_tampered(planned) -> None:
 
     assert "链无效" in out
     assert repl.events == []
+
+
+def test_plan_approval_reads_the_ledger_without_fallback(planned) -> None:
+    """The decision is authoritative from the ledger, not the session events."""
+
+    path, _repl = planned
+    Ledger(path, "planned").append(
+        EventKind.PLAN_APPROVED,
+        EventSource.USER,
+        {"approved": True, "approval_id": "evt-1", "plan_digest": "d" * 64},
+    )
+
+    decision = plan_approval(path, "planned")
+
+    assert decision is not None
+    assert decision["status"] == "approved"
+    assert decision["plan_digest"] == "d" * 64
+    assert decision["event_id"] == "evt-1"
+
+
+def test_plan_reject_writes_plan_rejected_to_the_ledger(planned) -> None:
+    """`/plan reject` appends PLAN_REJECTED; the reader sees it with no fallback."""
+
+    path, repl = planned
+
+    out = _cmd_plan(args="reject", session_state={"_repl": repl})
+
+    assert "已驳回" in out
+    kinds = [event.kind for event in Ledger(path, "planned").read()]
+    assert EventKind.PLAN_REJECTED in kinds
+    assert EventKind.PLAN_APPROVED not in kinds
+    decision = plan_approval(path, "planned")
+    assert decision is not None
+    assert decision["status"] == "rejected"

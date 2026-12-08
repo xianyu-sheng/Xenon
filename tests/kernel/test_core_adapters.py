@@ -39,6 +39,9 @@ class _RunOneTest:
 
 
 def test_test_and_git_bind_without_a_shell_call(tmp_path: Path) -> None:
+    from tests.platform_utils import require_git
+
+    require_git()
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_ok.py").write_text(
         "def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8"

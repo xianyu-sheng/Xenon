@@ -1,11 +1,13 @@
 """Turn routing after the legacy engines were removed (#202/#290).
 
 The old suites asserted "this turn routes to the ReAct engine".  That runtime no
-longer exists, so the durable contract is now:
+longer exists — and neither does the mode selector.  The durable contract is
+now:
 
 * a tool or skill turn runs on the kernel loop;
 * a plain chat turn stays on the direct branch;
-* a mode without a loop profile fails closed instead of switching paradigms.
+* a ``mode_name`` hint (a retired ``--mode`` leftover) no longer influences
+  routing at all: there is exactly one loop.
 """
 
 from __future__ import annotations
@@ -14,7 +16,6 @@ import inspect
 
 import pytest
 
-from xenon.modes import MODE_CATALOG
 from xenon.repl import turn_flow
 from xenon.repl.runtime_adapter import should_route_to_kernel
 
@@ -33,9 +34,15 @@ def _route(**overrides: object) -> bool:
     return should_route_to_kernel(**kwargs)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("mode", list(MODE_CATALOG))
-def test_every_mode_routes_tool_turns_to_the_kernel(mode: str) -> None:
-    assert _route(mode_name=mode)
+def test_tool_turns_route_to_the_kernel() -> None:
+    assert _route()
+
+
+def test_the_mode_hint_does_not_change_routing() -> None:
+    """A retired ``mode_name`` hint is ignored: the loop is not selectable."""
+    assert _route(mode_name="react")
+    assert _route(mode_name="no-such-mode")
+    assert _route(mode_name=None)
 
 
 @pytest.mark.parametrize(
@@ -61,12 +68,6 @@ def test_skills_run_on_the_same_loop() -> None:
 
 def test_chat_turns_do_not_route_to_the_kernel() -> None:
     assert not _route(requires_tools=False)
-    assert not _route(requires_tools=False, mode_name="plan-reflection")
-
-
-def test_unknown_mode_fails_closed() -> None:
-    assert not _route(mode_name="no-such-mode")
-    assert not _route(mode_name="no-such-mode", requires_tools=False)
 
 
 def test_legacy_pending_action_and_recipe_do_not_route() -> None:

@@ -23,7 +23,6 @@ from xenon.kernel.policies import PermissionMode
 from xenon.kernel.strategies import LoopProfile
 from xenon.ledger.events import EventKind, EventSource, canonical_json
 from xenon.ledger.store import Ledger
-from xenon.modes import MODE_CATALOG
 from xenon.repl.execution_policy import ExecutionLevel
 from xenon.repl.model_registry import ModelRegistry
 from xenon.repl.runtime_adapter import (
@@ -373,16 +372,16 @@ def test_routing_and_permission_mapping() -> None:
             recipe=None,
             mode_name=kernel_mode,
         ), f"{kernel_mode} 已有 kernel parity"
-    for legacy_mode in ("not-a-mode",):
-        assert not should_route_to_kernel(
-            runtime_mode="kernel",
-            requires_tools=True,
-            skill_name=None,
-            plan_mode=False,
-            pending=None,
-            recipe=None,
-            mode_name=legacy_mode,
-        ), f"{legacy_mode} 没有 kernel parity，不能静默改跑 ActFirst"
+    # An unknown mode_name is ignored too: there is no mode left to reject.
+    assert should_route_to_kernel(
+        runtime_mode="kernel",
+        requires_tools=True,
+        skill_name=None,
+        plan_mode=False,
+        pending=None,
+        recipe=None,
+        mode_name="not-a-mode",
+    ), "mode_name 已忽略：未知名不再改变路由"
     # A skill turn is a prompt variant, not another execution model.
     assert should_route_to_kernel(
         runtime_mode="kernel",
@@ -715,44 +714,28 @@ def test_runtime_adapter_defaults_to_no_global_step_cap(
     assert overridden.max_steps == 7
 
 
-def test_runtime_adapter_resolves_a_loop_profile_per_mode(tmp_path: Path) -> None:
+def test_runtime_adapter_resolves_the_single_loop_profile(tmp_path: Path) -> None:
     registry = ModelRegistry()
     registry.add_model("test/fake", "fake")
     repl = FakeRepl(tmp_path, registry)
 
-    # Every catalog mode now resolves to a loop profile; there is no per-mode
-    # strategy class and no legacy-only mode left.
-    for mode in MODE_CATALOG:
-        registry.set_mode(mode)
-        adapter = RuntimeAdapter.from_repl(
-            repl, model_ids=["test/fake"], level=ExecutionLevel.EXECUTE
-        )
-        profile = adapter.strategy_profile()
-        assert profile is not None, mode
-
-    registry.set_mode("plan-execute")
-    plan = RuntimeAdapter.from_repl(
+    adapter = RuntimeAdapter.from_repl(
         repl, model_ids=["test/fake"], level=ExecutionLevel.EXECUTE
-    ).strategy_profile()
-    assert plan is not None and plan.plan and plan.follow_plan
+    )
+    profile = adapter.strategy_profile()
+    assert profile is not None
+    assert profile.plan is True
+    assert profile.step_scope is True
+    assert profile.step_reflect is True
 
-    registry.set_mode("plan-reflection")
-    reviewed = RuntimeAdapter.from_repl(
-        repl, model_ids=["test/fake"], level=ExecutionLevel.EXECUTE
-    ).strategy_profile()
-    assert reviewed is not None
-    assert reviewed.plan_review and reviewed.step_reflect
-
-    # Unknown modes fail closed instead of falling back to the bare react phase.
-    unknown = RuntimeAdapter(
+    # A bare adapter (no REPL) resolves the same one loop, not a selectable mode.
+    bare = RuntimeAdapter(
         workspace=tmp_path,
         model_config=ModelConfig(model_id="test/fake"),
         permission=PermissionMode.AUTO_EDIT,
-        strategy_mode="no-such-mode",
     )
-    assert unknown.strategy_profile() is None
-    with pytest.raises(KernelAdapterError, match="unknown kernel strategy"):
-        unknown.run("read README.md", task_id="unknown-mode")
+    assert bare.strategy_profile() is not None
+    assert bare.strategy_profile().plan is True
 
 
 def test_runtime_adapter_runs_real_workspace(tmp_path: Path) -> None:
@@ -787,7 +770,8 @@ def test_run_kernel_turn_renders_and_updates_repl(tmp_path: Path) -> None:
     )
     assert run is not None
     assert run.result.accepted is True
-    assert repl.finished == [("passed", "kernel")]
+    # A1 停双写：kernel 回合不再写 legacy 树/事件流，结果在账本。
+    assert repl.finished == []
     assert repl.rendered
     # The title now carries the evidence label, not a bare "Kernel".
     assert repl.rendered[-1][0].startswith("Kernel · ")
@@ -795,8 +779,7 @@ def test_run_kernel_turn_renders_and_updates_repl(tmp_path: Path) -> None:
     assert repl.ctx_mgr.messages
     assert "交付: commit" in repl.ctx_mgr.messages[-1][0]
     assert repl.ctx_mgr.messages[-1][1] == "test/fake"
-    assert repl.events[-1][0] == "runtime/kernel"
-    assert repl.events[-1][1]["accepted"] is True
+    assert repl.events == []
     assert repl.agent_context.values["_task_state"] is None
 
 
@@ -1034,7 +1017,7 @@ def test_result_summary_branches_and_blocked_rendering(tmp_path: Path) -> None:
     )
     # A stopped run is an execution brake; a run with gaps is labelled.
     assert repl.rendered[-1][0] == "Kernel · 已停止"
-    assert repl.finished == [("degraded", "kernel")]
+    assert repl.finished == []
     assert repl.ctx_mgr.messages
     assert repl.agent_context.values["_task_state"] is None
 
@@ -1048,7 +1031,6 @@ def test_runtime_adapter_plan_only_stops_after_plan(tmp_path: Path) -> None:
         ledger_dir=tmp_path.parent / f"{tmp_path.name}-plan-ledger",
         finalize=False,
         client=client,
-        strategy_mode="react",
         plan_only=True,
     )
 
@@ -1162,7 +1144,7 @@ def test_resume_kernel_plan_renders_execution_result(tmp_path: Path) -> None:
     assert run is not None, repl.ctx_mgr.messages
     assert run.result.accepted is True, run.result.debt
     assert repl.rendered[-1][0].startswith("Kernel · ")
-    assert repl.finished == [("passed", "kernel")]
+    assert repl.finished == []
 
 
 def test_resume_kernel_plan_reports_invalid_digest(tmp_path: Path) -> None:
@@ -1208,7 +1190,7 @@ def test_run_kernel_turn_renders_planned_as_pending_approval(
 
     assert run is not None
     assert run.result.phase.value == "planned"
-    assert repl.finished == [("pending-approval", "kernel")]
+    assert repl.finished == []
     assert repl.rendered[-1][0] == "Kernel · plan"
     assert "Kernel · blocked" not in repl.rendered[-1][0]
     assert repl.agent_context.values["_task_state"] is None
@@ -1253,7 +1235,7 @@ def test_run_kernel_turn_denies_shell_approval(tmp_path: Path) -> None:
     assert repl.confirm_calls == [
         ("bash", {"command": "echo hello"}, "CRITICAL")
     ]
-    assert repl.finished == [("passed", "kernel")]
+    assert repl.finished == []
     assert repl.agent_context.values["_task_state"] is None
 
 
@@ -1277,7 +1259,7 @@ def test_run_kernel_turn_reports_adapter_exception(tmp_path: Path, monkeypatch) 
         callback=ConsoleCallback(verbose=False),
     )
     assert result is None
-    assert repl.finished == [("interrupted", "kernel")]
+    assert repl.finished == []
     assert "boom" in repl.ctx_mgr.messages[-1][0]
     assert repl.agent_context.values["_task_state"] is None
 
@@ -1487,14 +1469,11 @@ def test_runtime_adapter_mcp_allowlist_overrides_selection(
     assert registry.calls == [("weather:forecast", {"city": "Shanghai"})]
 
 
-def test_runtime_adapter_runs_plan_execute_with_llm_planner(
+def test_runtime_adapter_runs_the_loop_with_llm_planner(
     tmp_path: Path,
 ) -> None:
     _repo(tmp_path)
-    client = FakeClient([
-        json.dumps(_plan_dict()),
-        json.dumps({"action": "finish", "answer": "added add() and its test"}),
-    ])
+    client = FakeClient(_responses())
     adapter = RuntimeAdapter(
         workspace=tmp_path,
         model_config=ModelConfig(model_id="test/fake"),
@@ -1502,7 +1481,6 @@ def test_runtime_adapter_runs_plan_execute_with_llm_planner(
         permission=PermissionMode.BYPASS,
         finalize=True,
         client=client,
-        strategy_mode="plan-execute",
     )
     run = adapter.run("add a function and test it", task_id="adapter-plan")
 
@@ -1783,55 +1761,6 @@ def test_kernel_status_bar_snapshot_and_cleanup(tmp_path: Path) -> None:
     assert repl.status_bar.kernel_snapshots[-1] is None
 
 
-def test_turn_path_from_the_tree_reaches_the_adapter(tmp_path: Path, monkeypatch) -> None:
-    """#372 B3: a rewound tree's branch path flows into the adapter run."""
-    from xenon.session.tree import TurnTree
-
-    _repo(tmp_path)
-    registry = ModelRegistry()
-    registry.add_model("test/fake", "fake")
-    repl = FakeRepl(tmp_path, registry)
-    tree = TurnTree()
-    a = tree.append_turn("objective one")
-    tree.finish(a, "passed")
-    tree.append_turn("objective two")
-    tree.move_to(a)  # rewind -> on a side branch
-    repl._turn_tree = tree
-
-    seen: dict = {}
-
-    from xenon.kernel.contracts import TaskPhase, TaskResult
-
-    def capture_turn_path(self, *args, **kwargs):
-        seen["turn_path"] = tuple(kwargs.get("turn_path") or ())
-        return SimpleNamespace(
-            ledger_path=tmp_path / "x.ledger",
-            task_id="captured",
-            result=TaskResult(
-                task_id="captured",
-                accepted=False,
-                phase=TaskPhase.BLOCKED,
-                answer="blocked by test",
-            ),
-        )
-
-    monkeypatch.setattr(
-        "xenon.repl.runtime_adapter.RuntimeAdapter.run",
-        capture_turn_path,
-    )
-    run_kernel_turn(
-        repl,
-        objective="branch task",
-        user_input="branch task",
-        model_ids=["test/fake"],
-        execution_policy=SimpleNamespace(level=ExecutionLevel.EXECUTE),
-        callback=ConsoleCallback(verbose=False),
-        client=FakeClient([json.dumps({"action": "finish", "answer": "ok"})]),
-    )
-    assert seen["turn_path"], "a rewound tree must produce a turn path"
-    assert any("objective one" in item for item in seen["turn_path"])
-
-
 def test_progress_hook_tolerates_a_broken_snapshot(tmp_path: Path, monkeypatch) -> None:
     """#372 E1: progress is cosmetic — a bad snapshot must not break the turn."""
     from xenon.repl.runtime_adapter import kernel_progress_reporter
@@ -1849,52 +1778,6 @@ def test_progress_hook_tolerates_a_broken_snapshot(tmp_path: Path, monkeypatch) 
     reporter(2.0, 100)  # must not raise
 
     assert repl.status_bar.kernel_snapshots == []
-
-
-def test_turn_path_tolerates_a_broken_tree(tmp_path: Path, monkeypatch) -> None:
-    """#372 B3: a broken tree must not break the turn (cosmetic)."""
-    _repo(tmp_path)
-    registry = ModelRegistry()
-    registry.add_model("test/fake", "fake")
-    repl = FakeRepl(tmp_path, registry)
-
-    class BrokenTree:
-        def turn_path(self):
-            raise RuntimeError("tree exploded")
-
-    repl._turn_tree = BrokenTree()
-
-    seen: dict = {}
-
-    def capture_turn_path(self, *args, **kwargs):
-        seen["turn_path"] = tuple(kwargs.get("turn_path") or ())
-        from xenon.kernel.contracts import TaskPhase, TaskResult
-
-        return SimpleNamespace(
-            ledger_path=tmp_path / "x.ledger",
-            task_id="captured",
-            result=TaskResult(
-                task_id="captured",
-                accepted=False,
-                phase=TaskPhase.BLOCKED,
-                answer="blocked by test",
-            ),
-        )
-
-    monkeypatch.setattr(
-        "xenon.repl.runtime_adapter.RuntimeAdapter.run",
-        capture_turn_path,
-    )
-    run_kernel_turn(
-        repl,
-        objective="branch task",
-        user_input="branch task",
-        model_ids=["test/fake"],
-        execution_policy=SimpleNamespace(level=ExecutionLevel.EXECUTE),
-        callback=ConsoleCallback(verbose=False),
-        client=FakeClient([json.dumps({"action": "finish", "answer": "ok"})]),
-    )
-    assert seen["turn_path"] == ()
 
 
 def test_a_blocked_turn_that_asked_a_question_says_so(tmp_path: Path) -> None:

@@ -18,7 +18,7 @@ def _make_repl(tmp_path, monkeypatch) -> REPL:
     return REPL(registry=registry, streaming=False)
 
 
-def test_confirm_plan_approve_exits_plan_mode_and_records(monkeypatch, tmp_path):
+def test_confirm_plan_approve_exits_plan_mode(monkeypatch, tmp_path):
     repl = _make_repl(tmp_path, monkeypatch)
     repl._plan_mode_active = True
     monkeypatch.setattr(sys, "stdin", type("T", (), {"isatty": lambda self: True})())
@@ -28,8 +28,6 @@ def test_confirm_plan_approve_exits_plan_mode_and_records(monkeypatch, tmp_path)
 
     assert result == {"approved": True, "feedback": ""}
     assert repl._plan_mode_active is False
-    events = repl._session_events.read()
-    assert any(e["type"] == "plan/approved" for e in events)
 
 
 def test_confirm_plan_reject_keeps_plan_mode(monkeypatch, tmp_path):

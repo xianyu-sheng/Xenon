@@ -1,0 +1,3 @@
+{"type":"session_meta","payload":{"session_id":"demo-codex"}}
+{"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"p1","input":"*** Begin Patch\n*** Update File: calc.py\n@@\n-return a + b\n+return a + b + 1\n*** Update File: util.py\n@@\n-return x * 2\n+return x * 3\n*** Update File: README.md\n@@\n-# demo\n+# demo (updated)\n*** End Patch"}}
+{"type":"response_item","payload":{"type":"function_call","name":"shell_command","call_id":"sh1","arguments":"{\"command\": \"python -m pytest -q\"}"}}

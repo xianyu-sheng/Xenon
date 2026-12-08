@@ -241,7 +241,7 @@ def interactive_setup(registry: ModelRegistry, model_pool=None) -> None:
         elif choice == "3":
             _select_model(registry, model_pool)
         elif choice == "4":
-            _select_mode(registry)
+            _show_loop(registry)
         elif choice == "5":
             _remove_api_key(registry)
         elif choice == "6":
@@ -459,7 +459,7 @@ def _select_model(registry: ModelRegistry, model_pool=None) -> None:
         console.print("\n[yellow]未选择任何模型[/yellow]\n")
 
 
-def _select_mode(registry: ModelRegistry) -> None:
+def _show_loop(registry: ModelRegistry) -> None:
     """Show the one loop.  Modes are not a setup choice.
 
     The wizard used to ask the user to pick among seven modes, which taught
@@ -469,10 +469,9 @@ def _select_mode(registry: ModelRegistry) -> None:
     """
     from xenon.modes import describe_loop
 
-    current = registry.get_current_mode()
     console.print(
         "\n[bold]当前循环:[/bold] "
-        f"[cyan]{describe_loop(getattr(current, 'loop', None))}[/cyan]\n"
+        f"[cyan]{describe_loop()}[/cyan]\n"
         "[dim]Plan/React/Reflect 是同一循环内的固定阶段，无需切换。[/dim]\n"
     )
 

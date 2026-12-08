@@ -5,12 +5,11 @@
 
 高层入口（推荐）
 ----------------
-- ``run_task(task, *, workspace=..., engine=..., model_priority=...)`` —
+- ``run_task(task, *, workspace=..., model_priority=...)`` —
   在受约束的工作区里跑一个任务，返回结果文本。默认绑定工作区围栏。
 
 底层构件（需要自己组装时用）
 ----------------------------
-- ``list_engines()`` — 列出可选 thinking mode（原“引擎”名，现为同一 loop 的阶段配置）
 - ``register_tool(...)`` — 注册自定义工具（带风险等级，纳入权限门）
 - ``AgentContext`` — 单次运行的状态总线
 - ``SilentCallback`` / ``EngineCallback`` — 事件回调基类
@@ -44,8 +43,6 @@ __all__ = [
     # 高层（带判定）：accepted / evidence / debt / ledger 指针
     "run_task_result",
     "TaskOutcome",
-    # 模式（原“引擎”入口，现在是同一 loop 的 thinking modes）
-    "list_engines",
     # 工具
     "register_tool",
     # 类型
@@ -62,18 +59,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "register_tool": ("xenon.nodes.tool_registry", "register_tool_handler"),
     "TaskOutcome": ("xenon", "TaskOutcome"),
 }
-
-
-def _list_modes() -> tuple[str, ...]:
-    """List the selectable thinking modes (the retired "engines" surface).
-
-    Kept under the old name so existing callers keep working; the values are
-    modes now, because there is exactly one loop.
-    """
-
-    from xenon.modes import MODE_CATALOG
-
-    return tuple(MODE_CATALOG)
 
 
 @dataclass(frozen=True)
@@ -105,7 +90,6 @@ def _run_task(
     task: str,
     *,
     workspace: str | Any = ".",
-    engine: str = "react",
     model_priority: list[str] | None = None,
     callback: Any = None,
     context: Any = None,
@@ -122,7 +106,6 @@ def _run_task(
     Args:
         task: 自然语言任务描述。
         workspace: 工作区根目录（默认当前目录）。文件副作用限制在此目录内。
-        mode: 模式名（默认 "react"，见 ``list_engines()``）；同一循环的阶段配置。
         model_priority: 模型优先级列表；``None`` 时从本地配置读取。
         callback: 事件回调；``None`` 时用 ``SilentCallback``（不输出到终端）。
         context: 可选的 ``AgentContext``；``None`` 时新建一个。
@@ -133,7 +116,6 @@ def _run_task(
 
     Raises:
         ValueError: ``workspace`` 不是已存在的目录，或 ``task`` 为空。
-        KeyError: ``engine`` 模式名未注册。
         RuntimeError: 所有模型均调用失败。
 
     Example::
@@ -142,7 +124,6 @@ def _run_task(
         result = xenon.run_task(
             "给 utils.py 里的 parse_config 补类型标注",
             workspace="/path/to/repo",
-            engine="react",
         )
     """
     from pathlib import Path as _Path
@@ -162,12 +143,10 @@ def _run_task(
 
     from xenon.harness.llm import build_llm_loop_strategy
     from xenon.harness.runner import run_task as _kernel_run_task
-    from xenon.kernel.strategies import LoopProfile
-    from xenon.modes import loop_profile_for
+    from xenon.kernel.strategies import DEFAULT_PROFILE
 
-    profile = loop_profile_for(engine) or LoopProfile()
     strategy = build_llm_loop_strategy(
-        _sdk_model_config(resolved_models[0]), profile
+        _sdk_model_config(resolved_models[0]), DEFAULT_PROFILE
     )
     run = _kernel_run_task(
         task,
@@ -191,7 +170,6 @@ def run_task_result(
     task: str,
     *,
     workspace: str | Any = ".",
-    engine: str = "react",
     model_priority: list[str] | None = None,
     permission: Any = None,
     allow_approval: bool = False,
@@ -207,7 +185,6 @@ def run_task_result(
     return _run_task(
         task,
         workspace=workspace,
-        engine=engine,
         model_priority=model_priority,
         permission=permission,
         allow_approval=allow_approval,
@@ -310,7 +287,6 @@ def _default_model_priority() -> list[str]:
 
 _FACTORIES: dict[str, Any] = {
     "run_task": _run_task,
-    "list_engines": _list_modes,
 }
 
 

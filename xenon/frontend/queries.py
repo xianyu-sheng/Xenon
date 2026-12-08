@@ -30,7 +30,6 @@ MAX_DIFF_BYTES = 200_000
 MAX_DIFF_FILES = 100
 MAX_LEDGER_EVENTS = 500
 MAX_MEMORIES = 200
-MAX_SESSION_LOGS = 100
 GIT_TIMEOUT = 8.0
 
 
@@ -44,15 +43,7 @@ def _loop_label(repl: Any) -> str:
 
     from xenon.modes import describe_loop
 
-    profile = None
-    registry = getattr(repl, "registry", None)
-    get_mode = getattr(registry, "get_current_mode", None)
-    if callable(get_mode):
-        try:
-            profile = getattr(get_mode(), "loop", None)
-        except Exception:  # noqa: BLE001 — a label must not fail a panel
-            profile = None
-    return describe_loop(profile)
+    return describe_loop()
 
 
 def _jsonable(value: Any, *, depth: int = 0) -> Any:
@@ -851,9 +842,10 @@ class DashboardQueries:
         means "the runtime accepted its own plan and is parked at PLANNED", not
         "the operator approved it".  Reading that event as consent made every
         plan-only turn look approved before ``/plan approve`` was ever typed.
-        The approval fact lives in the REPL session events, so this delegates
-        to the canonical resolver instead of re-deriving consent from the
-        ledger.  Returns ``(decision, phase)``; both may be empty.
+        The approval fact lives in the kernel ledger (``PLAN_APPROVED`` /
+        ``PLAN_REJECTED``), so this delegates to the canonical resolver instead
+        of re-deriving consent from the ledger.  Returns ``(decision, phase)``;
+        both may be empty.
         """
 
         repl = self.repl
@@ -1027,62 +1019,15 @@ class DashboardQueries:
         }
 
     def sessions_tree(self) -> dict[str, Any]:
-        """The fork/rewind tree, read from the session event logs.
+        """Fork/rewind tree panel (retired).
 
-        Saved sessions are snapshots; the tree lives in the append-only event
-        logs (`turn/user`, `fork`).  This is read-only: the panel renders what
-        the logs already recorded, including a fork's ``parent``.
+        Fork no longer copies an event-log prefix or records a ``fork`` event —
+        it switches to a new session id whose history lives in the kernel
+        ledger.  The append-only session event logs this panel once read are
+        gone (dual-track collapse), so there is no tree to render.
         """
 
-        from xenon.session.events import session_events_dir
-
-        directory = Path(session_events_dir())
-        if not directory.exists():
-            return {"nodes": [], "roots": [], "error": "没有会话事件日志"}
-        nodes: list[dict[str, Any]] = []
-        try:
-            files = sorted(directory.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
-        except OSError as exc:
-            return {"nodes": [], "roots": [], "error": str(exc)[:500]}
-        for path in files[-MAX_SESSION_LOGS:]:
-            try:
-                events = []
-                with open(path, "r", encoding="utf-8", errors="replace") as handle:
-                    for line in handle:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            record = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(record, dict) and record.get("type"):
-                            events.append(record)
-            except OSError:
-                continue
-            if not events:
-                continue
-            parent = None
-            turns = 0
-            for event in events:
-                if event.get("type") == "turn/user":
-                    turns += 1
-                elif event.get("type") == "fork":
-                    parent = str(event.get("parent") or "") or None
-            tries = [event.get("at") for event in events if isinstance(event.get("at"), (int, float))]
-            nodes.append(
-                {
-                    "id": path.stem,
-                    "parent": parent,
-                    "turns": turns,
-                    "events": len(events),
-                    "first_at": min(tries) if tries else None,
-                    "last_at": max(tries) if tries else None,
-                }
-            )
-        known = {node["id"] for node in nodes}
-        roots = [node["id"] for node in nodes if not node["parent"] or node["parent"] not in known]
-        return {"nodes": nodes, "roots": roots}
+        return {"nodes": [], "roots": []}
 
 
 def dumps(payload: Mapping[str, Any]) -> str:

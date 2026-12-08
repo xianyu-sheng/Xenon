@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.platform_utils import require_git
 from xenon.harness.child_worktree import (
     ChildWorktree,
     WorktreeUnavailable,
@@ -19,6 +20,11 @@ from xenon.harness.child_worktree import (
     is_git_workspace,
     worktree_paths,
 )
+
+
+@pytest.fixture(autouse=True)
+def _require_git():
+    require_git()
 
 
 def _repo(tmp_path: Path) -> Path:

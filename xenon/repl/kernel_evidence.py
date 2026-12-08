@@ -23,7 +23,7 @@ from xenon.kernel.contracts import (
     StepKind,
     ToolIntent,
 )
-from xenon.ledger.events import Event
+from xenon.ledger.events import Event, EventKind
 from xenon.ledger.projections import project_evidence, project_task_state
 from xenon.ledger.store import IntegrityReport, Ledger
 
@@ -122,6 +122,25 @@ def current_kernel_evidence(repl: Any) -> KernelEvidence | None:
     return load_kernel_evidence(pointer)
 
 
+def resume_prompt_for_kernel(evidence: KernelEvidence) -> str | None:
+    """续接提示 for a resumable kernel turn, sourced only from the ledger.
+
+    The A3 ``INTERRUPT`` marker says *whether* a turn is resumable; the prompt
+    says *why*, from the same fact — never prose the ledger did not record.
+    """
+
+    state = evidence.task_state
+    if not state.get("resumable"):
+        return None
+    interrupt = state.get("last_interrupt") or {}
+    reason = str(interrupt.get("reason") or "interrupted")
+    label = {"cancelled": "用户取消", "crashed": "进程中断"}.get(reason, reason)
+    return (
+        f"（续接上一轮任务：上一轮因「{label}」未完成。"
+        f"请先复核已完成的进度，再从中断处继续，最后给出结论。）\n"
+    )
+
+
 def kernel_ledger_files(limit: int = 20) -> list[Path]:
     root = kernel_ledger_dir()
     if not root.is_dir():
@@ -157,8 +176,7 @@ def _current_approval_for_snapshot(
 ) -> dict[str, Any] | None:
     """Approval fact to persist with the pointer (never authority by itself)."""
 
-    events = getattr(getattr(repl, "_session_events", None), "read", None)
-    live = plan_approval(events() if callable(events) else (), task_id)
+    live = plan_approval(getattr(repl, "_last_kernel_ledger", None), task_id)
     if live is not None:
         return {
             "task_id": task_id,
@@ -218,30 +236,47 @@ def _tool_summary(evidence: Mapping[str, Any]) -> str:
     return f"🔧 {len(receipts)} 次（{parts}）· 失败 {failed}"
 
 
-def plan_approval(events: Any, task_id: str) -> Mapping[str, Any] | None:
-    """Latest plan decision for one kernel task, or None.
+def _plan_decision_from_ledger(
+    ledger_path: Path | str | None, task_id: str
+) -> Mapping[str, Any] | None:
+    """Latest PLAN_APPROVED / PLAN_REJECTED decision in one ledger, or None."""
 
-    Plan approval is a REPL decision, so it lives in session events rather
-    than the append-only kernel ledger.  Only events bound to this task_id
-    count; a decision for another task never leaks across turns.
-    """
-
+    if ledger_path is None:
+        return None
+    try:
+        events = Ledger.open(ledger_path).read()
+    except Exception:  # noqa: BLE001 — an unreadable ledger means "no decision"
+        return None
     latest: Mapping[str, Any] | None = None
-    for event in events or ():
-        if not isinstance(event, Mapping):
+    for event in events:
+        kind = getattr(event, "kind", None)
+        if kind not in (EventKind.PLAN_APPROVED, EventKind.PLAN_REJECTED):
             continue
-        kind = str(event.get("type") or "")
-        if kind not in {"plan/approved", "plan/rejected"}:
+        if str(getattr(event, "task_id", "") or "") != str(task_id):
             continue
-        if str(event.get("task_id") or "") != str(task_id):
-            continue
+        payload = getattr(event, "payload", None) or {}
         latest = {
-            "status": "approved" if kind == "plan/approved" else "rejected",
-            "plan_digest": str(event.get("plan_digest") or ""),
-            "at": event.get("at"),
-            "event_id": event.get("id"),
+            "status": "approved" if kind is EventKind.PLAN_APPROVED else "rejected",
+            "plan_digest": str(payload.get("plan_digest") or ""),
+            "at": str(getattr(event, "ts", "") or ""),
+            "event_id": str(payload.get("approval_id") or ""),
         }
     return latest
+
+
+def plan_approval(
+    ledger_path: Path | str | None,
+    task_id: str,
+) -> Mapping[str, Any] | None:
+    """Latest plan decision for one kernel task, or None.
+
+    The decision lives in the kernel ledger: ``PLAN_APPROVED`` (approve) or
+    ``PLAN_REJECTED`` (reject), both bound to the task's own ledger.  Only a
+    decision for this ``task_id`` counts; a decision for another task never
+    leaks across turns.
+    """
+
+    return _plan_decision_from_ledger(ledger_path, task_id)
 
 
 def planned_plan(evidence: KernelEvidence) -> ExtractedPlan | None:
@@ -384,15 +419,14 @@ def _parse_plan(raw: Mapping[str, Any]) -> PlanProposal:
 def resolve_plan_approval(
     repl: Any, evidence: KernelEvidence
 ) -> Mapping[str, Any] | None:
-    """Approval for this ledger: live session events first, snapshot second.
+    """Approval for this ledger: the ledger decision first, snapshot second.
 
     A snapshot is only trusted when its task id and plan digest match the
     ledger.  A decision for another task, or for a different plan revision,
     never leaks into this view.
     """
 
-    events = getattr(getattr(repl, "_session_events", None), "read", None)
-    live = plan_approval(events() if callable(events) else (), evidence.task_id)
+    live = plan_approval(evidence.ledger_path, evidence.task_id)
     if live is not None:
         return live
     snapshot = getattr(repl, "_kernel_plan_approval", None)
@@ -629,5 +663,6 @@ __all__ = [
     "render_kernel_evidence",
     "resolve_plan_approval",
     "restore_session_pointer",
+    "resume_prompt_for_kernel",
     "snapshot_for_session",
 ]

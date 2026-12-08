@@ -56,9 +56,7 @@ def _cmd_run(
             i += 1
 
     if not workflow_path:
-        workflow_path = registry.get_current_mode().workflow_template
-        if not workflow_path:
-            return "❌ 未指定工作流文件且当前模式无默认模板"
+        return "❌ 未指定工作流文件（用法：/run <workflow.yaml> [--init key=value]）"
 
     try:
         config = load_yaml(workflow_path)
@@ -421,7 +419,6 @@ def _cmd_sub_agent(*, args: str, session_state: dict, repl=None, **kwargs: Any) 
 
     from xenon.harness.child import (
         CHILD_PROFILES,
-        child_evidence,
         child_permission_for,
         run_child_task,
         run_child_tasks,
@@ -541,21 +538,13 @@ def _cmd_sub_agent(*, args: str, session_state: dict, repl=None, **kwargs: Any) 
             ),
         )
 
-    # The parent records a pointer to each child ledger; it never copies the
-    # child's events into its own ledger (single-writer stays intact).
-    log = getattr(repl, "_session_events", None)
-    if log is not None:
-        for outcome in outcomes:
-            try:
-                log.append(
-                    "child_task",
-                    role="tool",
-                    content=outcome.objective[:200],
-                    metadata=child_evidence(outcome),
-                )
-            except Exception:  # noqa: BLE001 — evidence must not break the run
-                pass
-
+    # Each child's pointer and lifecycle are already in the parent ledger:
+    # `run_child_task`/`run_child_tasks` write CHILD_STARTED before the spawn and
+    # CHILD_FINISHED/CHILD_INTERRUPTED at the outcome (see harness/child.py
+    # record_child_started/record_child_outcome), carrying the branch seal.  The
+    # session-event `child_task` shadow that duplicated this pointer was retired
+    # during the dual-track collapse: it had no reader, and the ledger pointer is
+    # strictly stronger (base_seq/base_hash, not just the ledger path).
     delivered = sum(1 for outcome in outcomes if outcome.delivered)
     repair_note = (
         f"\n\n♻️ 补记 {len(repaired)} 个上轮未结束的子任务: "

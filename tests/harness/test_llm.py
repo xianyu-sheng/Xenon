@@ -62,7 +62,7 @@ class FakeClient:
         return self.responses.pop(0)
 
 
-def _responses(*, invalid_first: bool = False) -> list[str]:
+def _responses(*, invalid_first: bool = False, step_reflect: bool = False) -> list[str]:
     plan = _plan_dict()
     files = plan["steps"][0]["params"]["files"]
     responses = [
@@ -99,6 +99,12 @@ def _responses(*, invalid_first: bool = False) -> list[str]:
             }
         ),
     ]
+    if step_reflect:
+        # The default profile reflects after every deterministic step close.
+        # Step 1 closes, the reviewer answers `reflect: null` (genuinely done),
+        # then step 2's actor runs.  The last step does not re-enter the step
+        # sub-loop, so no review fires for it.
+        responses.insert(1, json.dumps({"reflect": None}))
     if invalid_first:
         responses.insert(0, "this is not an action")
     return responses
@@ -488,7 +494,7 @@ def test_cli_natural_language_path(tmp_path: Path, monkeypatch) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     _repo(repo)
-    client = FakeClient([json.dumps(_plan_dict())] + _responses())
+    client = FakeClient([json.dumps(_plan_dict())] + _responses(step_reflect=True))
     monkeypatch.setattr(llm, "chat_completion", client)
     output = tmp_path / "out" / "result.json"
     args = _parser().parse_args(

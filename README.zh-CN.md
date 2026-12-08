@@ -15,15 +15,26 @@
 
 <p align="center">模型可以提案，但不能把未验证的效果说成交付。<br/>Xenon 把每一步工具执行变成 typed receipt，把每个 claim 绑定到 fact，把不能验证的部分显式变成 debt 或 abstain。</p>
 
+<h3 align="center">一个 agent 验证层，而不是又一个编码 agent。</h3>
+
+<p align="center">Xenon 决定「做完」算不算数——对自己的运行，也对<b>别的 agent</b>。</p>
+
+- **审计别的 agent**——把它指向 Claude Code、Codex 或 DeepSeek Harness 的日志，区分「日志声称的」与「工作区实际显示的」。
+- **可被别的 harness 作为 MCP server 调用**——五个工具，让别的 agent 在说「做完」之前核对自己的工作。
+- **一个账本，一套可回放的真相**——每一步工具调用是一条 typed receipt，每个 claim 绑到一个 fact，验证不了的部分是显式 debt，绝不悄悄变成「做完」。
+
+> 目前是 **research beta**：机制齐备、有真实 TTY 与真实任务证据（`docs/evidence/`），但内核路径尚未重跑 SWE-bench。别把它当生产工具用。
+
 <p align="center">
   <b>v1.1</b> · 单一内核循环 · 每轮入账 · TS 界面 + 本地面板 · 可被其他 Agent 调用（MCP server）<br/>
   <b>4,200+</b> 测试 · <b>Python 3.10–3.12</b> · <b>Node.js 20+</b>（界面）
 </p>
 
 <p align="center">
+  <a href="#审计其他-agent">审计</a> ·
+  <a href="#作为-mcp-server">MCP server</a> ·
   <a href="#安全机制">安全机制</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="#作为-mcp-server">接入 Claude Code</a> ·
   <a href="#内核架构">内核架构</a> ·
   <a href="#证据与失败语义">证据</a> ·
   <a href="#评测">评测</a> ·
@@ -35,42 +46,47 @@
 > [!TIP]
 > **The model proposes; the harness proves.** Xenon 不把 LLM 当裁判，也不让多个同构引擎各自解释工具。它只保留一个 `LoopRuntime`：模型输出 capability action，catalog 绑定工具，gateway 返回 receipt，controller 决定 repair/debt，`Finalizer` 独占交付提交。
 
-## v1.0 意味着什么
+## 审计其他 Agent
 
-1.0 不是加功能，而是把「凭什么叫完成」这件事收口成可检查的机制：
+同一套「claim vs receipt」的拆分，也能用在别人的会话上。把 Xenon 指向 Claude Code、Codex 或 DeepSeek Harness 的日志，它会把**日志声称的**与**工作区实际显示的**分开：
 
-- **每一轮都进账本**——包括纯对话。`/evidence` 看到的是同一份真相，不是模型自述。
-- **只有一条执行与验证链**：7 个同构引擎已删除，模式只是同一个循环的阶段参数。
-- **交付有物理边界**：只有 `Finalizer` 能提交；preflight 审计不过就回滚本次 commit。
-- **崩溃恢复精确到调用**：`tool_started` 无回执 → 标记「结果未知」并开 debt，绝不自动重放有副作用的调用。
-- **凭证静态加密**：Windows DPAPI（可选 keyring），明文只在兜底时出现且被明确标注。
-- **界面只有一套**：TypeScript（Ink）前端，构建产物随 wheel 分发；内置编辑器是显式 opt-in，不静默降级。
-- **能力双向**：既能用别人的 MCP server，也能**作为 MCP server** 被 Claude Code 等 Agent 调用。
+```
+$ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspace ~/repo
+**❌ 声明与工作区冲突**
+**日志声明：** 改动 3 个文件 · 命令 1 条；声明只是声明，不是证据。
+**工作区实测：** 相对基线变动 2 个文件
+## 与工作区冲突（1）
+- `CHANGELOG.md` — 日志声称改过，工作区没有对应改动
+```
 
-## v1.1 带来了什么
+接一个新 agent 只是写一个 adapter——一个记录读取器 + 一张工具语义表，不是一条新流水线；这个契约由跑遍每个 adapter 的测试钉住。要往哪走、以及刻意不做什么，见 [DIRECTION](docs/DIRECTION.md)。
 
-1.1 让证据从「要读一长串转录」变成「打开就看」。
+## 作为 MCP server
 
-<p align="center">
-  <img src="docs/evidence/component-matrix/img/dashboard-grid.png" alt="两轮真实任务后的 Xenon 面板：只读轮证据为 partial，Diff 显示已验证的 calc.py 补丁，执行过程显示哈希链，证据链完整" width="900">
-</p>
+Xenon 可以把「跑任务 + 读证据 + 审计别人的记录」暴露给其他 Agent：
 
-上面这张图不是设计稿。`docs/evidence/component-matrix/capture_dashboard.py` 在真实 ConPTY 里启动随包发布的前端（`node frontend/dist/cli.js`），像用户一样键入两轮任务、回答审批卡，再用 headless Chrome 拍下活页面：
+```bash
+xenon mcp-serve --workspace /path/to/repo --permission read-only
+```
 
-| 轮次 | 输入 | 面板显示 |
-|---|---|---|
-| 1 | `读 README.md 和 calc.py，告诉我 add 函数有什么 bug，先不要改任何文件。` | 4 次 `read` 回执、答案引用文件原文、**证据 `partial`**——它说明自己没跑 pytest，角标与回答一致 |
-| 2 | `修复 calc.py 里的 add … 然后运行 python -m pytest tests -q 确认通过。` | `apply_patch` + 审批 + `test_run`、**证据 `verified`**、Diff `M calc.py`、交付 commit `ff28727` |
+```bash
+# 接入 Claude Code（本地配置）
+claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission read-only
+```
 
-- **本地面板**——`xenon --dashboard`（或 `/dashboard`）在 `127.0.0.1` 起面板：随机端口 + 每进程 token（没有 token 返回 `401`，`XENON_DASHBOARD=0` 关闭）。≥1400px 四宫格，以下折叠成标签页；终端与浏览器驱动**同一个**内核会话、同一个审批。
-- **TypeScript + Ink 前端**随 wheel 预构建分发：跑者动画、欢迎卡、状态栏、审批/计划/提问面板。
-- **写入范围契约贯通到验证层**——「先不要改任何文件」不会再为那个文件开出 `file_changed` 债务；相对的「不要修改其他文件」仍保留点名目标可写。
-- **点名的读是下限**——「读 README.md 和 calc.py」不会再被分类器改判成闲聊、凭记忆作答，而是走只读工具轮。
-- **组件矩阵**：九个真实任务场景，全部从发布入口进入，**54/54** 断言通过，墙钟与真实计费一并记录于 [`docs/evidence/component-matrix`](docs/evidence/component-matrix/)。
+五个工具：一个跑任务，四个回答「算不算数」。
 
-<p align="center">
-  <img src="docs/evidence/component-matrix/img/dashboard-tabs.png" alt="同一会话在 1400px 以下的标签布局：总览含各模型 token、费用与缓存命中率" width="900">
-</p>
+| 工具 | 作用 |
+|---|---|
+| `xenon_run_task` | 在工作区跑一轮内核任务，返回账本指针与证据标签 |
+| `xenon_verify` | 事中：我改了这几个文件——算数吗？（逐条 `matched` / `contradicted` / `out_of_scope`，外加改了却没声称的） |
+| `xenon_evidence` | 读一份账本，给出 phase / 证据 / claim↔receipt / 实际调用 |
+| `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么（最多 5 条决定性事实） |
+| `xenon_audit` | 审计另一个 Agent 的 transcript，区分「冲突」与「无法核验」 |
+
+默认 **read-only 且 fail-closed**：没有交互式审批通道时，需要授权的调用直接失败并说明原因，不会挂起。
+完整的安装、注册、权限、排错手册见 [MCP_SERVER](docs/reference/MCP_SERVER.md)；
+Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs/evidence/mcp-claude-integration/)。
 
 ## 安全机制
 
@@ -107,62 +123,6 @@ Xenon 想解决的是另一件事——**它凭什么说「做完了」**：
 - **能拦住的硬规则**：工作区之外的写入、只读模式下的写入、能力/副作用不匹配**不经询问直接拒绝**；`git push` 与破坏性命令需要明确的人类审批（无人能回答时 fail-closed 拒绝）；其余越权走一次性授权，用完即撤销。
 
 一句话：**Claude Code 让你更快地完成工作；Xenon 试图让「完成」这件事可以被检查。**
-
-> 目前是 **research beta**：机制齐备、有真实 TTY 与真实任务证据（`docs/evidence/`），但内核路径尚未重跑 SWE-bench。别把它当生产工具用。
-
-## 快速开始
-
-需要 **Python 3.10–3.12** 与 **Node.js 20+**（交互界面是 TypeScript 前端；wheel 已内置构建产物）。
-
-```bash
-# 从 GitHub Releases 安装（不依赖 PyPI；wheel 自带界面，无需 npm）
-pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
-
-xenon --version   # 1.1.1
-xenon             # 首次运行：若未配置凭证，界面会提示输入 /setup
-```
-
-Windows 若提示 `'xenon' 不是内部或外部命令`，把 pip 输出的 Scripts 路径加入 `PATH`，或直接使用 `python -m xenon`。
-
-```bash
-# 源码安装
-git clone --depth 1 https://github.com/xianyu-sheng/Xenon.git
-cd Xenon && python -m venv .venv
-.venv/Scripts/python -m pip install -e .        # Windows
-source .venv/bin/activate && pip install -e .   # Linux / macOS
-
-# 构建交互前端（源码检出没有构建产物；wheel 安装可跳过）
-cd frontend && npm ci && npm run build:release && cd ..
-```
-
-首次启动后：`/setup` 选厂商、填 Key（掩码输入、静态加密保存）、选模型与模式。
-
-## 作为 MCP server
-
-Xenon 可以把「跑任务 + 读证据 + 审计别人的记录」暴露给其他 Agent：
-
-```bash
-xenon mcp-serve --workspace /path/to/repo --permission read-only
-```
-
-```bash
-# 接入 Claude Code（本地配置）
-claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission read-only
-```
-
-五个工具：一个跑任务，四个回答「算不算数」。
-
-| 工具 | 作用 |
-|---|---|
-| `xenon_run_task` | 在工作区跑一轮内核任务，返回账本指针与证据标签 |
-| `xenon_verify` | 事中：我改了这几个文件——算数吗？（逐条 `matched` / `contradicted` / `out_of_scope`，外加改了却没声称的） |
-| `xenon_evidence` | 读一份账本，给出 phase / 证据 / claim↔receipt / 实际调用 |
-| `xenon_blocking_reason` | 这一轮为什么没交付、下一步做什么（最多 5 条决定性事实） |
-| `xenon_audit` | 审计另一个 Agent 的 transcript，区分「冲突」与「无法核验」 |
-
-默认 **read-only 且 fail-closed**：没有交互式审批通道时，需要授权的调用直接失败并说明原因，不会挂起。
-完整的安装、注册、权限、排错手册见 [MCP_SERVER](docs/reference/MCP_SERVER.md)；
-Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs/evidence/mcp-claude-integration/)。
 
 ## 内核架构
 
@@ -242,6 +202,33 @@ Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs
 /resume     只恢复 ledger pointer，不重放已执行副作用
 ```
 
+## 快速开始
+
+需要 **Python 3.10–3.12** 与 **Node.js 20+**（交互界面是 TypeScript 前端；wheel 已内置构建产物）。
+
+```bash
+# 从 GitHub Releases 安装（不依赖 PyPI；wheel 自带界面，无需 npm）
+pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
+
+xenon --version   # 1.1.1
+xenon             # 首次运行：若未配置凭证，界面会提示输入 /setup
+```
+
+Windows 若提示 `'xenon' 不是内部或外部命令`，把 pip 输出的 Scripts 路径加入 `PATH`，或直接使用 `python -m xenon`。
+
+```bash
+# 源码安装
+git clone --depth 1 https://github.com/xianyu-sheng/Xenon.git
+cd Xenon && python -m venv .venv
+.venv/Scripts/python -m pip install -e .        # Windows
+source .venv/bin/activate && pip install -e .   # Linux / macOS
+
+# 构建交互前端（源码检出没有构建产物；wheel 安装可跳过）
+cd frontend && npm ci && npm run build:release && cd ..
+```
+
+首次启动后：`/setup` 选厂商、填 Key（掩码输入、静态加密保存）、选模型与模式。
+
 ## 评测
 
 固定协议，逐项冻结，任何人可复现：
@@ -265,6 +252,43 @@ Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs
 > 重跑已列入路线（见 Issues），结果无论好坏都会公开。
 
 完整协议、逐次结果、判定日志与 sha256 归档见 [EVAL_RESULTS](docs/notes/EVAL_RESULTS.md)。
+
+## v1.0 意味着什么
+
+1.0 不是加功能，而是把「凭什么叫完成」这件事收口成可检查的机制：
+
+- **每一轮都进账本**——包括纯对话。`/evidence` 看到的是同一份真相，不是模型自述。
+- **只有一条执行与验证链**：7 个同构引擎已删除，模式只是同一个循环的阶段参数。
+- **交付有物理边界**：只有 `Finalizer` 能提交；preflight 审计不过就回滚本次 commit。
+- **崩溃恢复精确到调用**：`tool_started` 无回执 → 标记「结果未知」并开 debt，绝不自动重放有副作用的调用。
+- **凭证静态加密**：Windows DPAPI（可选 keyring），明文只在兜底时出现且被明确标注。
+- **界面只有一套**：TypeScript（Ink）前端，构建产物随 wheel 分发；内置编辑器是显式 opt-in，不静默降级。
+- **能力双向**：既能用别人的 MCP server，也能**作为 MCP server** 被 Claude Code 等 Agent 调用。
+
+## v1.1 带来了什么
+
+1.1 让证据从「要读一长串转录」变成「打开就看」。
+
+<p align="center">
+  <img src="docs/evidence/component-matrix/img/dashboard-grid.png" alt="两轮真实任务后的 Xenon 面板：只读轮证据为 partial，Diff 显示已验证的 calc.py 补丁，执行过程显示哈希链，证据链完整" width="900">
+</p>
+
+上面这张图不是设计稿。`docs/evidence/component-matrix/capture_dashboard.py` 在真实 ConPTY 里启动随包发布的前端（`node frontend/dist/cli.js`），像用户一样键入两轮任务、回答审批卡，再用 headless Chrome 拍下活页面：
+
+| 轮次 | 输入 | 面板显示 |
+|---|---|---|
+| 1 | `读 README.md 和 calc.py，告诉我 add 函数有什么 bug，先不要改任何文件。` | 4 次 `read` 回执、答案引用文件原文、**证据 `partial`**——它说明自己没跑 pytest，角标与回答一致 |
+| 2 | `修复 calc.py 里的 add … 然后运行 python -m pytest tests -q 确认通过。` | `apply_patch` + 审批 + `test_run`、**证据 `verified`**、Diff `M calc.py`、交付 commit `ff28727` |
+
+- **本地面板**——`xenon --dashboard`（或 `/dashboard`）在 `127.0.0.1` 起面板：随机端口 + 每进程 token（没有 token 返回 `401`，`XENON_DASHBOARD=0` 关闭）。≥1400px 四宫格，以下折叠成标签页；终端与浏览器驱动**同一个**内核会话、同一个审批。
+- **TypeScript + Ink 前端**随 wheel 预构建分发：跑者动画、欢迎卡、状态栏、审批/计划/提问面板。
+- **写入范围契约贯通到验证层**——「先不要改任何文件」不会再为那个文件开出 `file_changed` 债务；相对的「不要修改其他文件」仍保留点名目标可写。
+- **点名的读是下限**——「读 README.md 和 calc.py」不会再被分类器改判成闲聊、凭记忆作答，而是走只读工具轮。
+- **组件矩阵**：九个真实任务场景，全部从发布入口进入，**54/54** 断言通过，墙钟与真实计费一并记录于 [`docs/evidence/component-matrix`](docs/evidence/component-matrix/)。
+
+<p align="center">
+  <img src="docs/evidence/component-matrix/img/dashboard-tabs.png" alt="同一会话在 1400px 以下的标签布局：总览含各模型 token、费用与缓存命中率" width="900">
+</p>
 
 ## 收录
 
@@ -303,6 +327,7 @@ Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs
 | Harness / 内核说明 | [HARNESS](docs/reference/HARNESS.md) |
 | MCP server（接入其他 Agent） | [MCP_SERVER](docs/reference/MCP_SERVER.md) |
 | 外部审计（审计别人的记录） | [EXTERNAL_AUDIT](docs/reference/EXTERNAL_AUDIT.md) |
+| 不可逆动作（veto / 审批 / finalizer） | [IRREVERSIBLE_ACTIONS](docs/reference/IRREVERSIBLE_ACTIONS.md) · [威胁模型](docs/THREAT_MODEL.md) |
 | 扩展开发 | [EXTENDING](docs/EXTENDING.md) |
 | 评测 | [EVAL_PROTOCOL](docs/eval/XENON_EVAL_PROTOCOL.md) · [EVAL_RESULTS](docs/notes/EVAL_RESULTS.md) |
 | 真实 TTY 证据 | [docs/evidence](docs/evidence) |
@@ -317,7 +342,7 @@ Claude Code 的真实握手记录见 [docs/evidence/mcp-claude-integration](docs
   内核路径没重跑 SWE-bench，也没有多用户/长周期验证。生产环境请用成熟工具。
 - **哈希链证明过程，不证明结论。** 它能发现损坏、单点篡改与重排；防不住有写权限的人整链重算，除非启用可选的 HMAC 锚点。
 - **abstain 是产品行为。** 无法确定性验证的语义要求不会被包装成 pass。
-- **审批不是 sandbox。** 外部 MCP server 仍需在受控环境运行；approval 只是调用边界。
+- **审批是单次调用上的人类裁决——不是 sandbox，也不是安全证明。** 批准 `run X` 只表示「我接受这一次调用」，不表示「引出这次调用的内容是可信的」。不可信代码请用 OS/容器级隔离，外部 MCP server 在受控环境运行。见 [不可逆动作](docs/reference/IRREVERSIBLE_ACTIONS.md)。
 - **SWE-bench 数字有样本和预算限制。** 请按 EVAL_RESULTS 的协议阅读，不要把 30 例子集当成榜单结论。
 
 ## License

@@ -428,14 +428,6 @@ def test_plan_projection_is_read_from_the_ledger(tmp_path: Path) -> None:
     assert payload["current"] is None
 
 
-class _SessionEvents:
-    def __init__(self, events: list[dict]) -> None:
-        self._events = events
-
-    def read(self) -> list[dict]:
-        return list(self._events)
-
-
 def _plan_only_ledger(tmp_path: Path) -> Path:
     """The shape a plan-only kernel turn leaves: parked at PLANNED.
 
@@ -467,7 +459,6 @@ def _plan_only_ledger(tmp_path: Path) -> Path:
 def test_an_awaiting_plan_is_not_reported_as_accepted(tmp_path: Path) -> None:
     ledger = _plan_only_ledger(tmp_path)
     repl = _Repl()
-    repl._session_events = _SessionEvents([])
 
     payload = DashboardQueries(
         _StubHost(tmp_path, run=_Run(ledger), ledger=ledger, repl=repl)
@@ -483,21 +474,15 @@ def test_the_operators_approval_is_the_authority(tmp_path: Path, monkeypatch) ->
 
     ledger = _plan_only_ledger(tmp_path)
     monkeypatch.setattr(kernel_evidence, "kernel_ledger_dir", lambda: tmp_path)
-    repl = _Repl()
-    repl._session_events = _SessionEvents(
-        [
-            {
-                "type": "plan/approved",
-                "task_id": "t-1",
-                "plan_digest": "d",
-                "at": 1.0,
-                "event_id": "e-1",
-            }
-        ]
+    # The operator's decision is a ledger fact, not a session-event write.
+    Ledger.open(ledger, task_id="t-1").append(
+        EventKind.PLAN_APPROVED,
+        EventSource.USER,
+        {"approved": True, "approval_id": "e-1", "plan_digest": "d"},
     )
 
     payload = DashboardQueries(
-        _StubHost(tmp_path, run=_Run(ledger), ledger=ledger, repl=repl)
+        _StubHost(tmp_path, run=_Run(ledger), ledger=ledger, repl=_Repl())
     ).plan()
 
     assert payload["accepted"] is True
@@ -510,13 +495,14 @@ def test_a_rejected_plan_is_reported_as_rejected(tmp_path: Path, monkeypatch) ->
 
     ledger = _plan_only_ledger(tmp_path)
     monkeypatch.setattr(kernel_evidence, "kernel_ledger_dir", lambda: tmp_path)
-    repl = _Repl()
-    repl._session_events = _SessionEvents(
-        [{"type": "plan/rejected", "task_id": "t-1", "plan_digest": "d", "at": 2.0}]
+    Ledger.open(ledger, task_id="t-1").append(
+        EventKind.PLAN_REJECTED,
+        EventSource.USER,
+        {"approved": False, "plan_digest": "d"},
     )
 
     payload = DashboardQueries(
-        _StubHost(tmp_path, run=_Run(ledger), ledger=ledger, repl=repl)
+        _StubHost(tmp_path, run=_Run(ledger), ledger=ledger, repl=_Repl())
     ).plan()
 
     assert payload["rejected"] is True
@@ -530,17 +516,12 @@ def test_a_decision_for_another_task_never_leaks(tmp_path: Path, monkeypatch) ->
     ledger = _plan_only_ledger(tmp_path)
     monkeypatch.setattr(kernel_evidence, "kernel_ledger_dir", lambda: tmp_path)
     repl = _Repl()
-    repl._session_events = _SessionEvents(
-        [
-            {
-                "type": "plan/approved",
-                "task_id": "other-task",
-                "plan_digest": "d",
-                "at": 1.0,
-                "event_id": "e-1",
-            }
-        ]
-    )
+    # A snapshot approval bound to another task must not grant authority here.
+    repl._kernel_plan_approval = {
+        "task_id": "other-task",
+        "status": "approved",
+        "plan_digest": "d",
+    }
 
     payload = DashboardQueries(
         _StubHost(tmp_path, run=_Run(ledger), ledger=ledger, repl=repl)
@@ -550,29 +531,11 @@ def test_a_decision_for_another_task_never_leaks(tmp_path: Path, monkeypatch) ->
     assert payload["accepted"] is False
 
 
-def test_sessions_tree_reports_the_fork_parent(tmp_path: Path, monkeypatch) -> None:
-    events = tmp_path / "events"
-    events.mkdir()
-    (events / "root.jsonl").write_text(
-        json.dumps({"type": "turn/user", "at": 1.0}) + "\n", encoding="utf-8"
-    )
-    (events / "fork-1.jsonl").write_text(
-        json.dumps({"type": "turn/user", "at": 2.0})
-        + "\n"
-        + json.dumps({"type": "fork", "parent": "root", "turns": 1, "at": 3.0})
-        + "\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        "xenon.session.events.session_events_dir", lambda: str(events)
-    )
+def test_sessions_tree_is_retired(tmp_path: Path) -> None:
+    """The fork/rewind event-log tree is gone with the dual-track collapse."""
 
     payload = DashboardQueries(_StubHost(tmp_path)).sessions_tree()
-    nodes = {node["id"]: node for node in payload["nodes"]}
-    assert nodes["fork-1"]["parent"] == "root"
-    assert nodes["fork-1"]["turns"] == 1
-    assert nodes["root"]["parent"] is None
-    assert payload["roots"] == ["root"]
+    assert payload == {"nodes": [], "roots": []}
 
 
 def test_queries_report_a_missing_ledger_instead_of_raising(tmp_path: Path) -> None:

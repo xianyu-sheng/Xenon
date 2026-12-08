@@ -62,7 +62,7 @@ git status: (clean)
 | 原子性 | outcome 先写 `.tmp` 再 `os.replace`，父级读不到半截 JSON |
 | 模型配置 | 只序列化数据字段；`usage_sink`/`should_cancel`/`progress_sink` 是父进程回调，不跨界，子级开销记在自己的账本里 |
 | 测试接缝 | 注入 `client`/`gateway_context` 时留在同进程（假客户端无法跨界）；此时超时**不谎报** `killed`，错误文案写明「thread abandoned, not killed」 |
-| 父级可见性 | `child_evidence` 增加 `pid` 与 `killed`，父级能证明子级是否真的结束了 |
+| 父级可见性 | 父账 `CHILD_INTERRUPTED` 带 `pid` 与 `error`，父级能证明子级是否真的结束了 |
 
 ## 明确没做（避免复活已废弃机制）
 

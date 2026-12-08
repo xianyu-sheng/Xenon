@@ -263,13 +263,13 @@ class TestGracefulRestartIntegration:
         # 恢复原工作目录
         os.chdir(original_cwd)
 
-    def test_mode_switching_during_restore(self, mock_full_repl, tmp_path):
-        """模式切换恢复。"""
+    def test_no_mode_switching_during_restore(self, mock_full_repl, tmp_path):
+        """模式选择已移除：恢复会话时不再切换任何模式。"""
         from xenon.repl.graceful_restart import GracefulRestartManager
 
         manager = GracefulRestartManager(mock_full_repl)
 
-        # 创建会话文件（指定不同模式）
+        # 会话文件里残留的 ``current_mode`` 字段（旧快照）应被忽略。
         session_file = tmp_path / "session.json"
         session_data = {
             "version": 1,
@@ -286,9 +286,8 @@ class TestGracefulRestartIntegration:
         # 恢复会话
         outcome = manager.restore_session_state(session_file)
 
-        # 验证模式切换被调用
         assert outcome.ok is True
-        mock_full_repl.registry.set_mode.assert_called_once_with("plan-execute")
+        mock_full_repl.registry.set_mode.assert_not_called()
 
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows 不支持信号")
     def test_signal_driven_restart_flow(self, mock_full_repl):

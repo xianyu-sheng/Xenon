@@ -6,7 +6,14 @@ from xenon.memory.models import MemoryKind, MemoryRecord
 
 
 def estimate_tokens(text: str) -> int:
-    """Cheap conservative estimate that works for mixed Chinese/English text."""
+    """Conservative token estimate for memory budget sizing.
+
+    Deliberately its own formula, not ``xenon.kernel.tokens.count_tokens``:
+    that counter falls back to ``cl100k_base``, which over-counts CJK by ~2-3x
+    and would blow the memory budget on Chinese records.  This estimate treats
+    every non-ASCII char (CJK, kana, hangul, emoji) as one token and ASCII as
+    ~1/4, rounding *up*, so the compiled block stays safely under budget.
+    """
     ascii_count = sum(1 for char in text if ord(char) < 128)
     non_ascii_count = len(text) - ascii_count
     return non_ascii_count + (ascii_count + 3) // 4

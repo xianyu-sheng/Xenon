@@ -2,8 +2,8 @@
 
 The per-turn pipeline: context-window sync, chat handling (continuation,
 plan mode, routing dispatch), mode selection, intent resolution, turn
-contract, pending-action update, goal projection, task-state block and
-memory suggestions. Mixed into REPL as ``TurnFlowMixin``.
+contract, pending-action update, task-state block and memory suggestions.
+Mixed into REPL as ``TurnFlowMixin``.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
+import uuid
 from dataclasses import replace
 from typing import Any
 
@@ -20,6 +21,7 @@ from xenon.engine.task_state import (
     TaskState,
     required_delivery_for,
 )
+from xenon.kernel.recall import needs_recall
 from xenon.repl.execution_policy import (
     ExecutionLevel,
     ExecutionPolicy,
@@ -35,7 +37,6 @@ from xenon.repl.turn_contract import (
     is_continuation_utterance,
     should_consume_pending,
 )
-from xenon.session.query import needs_recall
 
 logger = logging.getLogger(__name__)
 
@@ -115,11 +116,10 @@ class TurnFlowMixin:
             return
         self._last_user_text = user_input
         # A new turn resets the "current evidence" pointer.  A kernel turn
-        # installs it again after the run; a legacy turn leaves it unset.
+        # installs it again after the run.
         self._last_kernel_run = None
         self._last_kernel_ledger = None
         self._last_kernel_task_id = ""
-        self._ensure_turn_tree_rebuilt()
 
         # 跨回合续接：短确认语 + 未兑现承诺 = 继承上轮意图/级别/模式；
         # 待批 Gate 则接受更宽的确认语（“好写入到桌面”/“请写入”）。
@@ -130,26 +130,13 @@ class TurnFlowMixin:
         )
         pending = self._pending_action if pending_reply else None
         if bare_continuation and pending is None:
-            # 结构层唯一续接通道：树尾节点状态（中断/熔断/校验失败）。
+            # 唯一续接通道：kernel ledger 的 INTERRUPT 标记。
             notice, user_input = self._resolve_bare_continuation(user_input)
             if notice is not None:
                 console.print(f"[dim]{notice}[/dim]")
                 return
-        if pending_reply and self._pending_action is not None:
-            if self._pending_action.gate_id:
-                self._record_event(
-                    "gate/resolved",
-                    gate_id=self._pending_action.gate_id,
-                    outcome="consumed",
-                )
         if self._pending_action is not None and not pending_reply:
             # 用户在承诺未兑现前切换了话题：旧承诺失效，避免过期授权。
-            if self._pending_action.gate_id:
-                self._record_event(
-                    "gate/resolved",
-                    gate_id=self._pending_action.gate_id,
-                    outcome="stale",
-                )
             self._pending_action = None
         # 每轮重置：安全提示清空。会话授权不在这里清——它属于整个会话
         # （§9），按自己的期限过期，由 /permissions 或模式切换撤销。
@@ -255,7 +242,6 @@ class TurnFlowMixin:
             plan_deferred_write=bool(turn_contract_obj.deferred_write),
             pending=pending,
             recipe=recipe,
-            mode_name=self.registry.current_mode,
             external_query=(
                 turn_contract_obj.intent in {"query", "research"}
                 or _looks_like_external_query(user_input)
@@ -337,21 +323,8 @@ class TurnFlowMixin:
                 )
                 self.agent_context.set("_task_state", task_state.to_dict())
 
-        # 结构层：本回合节点入树（turn/user 事件带同一 turn_id 供重建）。
-        self._turn_tree.append_turn(user_input[:200])
-        self._record_event(
-            "turn/user",
-            turn_id=self._turn_tree.tail().turn_id,
-            text=user_input[:500],
-            intent=turn_contract_obj.intent,
-            level=int(execution_policy.level),
-            operations=sorted(turn_contract_obj.operations),
-            continuation=pending is not None,
-            deferred=bool(turn_contract_obj.deferred_write),
-        )
-        self._update_goal_projection(
-            user_input, turn_contract_obj, continuation=pending is not None
-        )
+        # 结构层（树节点 + turn/user + goal 投影）已移到下方执行分流之后：
+        # 只有 legacy（非 kernel 执行）回合进树，kernel 回合不写（A1 停双写）。
         self.agent_context.update(
             {
                 "_execution_level": int(execution_policy.level),
@@ -564,17 +537,9 @@ class TurnFlowMixin:
 
             model_ids = ordered_model_candidates(self.registry, self, "planner")
         else:
-            route_engine = (
-                "react"
-                if skill_name is not None or execution_policy.requires_tools
-                else self.registry.current_mode.replace("-", "")
-            )
-            route_phase = {
-                "direct": "chat",
-                "react": "reason_act",
-                "planexecute": "plan",
-                "reflection": "execute",
-            }.get(route_engine, "request")
+            # The one loop's cache lane: there is no mode name to key on.
+            route_engine = "react"
+            route_phase = "reason_act"
             model_ids = self.auto_router.route(
                 turn_prompt,
                 self.ctx_mgr.get_messages(),
@@ -623,7 +588,6 @@ class TurnFlowMixin:
             plan_deferred_write=bool(turn_contract_obj.deferred_write),
             pending=None,
             recipe=None,
-            mode_name=self.registry.current_mode,
             external_query=(
                 turn_contract_obj.intent in {"query", "research"}
                 or _looks_like_external_query(user_input)
@@ -638,6 +602,9 @@ class TurnFlowMixin:
             and turn_contract_obj.deferred_write
         )
 
+        # 结构层（双轨收口后）：回合只记入各自账本——kernel 回合写 kernel
+        # ledger、chat/direct 回合写 conversation ledger，不再有 legacy 树/
+        # session 事件流（TurnTree 随 Phase C 退役）。
         chat_turn = None
         outcome = None
         cancelled = False
@@ -737,7 +704,6 @@ class TurnFlowMixin:
         # ``use_count`` means a memory reached a successfully completed answer,
         # not merely that retrieval considered it. This keeps retention metrics
         # honest and separate from ``retrieval_count``.
-        self._ensure_turn_node_finished()
         self._commit_memory_usage()
 
         # A suggestion is shown after the answer, at most once per turn.  It is
@@ -746,7 +712,6 @@ class TurnFlowMixin:
         # 本轮一旦以“回复继续即可”收尾，就登记为跨回合承诺；否则清除。
         # 放在记忆建议之前：记忆确认可能与用户交互，不应影响承诺识别。
         self._update_pending_action(
-            mode=self.registry.current_mode,
             contract=turn_contract_obj,
             policy=execution_policy,
         )
@@ -804,31 +769,44 @@ class TurnFlowMixin:
 
 
     def _task_state_block(self) -> str:
-        """确定性生成跨轮次任务状态块（目标/门/产物/计划模式）。"""
+        """确定性生成跨轮次任务状态块（目标/产物/可续接/计划模式）。
+
+        目标来自会话级账本投影（``active_goal``，最近非 chat 轮的 objective），
+        产物/可续接来自最后一轮 kernel 账本；无 kernel 账本时返回空。
+        """
 
         try:
-            from xenon.repl.task_state import build_task_state_block
-            from xenon.session.projection import project
+            from types import SimpleNamespace
 
-            view = None
-            log = getattr(self, "_session_events", None)
-            if log is not None:
-                view = project(log.read())
-            block = build_task_state_block(
-                active_goal=view.active_goal if view else None,
-                pending=self._pending_action,
-                # R4: 产物来自树尾节点（单一来源）；目标仍由投影提供。
-                artifacts=self._turn_tree.tail().artifacts,
-                plan_mode=self._plan_mode_active,
-            )
-            suffix = self._turn_tree.status_suffix()
-            if suffix:
-                block = (
-                    block + "\n- " + suffix
-                    if block
-                    else "## 任务状态（跨轮次）\n- " + suffix
+            from xenon.kernel.session_history import active_goal
+            from xenon.repl.kernel_evidence import current_kernel_evidence
+            from xenon.repl.runtime_adapter import _session_id_of
+            from xenon.repl.task_state import build_task_state_block
+
+            evidence = current_kernel_evidence(self)
+            if evidence is not None:
+                goal = active_goal(
+                    self._last_kernel_ledger,
+                    workspace=str(self._workspace_root()),
+                    session_id=_session_id_of(self, None),
                 )
-            return block
+                state = evidence.task_state
+                block = build_task_state_block(
+                    active_goal=SimpleNamespace(objective=goal) if goal else None,
+                    pending=self._pending_action,
+                    artifacts=list(state.get("artifacts") or ()),
+                    plan_mode=self._plan_mode_active,
+                )
+                if state.get("resumable"):
+                    block = (
+                        block + "\n- 上一轮中断（可继续）"
+                        if block
+                        else "## 任务状态（跨轮次）\n- 上一轮中断（可继续）"
+                    )
+                return block
+
+            # 无 kernel 账本时不构造状态块（session 投影随 Phase C 退役）。
+            return ""
         except Exception:  # noqa: BLE001 — 状态块失败不能阻断回合
             logger.debug("任务状态块构建失败（已忽略）", exc_info=True)
             return ""
@@ -878,20 +856,18 @@ class TurnFlowMixin:
     def _update_pending_action(
         self,
         *,
-        mode: str,
         contract: TurnContract,
         policy: ExecutionPolicy,
     ) -> None:
         """记录本轮结尾的“回复继续”承诺；无承诺则清除，避免过期授权。"""
 
-        # Stop hook（回合尾）：exit 0 = 请求停止，记事实 + 提示。
+        # Stop hook（回合尾）：exit 0 = 请求停止，提示。
         if self._hook_runner is not None:
             try:
                 outcome = self._hook_runner.run(
                     "Stop", "", {}, extra={"last_user_text": getattr(self, "_last_user_text", "")}
                 )
                 if outcome is not None and outcome.stop:
-                    self._record_event("hook/stop")
                     console.print("[dim]· hook 请求停止本轮[/dim]")
                 elif outcome is not None and outcome.message:
                     console.print(
@@ -905,7 +881,6 @@ class TurnFlowMixin:
             if message.get("role") == "assistant":
                 answer = str(message.get("content") or "")
                 break
-        self._record_event("turn/assistant", preview=(answer or "")[:300])
 
         # 条件式写入（“我让你写你再写”）：写入本轮未执行，登记为待批 Gate。
         if contract.deferred_write:
@@ -915,25 +890,15 @@ class TurnFlowMixin:
                 if op in {"write", "create", "delete", "move", "execute"}
             )
             if pending_ops:
-                gate_id = (
-                    self._record_event(
-                        "gate/opened",
-                        kind="approval",
-                        level=int(contract.proposed_level),
-                        operations=sorted(pending_ops),
-                        reason="上一轮用户要求确认后再写入",
-                    )
-                    or ""
-                )
                 self._pending_action = PendingAction(
-                    engine=mode,
+                    engine="kernel",
                     level=contract.proposed_level,
                     intent=contract.intent,
                     operations=pending_ops,
                     reason="上一轮用户要求确认后再写入",
                     promise="（待确认的写盘提案）",
                     kind="approval",
-                    gate_id=gate_id,
+                    gate_id=uuid.uuid4().hex[:12],
                 )
                 return
 
@@ -947,23 +912,13 @@ class TurnFlowMixin:
             operations = contract_for_level(level).operations
         detected = detect_pending_action(
             answer,
-            engine=mode,
+            engine="kernel",
             level=level,
             intent=contract.intent,
             operations=operations,
             reason="上一轮承诺在用户确认后继续执行",
         )
         if detected is not None:
-            gate_id = (
-                self._record_event(
-                    "gate/opened",
-                    kind=detected.kind,
-                    level=int(detected.level),
-                    operations=sorted(detected.operations),
-                    reason=detected.reason,
-                )
-                or detected.gate_id
-            )
             detected = PendingAction(
                 engine=detected.engine,
                 level=detected.level,
@@ -972,44 +927,9 @@ class TurnFlowMixin:
                 reason=detected.reason,
                 promise=detected.promise,
                 kind=detected.kind,
-                gate_id=gate_id,
+                gate_id=detected.gate_id or uuid.uuid4().hex[:12],
             )
         self._pending_action = detected
-
-
-    def _update_goal_projection(
-        self,
-        user_input: str,
-        contract: TurnContract,
-        *,
-        continuation: bool,
-    ) -> None:
-        """Open/pause goals from durable turn facts (projection, not authority)."""
-
-        log = getattr(self, "_session_events", None)
-        if log is None:
-            return
-        try:
-            from xenon.session.projection import project
-
-            text = (user_input or "").strip()
-            substantive = len(text) >= 8 and (
-                contract.requires_tools
-                or (contract.intent or "") not in {"chat", "explain"}
-            )
-            if not substantive:
-                return
-            view = project(log.read())
-            active = view.active_goal
-            if active is None:
-                self._record_event("goal/opened", objective=text[:120])
-                return
-            if continuation or self._goal_related(text, active.objective):
-                return
-            self._record_event("goal/paused")
-            self._record_event("goal/opened", objective=text[:120])
-        except Exception:  # noqa: BLE001 — 投影失败不能影响回合
-            logger.debug("目标投影更新失败（已忽略）", exc_info=True)
 
 
     def _maybe_suggest_memory(self, user_input: str) -> None:

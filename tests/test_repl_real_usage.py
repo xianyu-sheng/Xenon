@@ -76,7 +76,6 @@ def _quiet_console():
 
 def _make_repl_real(
     *,
-    mode: str = "direct",
     optimize_prompts: bool = True,
     max_tokens: int = 2048,
 ) -> REPL:
@@ -90,8 +89,6 @@ def _make_repl_real(
         max_tokens=max_tokens,
     )
     reg.assign_role("planner", ["ds"])
-    if mode != "direct":
-        reg.set_mode(mode)
     return REPL(
         registry=reg,
         streaming=False,
@@ -102,7 +99,6 @@ def _make_repl_real(
 def _make_repl_mock(
     responder: Callable[[tuple], str],
     *,
-    mode: str = "direct",
     optimize_prompts: bool = True,
 ) -> REPL:
     """构造一个用 mock chat_completion 的 REPL 实例。"""
@@ -129,8 +125,6 @@ def _make_repl_mock(
         "openai/gpt-4o", "gpt4", api_key="sk-test", base_url="https://api.test.com"
     )
     reg.assign_role("planner", ["gpt4"])
-    if mode != "direct":
-        reg.set_mode(mode)
     repl = REPL(
         registry=reg,
         streaming=False,
@@ -404,53 +398,18 @@ class TestMultiTurnContext:
 # ── 场景 5：mode 切换 ─────────────────────────
 
 
-class TestModeSwitchReal:
-    """不同 mode 下输入相同文本，走不同引擎。"""
+class TestSingleLoopReal:
+    """模式选择已移除：同一输入不再有 direct/react 之分，走同一条循环。"""
 
-    def test_mode_direct_vs_react_different_history(self):
-        """direct 模式 vs react 模式输入相同文本，history 累积方式不同。"""
-        # direct 模式
-        seen_direct_util: list[str] = []
-
-        def responder_direct(ctx):
-            kind, model_id, messages = ctx
-            if kind == "util":
-                seen_direct_util.append(model_id)
-            return "ok"
-
+    def test_plain_chat_runs_on_the_single_loop(self):
         with _quiet_console():
-            repl = _make_repl_mock(responder_direct, mode="direct")
+            repl = _make_repl_mock(lambda ctx: "ok")
             try:
                 repl._handle_chat("hello")
             finally:
                 _restore_repl(repl)
-            n_direct = len(repl.ctx_mgr.history)
 
-        # react 模式
-        seen_react_engine: list[str] = []
-
-        def responder_react(ctx):
-            kind, model_id, messages = ctx
-            if kind == "engine":
-                seen_react_engine.append(model_id)
-            return _final_answer_json("react 闲聊")
-
-        with _quiet_console():
-            repl = _make_repl_mock(responder_react, mode="react")
-            try:
-                repl._handle_chat("hello")
-            finally:
-                _restore_repl(repl)
-            n_react = len(repl.ctx_mgr.history)
-
-        # react 模式多了 ReAct 引擎注入的系统消息
-        # 至少 1 个走的引擎不同
-        print(f"\n[场景5] direct history={n_direct}, react history={n_react}")
-        print(
-            f"  direct 走 util: {len(seen_direct_util)}, react 走 engine: {len(seen_react_engine)}"
-        )
-        assert seen_direct_util, "direct 模式应走 util.chat_completion"
-        assert seen_react_engine, "react 模式应走 engine.chat_completion"
+        assert len(repl.ctx_mgr.history) > 0
 
 
 # ── 场景 6：长会话触发 compact ─────────────────────────
@@ -664,8 +623,8 @@ class TestCLISubcommands:
         )
         output = result.stdout
         assert "Xenon" in output or "xenon" in output
-        # 应列出所有 mode 选项
-        assert "--mode" in output
+        # 模式选择已移除：不再有 --mode 选项。
+        assert "--mode" not in output
         assert "--model" in output or "-m" in output
         print(f"\n[场景11] xenon --help 输出前 200 字:\n{output[:200]}")
 
@@ -716,16 +675,13 @@ class TestSlashCommands:
             print("\n[场景12] /help 执行成功")
 
     def test_mode_command(self):
-        """/mode react 应切换到 react 模式。"""
+        """/mode 说明单一循环，不切换任何模式。"""
         with _quiet_console():
             repl = _make_repl_mock(lambda ctx: "ok")
             try:
-                # 验证初始是 direct
-                assert repl.registry.current_mode == "direct"
-                # 切换到 react
                 from xenon.repl.commands import dispatch_command
 
-                dispatch_command(
+                out = dispatch_command(
                     "/mode",
                     "react",
                     registry=repl.registry,
@@ -736,12 +692,10 @@ class TestSlashCommands:
                 _restore_repl(repl)
                 pytest.fail(f"/mode 崩: {e}")
             _restore_repl(repl)
-            assert repl.registry.current_mode == "react", (
-                f"mode 未切换: {repl.registry.current_mode}"
-            )
-            print(
-                f"\n[场景12b] /mode react 切换成功，current={repl.registry.current_mode}"
-            )
+            assert "当前循环" in out
+            assert "忽略" in out
+            assert not hasattr(repl.registry, "current_mode")
+            print("\n[场景12b] /mode 说明单一循环，无切换")
 
     def test_status_command(self):
         """/status 应返回 REPL 状态信息。"""
@@ -918,7 +872,7 @@ class TestE2EProjectTask:
                 # 的多阶段句式会被范式自动路由送进 Plan-Execute，规划阶段拿到
                 # ReAct 格式的回复解析不出计划，整轮空转。本测试要验证的是
                 # 写→测→跑的端到端工具链，不是范式选择。
-                repl = _make_repl_mock(responder, mode="react")
+                repl = _make_repl_mock(responder)
                 try:
                     repl._handle_chat(
                         f"在 {tmp_path} 写一个 add 函数，再写测试文件，最后跑测试验证"

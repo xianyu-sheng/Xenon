@@ -23,6 +23,7 @@ from xenon.repl.kernel_evidence import (
     load_kernel_evidence,
     render_kernel_evidence,
     restore_session_pointer,
+    resume_prompt_for_kernel,
     snapshot_for_session,
 )
 
@@ -91,6 +92,83 @@ def _make_ledger(directory: Path, task_id: str = "kernel-1") -> Path:
     return path
 
 
+def _make_interrupted_ledger(
+    directory: Path, task_id: str = "kernel-cancel"
+) -> Path:
+    """A cancelled kernel ledger: INTERRUPT marks it resumable (A3)."""
+
+    path = directory / f"{task_id}.jsonl"
+    ledger = Ledger(path, task_id)
+    ledger.append(
+        EventKind.TASK_STARTED,
+        EventSource.RUNTIME,
+        {
+            "objective": "fix add",
+            "user_objective": "fix add",
+            "workspace": str(directory),
+        },
+    )
+    ledger.append(
+        EventKind.STATE_TRANSITION,
+        EventSource.RUNTIME,
+        {"from": "running", "to": "aborted", "reason": "cancelled"},
+    )
+    ledger.append(
+        EventKind.INTERRUPT,
+        EventSource.RUNTIME,
+        {"reason": "cancelled", "resumable": True},
+    )
+    return path
+
+
+def test_resume_prompt_for_kernel_resumable(tmp_path: Path, monkeypatch) -> None:
+    import xenon.repl.kernel_evidence as module
+
+    monkeypatch.setattr(module, "kernel_ledger_dir", lambda: tmp_path)
+    evidence = load_kernel_evidence(_make_interrupted_ledger(tmp_path))
+    assert evidence is not None
+    prompt = resume_prompt_for_kernel(evidence)
+    assert prompt is not None
+    assert "用户取消" in prompt
+
+
+def test_resume_prompt_for_kernel_not_resumable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import xenon.repl.kernel_evidence as module
+
+    monkeypatch.setattr(module, "kernel_ledger_dir", lambda: tmp_path)
+    # A normally-finalized ledger has no INTERRUPT, so it is not resumable.
+    evidence = load_kernel_evidence(_make_ledger(tmp_path, "kernel-done"))
+    assert evidence is not None
+    assert resume_prompt_for_kernel(evidence) is None
+
+
+def test_bare_continuation_resumes_a_cancelled_kernel_turn(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """裸「继续」认 kernel 账本的 INTERRUPT 标记，不再依赖树尾节点。"""
+
+    import xenon.repl.kernel_evidence as module
+    from xenon.repl.model_registry import ModelRegistry
+    from xenon.repl.repl import REPL
+
+    monkeypatch.setattr(module, "kernel_ledger_dir", lambda: tmp_path)
+    monkeypatch.setenv("XENON_SESSION_EVENTS_DIR", str(tmp_path))
+    path = _make_interrupted_ledger(tmp_path)
+
+    registry = ModelRegistry()
+    registry.add_model("openai/test", "test")
+    repl = REPL(registry=registry, streaming=False)
+    repl._turn_tree_rebuilt = True
+    repl._last_kernel_ledger = path
+
+    notice, resumed = repl._resolve_bare_continuation("继续")
+    assert notice is None
+    assert "续接上一轮任务" in resumed
+    assert "用户取消" in resumed
+
+
 def test_kernel_evidence_human_and_raw_views(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -139,10 +217,7 @@ def test_evidence_command_prefers_kernel_pointer(
 
     monkeypatch.setattr(module, "kernel_ledger_dir", lambda: tmp_path)
     path = _make_ledger(tmp_path, "kernel-cmd")
-    repl = SimpleNamespace(
-        _last_kernel_ledger=path,
-        _session_events=SimpleNamespace(read=lambda: [], path=tmp_path / "legacy"),
-    )
+    repl = SimpleNamespace(_last_kernel_ledger=path)
     out = _cmd_evidence(args="", session_state={"_repl": repl})
     assert "Kernel evidence" in out
     assert "kernel-cmd" in out
@@ -156,16 +231,27 @@ def test_evidence_command_prefers_kernel_pointer(
     assert "Kernel evidence" in named
 
 
-def test_evidence_global_lists_kernel_ledgers(tmp_path: Path, monkeypatch) -> None:
+def test_task_state_block_uses_kernel_active_goal(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """跨轮次「当前目标」来自会话级账本投影，而非 legacy 树。"""
+
     import xenon.repl.kernel_evidence as module
-    import xenon.session.events as events_mod
+    from xenon.repl.turn_flow import TurnFlowMixin
 
     monkeypatch.setattr(module, "kernel_ledger_dir", lambda: tmp_path)
-    monkeypatch.setattr(events_mod, "session_events_dir", lambda: tmp_path / "none")
-    _make_ledger(tmp_path, "kernel-all")
-    out = _cmd_evidence(args="all", session_state={})
-    assert "Kernel ledgers" in out
-    assert "kernel-all" in out
+    path = _make_ledger(tmp_path, "kernel-goal")
+
+    repl = SimpleNamespace(
+        _last_kernel_ledger=path,
+        _pending_action=None,
+        _plan_mode_active=False,
+        _session_id="",
+        _workspace_root=lambda: tmp_path,
+    )
+    block = TurnFlowMixin._task_state_block(repl)
+    assert "当前目标" in block
+    assert "fix add" in block
 
 
 def test_kernel_pointer_snapshot_and_restore(tmp_path: Path, monkeypatch) -> None:
@@ -256,6 +342,43 @@ def test_save_and_load_preserve_kernel_pointer(
     resumed = REPL(registry=registry, streaming=False)
     _cmd_resume(args="kernel-save", session_state={"_repl": resumed})
     assert resumed._last_kernel_ledger == path
+
+
+def test_plan_mode_round_trips_through_the_session_snapshot(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """计划模式是 REPL 会话状态，经 /save→/load 快照往返（A4）。"""
+
+    from xenon.repl import session as session_mod
+    from xenon.repl.command_groups.session import _cmd_load, _cmd_save
+    from xenon.repl.model_registry import ModelRegistry
+    from xenon.repl.repl import REPL
+
+    monkeypatch.setattr(session_mod, "SESSIONS_DIR", tmp_path / "sessions")
+    registry = ModelRegistry()
+    registry.add_model("openai/test", "test")
+    repl = REPL(registry=registry, streaming=False)
+    repl._plan_mode_active = True
+
+    result = _cmd_save(
+        args="plan-mode-save",
+        ctx_mgr=repl.ctx_mgr,
+        registry=registry,
+        session_state={"_repl": repl, "agent_context": repl.agent_context},
+    )
+    assert "已保存" in result
+    data = session_mod.load_session("plan-mode-save")
+    assert data["extra"]["plan_mode"] is True
+
+    restored = REPL(registry=registry, streaming=False)
+    restored._plan_mode_active = False
+    _cmd_load(
+        args="plan-mode-save",
+        ctx_mgr=restored.ctx_mgr,
+        registry=registry,
+        session_state={"_repl": restored, "agent_context": restored.agent_context},
+    )
+    assert restored._plan_mode_active is True
 
 
 def test_evidence_human_shows_v2_coverage(tmp_path: Path, monkeypatch) -> None:

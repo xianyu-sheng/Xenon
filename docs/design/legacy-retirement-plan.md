@@ -1,7 +1,7 @@
 # 旧引擎遗留件去留决策表（缺陷 1/7）
 
-**状态**：阶段 1–4 已执行（2026-11-10/11），表内"决策"列对已执行项以实际结果为准。
-**日期**：2026-11-10，更新 2026-11-11。
+**状态**：阶段 1–4 已执行（2026-11-10/11），表内"决策"列对已执行项以实际结果为准；
+双轨收口（Phase C）已完成，`session/` 链整体删除。**日期**：2026-11-10，更新 2026-12-07。
 
 > 本表基于实际导入审计（`scripts/legacy_import_audit.py` 可复现），
 > 而非文档猜测。每个决策都标注了**前置条件**——删除从不是单文件行为，
@@ -70,7 +70,7 @@ REPL 输入 ──should_route_to_kernel──┬── True ──▶ RuntimeAd
 | `turn/gate.py`（192 行） | ~~repl.py 发布门、turn_flow~~ 零调用方 | **已删除 · 2026-11-11**：整条发布闸门不可达（`_render_engine_result` → `_verify_turn` → `TurnGate.evaluate` 只互相调用） | ✅ 已完成 |
 | `repl/turn_flow.py` | repl.py、skill 命令组 | 同上（legacy 回合编排） | 同上 |
 | `repl/context_manager.py` + `context_strategies.py` | REPL 上下文（含旧 LLM 压缩） | **保留**：direct chat 仍用其历史管理；内核压缩已独立（双摘要） | direct chat 迁入内核上下文后 |
-| `session/tree.py`、`session/events.py`（L0 旧链） | TurnGate 路径、`/resume`、`/evidence` legacy | **保留**：`/resume` 等会话功能仍依赖 | 会话功能迁到 `ledger/` 后；届时用 `xenon import-legacy` 一次性导入（**不做启动扫描**——源仍在写入，扫描等于复制活数据，真实环境实测 25k 文件 ≈ 165 秒/次） |
+| `session/tree.py`、`session/events.py`（L0 旧链） | ~~TurnGate 路径、`/resume`、`/evidence` legacy~~ | **已删除 · Phase C 双轨收口**：`/resume`、`/evidence`、`/rewind`、`/goal`、`/plan` 全部迁到 kernel ledger；旧数据用 `xenon import-legacy` 一次性导入（**不做启动扫描**——源仍在写入，扫描等于复制活数据，真实环境实测 25k 文件 ≈ 165 秒/次） | ✅ 已完成 |
 
 ## 4. 分阶段执行顺序（风险从低到高）
 

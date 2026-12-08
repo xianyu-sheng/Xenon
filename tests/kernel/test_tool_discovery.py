@@ -249,6 +249,9 @@ def test_a_vcs_receipt_carries_the_git_output(tmp_path) -> None:
 
     import subprocess
 
+    from tests.platform_utils import require_git
+
+    require_git()
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (tmp_path / "dirty.txt").write_text("x\n", encoding="utf-8")
     gateway = _gateway(tmp_path, PermissionMode.READ_ONLY)

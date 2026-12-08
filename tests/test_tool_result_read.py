@@ -6,7 +6,7 @@ import json
 
 from xenon.engine.context import AgentContext
 from xenon.nodes.tool_executor import ToolExecutor
-from xenon.session.tool_results import ToolResultStore
+from xenon.nodes.tool_results import ToolResultStore
 
 
 def test_command_model_view_keeps_failure_and_result_id(tmp_path, monkeypatch) -> None:
@@ -209,3 +209,50 @@ def test_search_model_view_states_skipped_large_files() -> None:
 
     assert view is not None
     assert "跳过 4 个超过大小上限的文件" in view
+
+
+def test_apply_patch_model_view_surfaces_per_edit_reason() -> None:
+    """A failed apply_patch must tell the model *which* edit failed and why."""
+    from xenon.nodes.tool_output import build_model_observation
+
+    raw = {
+        "action_type": "apply_patch",
+        "success": False,
+        "error": "批量编辑预检失败，未修改任何文件",
+        "results": [
+            {
+                "index": 0,
+                "file": "xenon/external.py",
+                "success": False,
+                "error": "未找到匹配文本",
+            },
+            {
+                "index": 1,
+                "file": "tests/test_x.py",
+                "success": False,
+                "error": "事务包含无效操作，已整体取消",
+            },
+        ],
+    }
+
+    view = build_model_observation("apply_patch", raw, "", "tr_edit")
+
+    assert view is not None
+    assert "apply_patch" in view
+    assert "failed" in view
+    assert "批量编辑预检失败" in view
+    assert "第 0 项" in view
+    assert "xenon/external.py" in view
+    assert "未找到匹配文本" in view
+
+
+def test_edit_file_model_view_reports_error_directly() -> None:
+    """A single edit_file failure carries its reason in `error`, no results."""
+    from xenon.nodes.tool_output import build_model_observation
+
+    raw = {"action_type": "edit_file", "success": False, "error": "未找到匹配文本"}
+
+    view = build_model_observation("edit_file", raw, "", "tr_edit")
+
+    assert view is not None
+    assert "未找到匹配文本" in view

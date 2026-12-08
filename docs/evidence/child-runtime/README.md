@@ -48,10 +48,11 @@ tree and left committing to the caller — visible above as an unchanged `git lo
 
 ## Parent evidence is a pointer
 
-`child_evidence(outcome)` records `child_id`, objective, profile, verdict,
-`ledger` path, debt, tool-call count and elapsed time in the **session** event
-stream. The parent ledger is untouched: the kernel stays single-writer, and a
-child's events are never copied into it.
+The parent ledger records the child's pointer and lifecycle — `CHILD_STARTED`
+before the spawn, then `CHILD_FINISHED`/`CHILD_INTERRUPTED` at the outcome —
+carrying `child_id`, objective, phase/accepted, `ledger` path, tool-call count,
+elapsed time and the branch seal (`base_seq`/`base_hash`). The kernel stays
+single-writer: a child's events are never copied into the parent ledger.
 
 ## Files
 

@@ -1,4 +1,11 @@
-"""The mode catalog declares loop phases, not strategy classes."""
+"""The single loop declares its phases; the mode catalog is gone.
+
+The seven engines became one kernel loop (#202/#310), and the retired "thinking
+mode" names were only ``LoopProfile`` presets of that loop.  That surface has
+now been removed entirely: there is exactly one loop, so there is nothing to
+list or select.  These tests pin what survived — the loop's own profile and the
+one formatter that describes it — and that the catalog names stay gone.
+"""
 
 from __future__ import annotations
 
@@ -6,76 +13,46 @@ import subprocess
 import sys
 from pathlib import Path
 
-from xenon.kernel.strategies import LoopProfile
-from xenon.modes import (
-    DEFAULT_MODE,
-    MODE_CATALOG,
-    get_mode,
-    loop_profile_for,
-)
-
-# name -> (plan, plan_review, step_scope, follow_plan, reflect_rounds)
-EXPECTED = {
-    "direct": (True, False, True, False, 0),
-    "react": (True, False, True, False, 0),
-    "plan-execute": (True, False, True, True, 0),
-    "reflection": (False, False, False, False, 1),
-    "plan-react": (True, False, True, False, 0),
-    "plan-reflection": (True, True, True, False, 1),
-    "react-reflection": (False, False, False, False, 3),
-}
+from xenon.kernel.strategies import DEFAULT_PROFILE, LoopProfile
+from xenon.modes import describe_loop, loop_phases
 
 
-def test_every_mode_declares_one_loop_profile():
-    assert list(MODE_CATALOG) == list(EXPECTED)
-    for name, (plan, plan_review, step_scope, follow_plan, rounds) in EXPECTED.items():
-        profile = MODE_CATALOG[name].loop
-        assert isinstance(profile, LoopProfile)
-        assert profile.plan is plan, name
-        assert profile.plan_review is plan_review, name
-        assert profile.step_scope is step_scope, name
-        assert profile.follow_plan is follow_plan, name
-        assert profile.reflect_rounds == rounds, name
-        assert MODE_CATALOG[name].name == name
-        assert MODE_CATALOG[name].description
+def test_the_single_loop_profile_declares_plan_then_stepwise_react():
+    profile = DEFAULT_PROFILE
+    assert isinstance(profile, LoopProfile)
+    assert profile.plan is True
+    assert profile.step_scope is True
+    assert profile.step_calls == 8
+    assert profile.step_reflect is True
+    # No finish-reflection round and no separate plan review: the default is
+    # one loop that plans, acts stepwise and verifies each step.
+    assert profile.reflect_rounds == 0
+    assert profile.plan_review is False
 
 
-def test_no_mode_is_legacy_only():
-    """One loop: every mode runs on the kernel."""
+def test_the_mode_catalog_names_are_gone():
+    """The retired selectable-mode surface must not come back."""
+    import xenon.modes as modes
 
-    assert all(spec.kernel_only for spec in MODE_CATALOG.values())
-    assert all(loop_profile_for(name) is not None for name in MODE_CATALOG)
-
-
-def test_reflection_budgets_are_ordered():
-    once = loop_profile_for("reflection")
-    multi = loop_profile_for("react-reflection")
-
-    assert once is not None and multi is not None
-    assert once.reflect_rounds == 1 and once.reflect_calls == 1
-    assert multi.reflect_rounds > once.reflect_rounds
-    assert multi.reflect_calls > once.reflect_calls
-
-
-def test_plan_reflection_reviews_plan_and_steps():
-    profile = loop_profile_for("plan-reflection")
-
-    assert profile is not None
-    assert profile.plan and profile.plan_review
-    assert profile.step_scope and profile.step_reflect
-    assert profile.follow_plan is False, "步骤要靠 actor 探索，而不是照计划读参数"
+    for name in (
+        "MODE_CATALOG",
+        "ModeSpec",
+        "get_mode",
+        "loop_profile_for",
+        "distinct_modes",
+        "aliases_of",
+        "DEFAULT_MODE",
+    ):
+        assert not hasattr(modes, name), name
 
 
-def test_blank_mode_resolves_to_default_but_unknown_does_not_guess():
-    assert get_mode(None) is MODE_CATALOG[DEFAULT_MODE]
-    assert get_mode("  REACT  ") is MODE_CATALOG["react"]
-    assert get_mode("not-a-mode") is None
-    assert loop_profile_for(None) is not None
-    assert loop_profile_for("not-a-mode") is None
+def test_the_formatter_describes_the_one_loop():
+    assert loop_phases() == "Plan → React（逐步） → Reflect（每步校验）"
+    assert describe_loop() == "单循环 · Plan → React（逐步） → Reflect（每步校验）"
 
 
 def test_model_registry_import_does_not_load_legacy_engine():
-    """Reading /mode metadata must not import the 44-module engine skeleton."""
+    """Reading loop metadata must not import the retired engine skeleton."""
 
     code = """
 import sys
@@ -83,7 +60,6 @@ import xenon.repl.model_registry
 
 assert "xenon.engine.registry" not in sys.modules, sorted(sys.modules)
 assert "xenon.engine.builtin_engines" not in sys.modules, sorted(sys.modules)
-assert "reflection" in xenon.repl.model_registry.BUILTIN_MODES
 print("ok")
 """
     root = Path(__file__).resolve().parents[1]

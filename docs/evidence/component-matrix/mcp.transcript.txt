@@ -1,7 +1,12 @@
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠏ 运行中  thinking · step 2 · tool 1 · 9s
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:12 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+⠴ 运行中  thinking · 1s
 
 … 
 
@@ -11,15 +16,12 @@
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:12 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠋ 运行中  thinking · step 2 · tool 1 · 9s
+⠦ 运行中  thinking · 1s
 
 … 
 
@@ -29,15 +31,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:12 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠙ 运行中  thinking · step 2 · tool 1 · 9s
+⠦ 运行中  thinking · 2s
 
 … 
 
@@ -47,15 +46,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:12 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠹ 运行中  thinking · step 2 · tool 1 · 9s
+⠧ 运行中  thinking · 2s
 
 … 
 
@@ -65,15 +61,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:12 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠸ 运行中  thinking · step 2 · tool 1 · 9s
+⠇ 运行中  thinking · 2s
 
 … 
 
@@ -83,15 +76,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:12 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠸ 运行中  thinking · step 2 · tool 1 · 9s · 53 字符
+⠏ 运行中  thinking · 2s
 
 … 
 
@@ -101,15 +91,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:12 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠼ 运行中  thinking · step 2 · tool 1 · 9s · 53 字符
+⠋ 运行中  thinking · 2s
 
 … 
 
@@ -119,15 +106,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:12 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠼ 运行中  thinking · step 2 · tool 1 · 10s · 53 字符
+⠙ 运行中  thinking · 2s
 
 … 
 
@@ -137,15 +121,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠴ 运行中  thinking · step 2 · tool 1 · 10s · 53 字符
+⠙ 运行中  thinking · 2s
 
 … 
 
@@ -155,15 +136,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:20 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠴ 运行中  thinking · step 2 · tool 1 · 10s · 113 字符
+⠹ 运行中  thinking · 2s
 
 … 
 
@@ -173,15 +151,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠴ 运行中  thinking · step 2 · tool 1 · 10s · 113 字符
+⠸ 运行中  thinking · 2s
 
 … 
 
@@ -191,15 +166,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠦ 运行中  thinking · step 2 · tool 1 · 10s · 113 字符
+⠼ 运行中  thinking · 2s
 
 … 
 
@@ -209,15 +181,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠧ 运行中  thinking · step 2 · tool 1 · 10s · 113 字符
+⠴ 运行中  thinking · 2s
 
 … 
 
@@ -227,15 +196,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.0% 128K  ·  thinking
+💾88% · 💰<0.01 · 💡76% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠇ 运行中  thinking · step 2 · tool 1 · 10s · 113 字符
+⠴ 运行中  thinking · 3s
 
 … 
 
@@ -245,15 +211,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  running · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠇ 运行中  thinking · step 2 · tool 1 · 10s
+⠴ 运行中  running · step 1 · 3s
 
 … 
 
@@ -263,15 +226,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾23% · 💰<0.01 · 💡20% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  running · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠏ 运行中  thinking · step 2 · tool 1 · 10s
+⠦ 运行中  running · step 1 · 3s
 
 … 
 
@@ -281,15 +241,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  running · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠏ 运行中  thinking · step 2 · tool 1 · 10s
+⠧ 运行中  running · step 1 · 3s
 
 … 
 
@@ -299,15 +256,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  running · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠋ 运行中  thinking · step 2 · tool 1 · 10s
+⠇ 运行中  running · step 1 · 3s
 
 … 
 
@@ -317,15 +271,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  running · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:13 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠙ 运行中  thinking · step 2 · tool 1 · 10s
+⠏ 运行中  running · step 1 · 3s
 
 … 
 
@@ -335,15 +286,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠹ 运行中  thinking · step 2 · tool 1 · 10s
+⠏ 运行中  thinking · step 1 · 3s
 
 … 
 
@@ -353,15 +301,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠸ 运行中  thinking · step 2 · tool 1 · 10s
+⠋ 运行中  thinking · step 1 · 3s
 
 … 
 
@@ -371,15 +316,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠸ 运行中  thinking · step 2 · tool 1 · 11s
+⠙ 运行中  thinking · step 1 · 3s
 
 … 
 
@@ -389,15 +331,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:21 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠼ 运行中  thinking · step 2 · tool 1 · 11s
+⠹ 运行中  thinking · step 1 · 3s
 
 … 
 
@@ -407,15 +346,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠼ 运行中  thinking · step 2 · tool 1 · 11s
+⠸ 运行中  thinking · step 1 · 3s
 
 … 
 
@@ -425,15 +361,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠴ 运行中  thinking · step 2 · tool 1 · 11s
+⠸ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -443,15 +376,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠦ 运行中  thinking · step 2 · tool 1 · 11s
+⠼ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -461,15 +391,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠧ 运行中  thinking · step 2 · tool 1 · 11s
+⠴ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -479,15 +406,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠇ 运行中  thinking · step 2 · tool 1 · 11s
+⠦ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -497,15 +421,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠏ 运行中  thinking · step 2 · tool 1 · 11s
+⠧ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -515,15 +436,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:14 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠋ 运行中  thinking · step 2 · tool 1 · 11s
+⠇ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -533,15 +451,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠙ 运行中  thinking · step 2 · tool 1 · 11s
+⠇ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -551,15 +466,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠙ 运行中  thinking · step 2 · tool 1 · 12s
+⠏ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -569,15 +481,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠹ 运行中  thinking · step 2 · tool 1 · 12s
+⠋ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -587,15 +496,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:22 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠸ 运行中  thinking · step 2 · tool 1 · 12s
+⠙ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -605,15 +511,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠸ 运行中  thinking · step 2 · tool 1 · 12s
+⠹ 运行中  thinking · step 1 · 4s
 
 … 
 
@@ -623,15 +526,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠼ 运行中  thinking · step 2 · tool 1 · 12s
+⠹ 运行中  thinking · step 1 · 5s
 
 … 
 
@@ -641,15 +541,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠴ 运行中  thinking · step 2 · tool 1 · 12s
+⠸ 运行中  thinking · step 1 · 5s
 
 … 
 
@@ -659,15 +556,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠦ 运行中  thinking · step 2 · tool 1 · 12s
+⠼ 运行中  thinking · step 1 · 5s
 
 … 
 
@@ -677,15 +571,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.2% 1M  ·  thinking · step 2 · tool 1
-💾34% · 💰<0.01 · 💡29% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠧ 运行中  thinking · step 2 · tool 1 · 12s
+⠴ 运行中  thinking · step 1 · 5s
 
 … 
 
@@ -695,15 +586,12 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.5% 1M  ·  thinking · step 2 · tool 1
-💾48% · 💰<0.01 · 💡41% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠧ 运行中  thinking · step 2 · tool 1 · 12s
+⠦ 运行中  thinking · step 1 · 5s
 
 … 
 
@@ -713,15 +601,13 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.5% 1M  ·  thinking · step 2 · tool 1
-💾48% · 💰<0.01 · 💡41% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠇ 运行中  thinking · step 2 · tool 1 · 12s
+⠦ 运行中  thinking · step 1 · 5s
 
 … 
 
@@ -731,15 +617,277 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.5% 1M  ·  thinking · step 2 · tool 1
-💾48% · 💰<0.01 · 💡41% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 3.9% 128K  ·  thinking · step 1
+💾19% · 💰0.02 · 💡8% · 1m · 00:15 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠏ 运行中  thinking · step 2 · tool 1 · 12s
+⠦ 运行中  thinking · step 1 · 5s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠦ 运行中  running · step 2 · 5s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠧ 运行中  running · step 2 · 5s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠇ 运行中  running · step 2 · 5s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠏ 运行中  running · step 2 · 5s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠋ 运行中  running · step 2 · 5s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠋ 运行中  running · step 2 · 6s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠙ 运行中  running · step 2 · 6s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠹ 运行中  running · step 2 · 6s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠸ 运行中  running · step 2 · 6s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠼ 运行中  running · step 2 · 6s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠴ 运行中  running · step 2 · 6s
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要授权 · CRITICAL                                                                                                                      │
+│ 能力 remote（mcp_call）                                                                                                                  │
+│ 风险等级 CRITICAL                                                                                                                        │
+│                                                                                                                                          │
+│ [1] 本次允许   [2] 本轮允许（该能力本轮不再问）   [3] 全部允许（仅这条命令/路径，30 分钟）   [4] 拒绝   [5] 取消整个任务                 │
+│ ⌨ 按数字键 1-5 立即选择，无需回车                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:16 · ⏸
+
+❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
+  ! policy: require_approval remote read requires approval
+⠴ 运行中  running · step 2 · 6s
 
 … 
 
@@ -749,15 +897,13 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.5% 1M  ·  thinking · step 2 · tool 1
-💾48% · 💰<0.01 · 💡41% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠋ 运行中  thinking · step 2 · tool 1 · 12s
+⠴ 运行中  running · step 2 · 6s
 
 … 
 
@@ -767,15 +913,14 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.5% 1M  ·  thinking · step 2 · tool 1
-💾48% · 💰<0.01 · 💡41% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
-    ok · network
-⠋ 运行中  thinking · step 2 · tool 1 · 13s
+⠴ 运行中  running · step 2 · 6s
 
 … 
 
@@ -785,15 +930,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.5% 1M  ·  thinking · step 2 · tool 1
-💾48% · 💰<0.01 · 💡41% · 🔧1 · 1m · 00:23 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠙ 运行中  thinking · step 2 · tool 1 · 13s
+⠴ 运行中  running · step 2 · 6s
 
 … 
 
@@ -803,15 +948,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠙ 运行中  thinking · step 3 · tool 1 · 13s
+⠦ 运行中  running · step 2 · 6s
 
 … 
 
@@ -821,15 +966,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠹ 运行中  thinking · step 3 · tool 1 · 13s
+⠧ 运行中  running · step 2 · 6s
 
 … 
 
@@ -839,15 +984,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠸ 运行中  thinking · step 3 · tool 1 · 13s
+⠇ 运行中  running · step 2 · 6s
 
 … 
 
@@ -857,15 +1002,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠼ 运行中  thinking · step 3 · tool 1 · 13s
+⠇ 运行中  running · step 2 · 7s
 
 … 
 
@@ -875,15 +1020,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  running · step 2
+💾23% · 💰0.02 · 💡13% · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠴ 运行中  thinking · step 3 · tool 1 · 13s
+⠏ 运行中  running · step 2 · 7s
 
 … 
 
@@ -893,15 +1038,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  thinking · step 2 · tool 1
+💾23% · 💰0.02 · 💡13% · 🔧1 · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠦ 运行中  thinking · step 3 · tool 1 · 13s
+⠏ 运行中  thinking · step 2 · tool 1 · 7s
 
 … 
 
@@ -911,15 +1056,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  thinking · step 2 · tool 1
+💾23% · 💰0.02 · 💡13% · 🔧1 · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠧ 运行中  thinking · step 3 · tool 1 · 13s
+⠋ 运行中  thinking · step 2 · tool 1 · 7s
 
 … 
 
@@ -929,15 +1074,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  thinking · step 2 · tool 1
+💾23% · 💰0.02 · 💡13% · 🔧1 · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠇ 运行中  thinking · step 3 · tool 1 · 13s
+⠙ 运行中  thinking · step 2 · tool 1 · 7s
 
 … 
 
@@ -947,15 +1092,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  thinking · step 2 · tool 1
+💾23% · 💰0.02 · 💡13% · 🔧1 · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠏ 运行中  thinking · step 3 · tool 1 · 13s
+⠹ 运行中  thinking · step 2 · tool 1 · 7s
 
 … 
 
@@ -965,15 +1110,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 1.7% 128K  ·  thinking · step 2 · tool 1
+💾23% · 💰0.02 · 💡13% · 🔧1 · 1m · 00:17 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠏ 运行中  thinking · step 3 · tool 1 · 14s
+⠸ 运行中  thinking · step 2 · tool 1 · 7s
 
 … 
 
@@ -983,15 +1128,15 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:24 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 4.3% 128K
+💾40% · 💰0.03 · 💡32% · 1m · 00:18 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠋ 运行中  thinking · step 3 · tool 1 · 14s
+⠸ 运行中  7s
 
 … 
 
@@ -1001,191 +1146,34 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 4.3% 128K
+💾40% · 💰0.03 · 💡32% · 1m · 00:18 · ⏸
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
   ! policy: require_approval remote read requires approval
   → train:query_trains
     ok · network
-⠋ 运行中  thinking · step 3 · tool 1 · 14s
+⠼ 运行中  7s
 
 … 
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠙ 运行中  thinking · step 3 · tool 1 · 14s
-
-… 
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠹ 运行中  thinking · step 3 · tool 1 · 14s
-
-… 
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠸ 运行中  thinking · step 3 · tool 1 · 14s
-
-… 
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠼ 运行中  thinking · step 3 · tool 1 · 14s
-
-… 
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠴ 运行中  thinking · step 3 · tool 1 · 14s
-
-… 
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠴ 运行中  thinking · step 3 · tool 1 · 14s
-
-… 1
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠦ 运行中  thinking · step 3 · tool 1 · 14s
-
-… 1
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
-  ! policy: require_approval remote read requires approval
-  → train:query_trains
-    ok · network
-⠧ 运行中  thinking · step 3 · tool 1 · 14s
-
-… 1
 
 ❯ 用 query_trains 工具查一下昆山到上海的高铁，把最早一班的车次和发车时间告诉我。
 policy: require_approval remote read requires approval
 train:query_trains
 ok · network
-  💭 4 步 · 1 个工具 · 证据 partial
+  💭 3 步 · 1 个工具 · 证据 partial
 
 ● Assistant
-  查询结果（昆山→上海，共返回 5 个车次）：G7002 昆山南→上海虹桥 07:12-07:31 ¥24.5；G7056 昆山南→上海虹桥 08:05-08:24 ¥24.5；G7120
-  昆山南→上海站 09:18-09:43 ¥21.0；G7218 昆山南→上海虹桥 12:40-12:59 ¥24.5；G7386 昆山南→上海站 18:26-18:51 ¥21.0。最早一班是
-  G7002，从昆山南发车，发车时间 07:12，07:31 到上海虹桥，票价 ¥24.5。
+  最早一班：G7002，昆山南 → 上海虹桥，发车时间 07:12，到达 07:31，票价 ¥24.5。当天其余车次：G7056 08:05、G7120 09:18（上海站）、G7218
+  12:40、G7386 18:26（上海站）。
 
-╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ⚠️ 待人工核验清单                                                                                                              │
-│ - 证据状态：partial                                                                                                            │
-│ 以上项目 Xenon 无法自动验证真伪。答案已照常输出，请自行核对后再信任相应结论。                                                  │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-账本 C:\Users\ADMINI~1\AppData\Local\Temp\xenon-component-matrix\home-mcp-141310-70312\.xenon\ledger\repl\repl-19539942b0ca.jsonl
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.1% 1M  ·  thinking · step 3 · tool 1
-💾45% · 💰0.01 · 💡39% · 🔧1 · 1m · 00:25 · ⏸
-
-❯ 1▏
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ⚠️ 待人工核验清单                                                                                                                  │
+│ - 证据状态：partial                                                                                                                │
+│ 以上项目 Xenon 无法自动验证真伪。答案已照常输出，请自行核对后再信任相应结论。                                                      │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+账本 C:\Users\ADMINI~1\AppData\Local\Temp\xenon-component-matrix\home-mcp-104008-62028\.xenon\ledger\repl\repl-72eba81faefa.jsonl
 
             █   █ █████ █   █  ███  █   █
              █ █  ██    ██  █ █   █ ██  █
@@ -1193,8 +1181,20 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 0.6% 1M
-💾51% · 💰0.01 · 💡44% · 2m · 00:25 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 4.3% 128K
+💾40% · 💰0.03 · 💡32% · 1m · 00:18 · ⏸
 
-❯ 1▏
+❯ ▏
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\mcp-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  read_only  ░░░░░░░░░░ 4.3% 128K
+💾40% · 💰0.03 · 💡32% · 2m · 00:18 · ⏸
+
+❯ ▏

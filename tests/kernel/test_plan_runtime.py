@@ -489,6 +489,72 @@ def test_plan_react_never_closes_a_step_without_its_expectation() -> None:
 
 
 
+def test_same_file_edit_steps_each_apply_their_own_write() -> None:
+    """#462: several edit steps on one file share ``file_changed <file>``.
+
+    The first step's write pre-satisfied the later steps' expectation, so the
+    auto-close marked them "satisfied" after their first *read* and they never
+    applied their own distinct edits (six same-file edit steps closed with only
+    two ``apply_patch`` calls).  Each step must write its own concrete content.
+    """
+
+    ledger = Ledger.in_memory("task-1")
+    plan = PlanProposal(
+        steps=(
+            StepContract(
+                id=1,
+                kind=StepKind.EDIT,
+                intent=ToolIntent(
+                    capability=Capability.EDIT,
+                    params={"files": [{"path": "calc/add.py", "content": "a"}]},
+                ),
+                targets=("calc/add.py",),
+                expects=(
+                    Obligation(
+                        id="e1",
+                        kind=PropositionKind.FILE_CHANGED,
+                        target="calc/add.py",
+                        source=ObligationSource.PLAN,
+                    ),
+                ),
+            ),
+            StepContract(
+                id=2,
+                kind=StepKind.EDIT,
+                intent=ToolIntent(
+                    capability=Capability.EDIT,
+                    params={"files": [{"path": "calc/add.py", "content": "b"}]},
+                ),
+                targets=("calc/add.py",),
+                expects=(
+                    Obligation(
+                        id="e2",
+                        kind=PropositionKind.FILE_CHANGED,
+                        target="calc/add.py",
+                        source=ObligationSource.PLAN,
+                    ),
+                ),
+            ),
+        )
+    )
+
+    def actor(view, step, calls):
+        # Each step reads the file first, then applies its own edit.
+        if calls == 1:
+            return CallTool(ToolIntent(capability=Capability.READ))
+        return CallTool(step.intent)
+
+    result = _runtime(ledger).run(_calc_spec(), _react(plan, actor))
+
+    mutate_receipts = [
+        event.payload["receipt"]["tool"]
+        for event in ledger.read(EventKind.TOOL_RECEIPT)
+        if event.payload["receipt"]["tool"] == "mutate"
+    ]
+    assert result.accepted is True
+    assert len(mutate_receipts) == 2, "each edit step must apply its own write"
+
+
 def test_step_verification_reaches_the_step_reviewer() -> None:
     """Reflection reads the deterministic verdicts; it never produces them."""
 
@@ -532,6 +598,71 @@ def test_step_verification_reaches_the_step_reviewer() -> None:
 
     assert seen, "步骤级校验必须喂给反思"
     assert ("needs-tests", "violated") in seen
+
+
+def test_reflect_fires_after_each_deterministic_step_close() -> None:
+    """plan → react → deterministic verify → reflect, before the next step.
+
+    The happy path closes a step by *verification*, not by the actor saying
+    "finish", so the before-release review never runs there.  The reviewer must
+    still be consulted once per closed step, seeing that step's deterministic
+    verdicts, before the next step's react begins.
+    """
+
+    ledger = Ledger.in_memory("task-1")
+    plan = PlanProposal(
+        steps=(
+            StepContract(
+                id=1,
+                kind=StepKind.EDIT,
+                intent=ToolIntent(capability=Capability.EDIT),
+                expects=(
+                    Obligation(
+                        id="edit-1",
+                        kind=PropositionKind.FILE_CHANGED,
+                        target="calc/add.py",
+                        source=ObligationSource.PLAN,
+                    ),
+                ),
+            ),
+            StepContract(
+                id=2,
+                kind=StepKind.VERIFY,
+                intent=ToolIntent(capability=Capability.VERIFY),
+                depends_on=(1,),
+                expects=(
+                    Obligation(
+                        id="test-1",
+                        kind=PropositionKind.TEST_PASSED,
+                        target="tests/test_calc.py",
+                        source=ObligationSource.PLAN,
+                    ),
+                ),
+            ),
+        )
+    )
+    reviewed: list[tuple[int, list[str]]] = []
+
+    def reviewer(view, step, action):
+        reviewed.append(
+            (step.id, [verdict.status.value for verdict in view.step_verdicts])
+        )
+        return None
+
+    result = _runtime(ledger).run(
+        _calc_spec(),
+        _react(
+            plan,
+            lambda view, step, calls: CallTool(step.intent),
+            step_reviewer=reviewer,
+        ),
+    )
+
+    assert result.accepted is True
+    # Step 1 closes satisfied → the reviewer reflects on it with its satisfied
+    # verdict, then step 2 runs.  Step 2 is the last step: no step follows it,
+    # so the loop does not re-enter the step sub-loop and no review fires for it.
+    assert reviewed == [(1, ["satisfied"])]
 
 
 def test_every_closed_step_records_one_step_verified_event() -> None:

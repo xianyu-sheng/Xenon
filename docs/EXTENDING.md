@@ -120,3 +120,25 @@ def _cmd_myfeature(*, args: str, session_state: dict, **kwargs):
 
 重启后 `/help` 自动列出新命令。
 出处：`xenon/repl/command_registry.py`
+
+## 6. 工具目录（tool profile）与 legacy 工具规格
+
+`xenon/catalog/specs.py` 按 `pack` 分三组工具规格：`CORE_SPECS`（当前工具）、
+`LEGACY_SPECS`、`MCP_SPECS`（`mcp_call`）。`build_catalog()` 按 profile 组装：
+
+| profile | 内容 |
+|---|---|
+| `core` | `CORE_SPECS` |
+| `legacy` | `LEGACY_SPECS` |
+| `core+mcp` | `CORE_SPECS + MCP_SPECS` |
+| `all` / `*` | 三组全部 |
+
+**`LEGACY_SPECS`（7 个：`read_file`/`search_files`/`write_file`/`edit_file`/
+`run_tests`/`git`/`command`）是「兼容旧配置」的保留项，不是可退役的死代码。**
+它们的 `params_schema` 是旧工具接口的形状（与 `CORE_SPECS` 的当前形状不同），
+旧配置/归档账本仍可能以 `tool_profile="legacy"` 引用这些形状；
+`tool_profiles.resolve_tool_profile()` 对未识别/未设置的 profile 仍回退到
+`"legacy"`，所以它们是活跃的向后兼容面。退役的前提是确认没有旧配置仍用
+`tool_profile="legacy"` 并给出迁移路径——在那之前保留。
+
+出处：`xenon/catalog/specs.py`（`LEGACY_SPECS`）、`xenon/engine/tool_profiles.py`

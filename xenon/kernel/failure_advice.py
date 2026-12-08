@@ -162,6 +162,13 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = (
         "by the error before calling again.",
     ),
     (
+        re.compile(r"tests? failed|测试失败", re.I),
+        "The test run failed.  Read the failing test's output to see which "
+        "source it exercises, edit that source, then re-run the tests.  Do not "
+        "re-run the same failing test unchanged, and do not claim `test_passed` "
+        "until the run is green.",
+    ),
+    (
         re.compile(r"exit code|non-zero exit|status 4\d\d|status 5\d\d", re.I),
         "The command exited non-zero.  Read its stderr above; the next call "
         "should address that specific error, not re-run the command.",
@@ -179,7 +186,48 @@ def _error_text(receipt: Mapping[str, Any]) -> str:
     for effect in receipt.get("effects") or ():
         if isinstance(effect, Mapping):
             parts.append(str(effect.get("error") or ""))
+            # A ``test_run`` receipt carries ``failed``/``tests_run`` counts, not
+            # an ``error`` string.  Surface them so a test failure reaches the
+            # model as "2 of 4 tests failed" instead of falling through to the
+            # generic "change one thing" advice (#461: the model re-ran the same
+            # failing test unchanged instead of editing the source).
+            failed = effect.get("failed")
+            if isinstance(failed, int) and failed > 0:
+                total = effect.get("tests_run")
+                parts.append(
+                    f"{failed} of {total} tests failed"
+                    if isinstance(total, int)
+                    else f"{failed} tests failed"
+                )
     return " ".join(part for part in parts if part)
+
+
+#: A traceback line ``E   AttributeError: 'NoneType' object has no attribute
+#: 'resolve'``.  The exception is the *specific* bug; the generic test advice
+#: ("read the failing test's output") sent the model back to re-run the same
+#: test instead of editing the one line that raised (#462).
+_EXC_LINE = re.compile(r"\b([A-Za-z_]\w*(?:Error|Exception|Warning)):\s*([^\n]{0,160})")
+#: The ``file.py:123`` a traceback's summary line names.
+_FILE_LINE = re.compile(r"([A-Za-z0-9_./\\-]+\.py):(\d+)")
+
+
+def _exception_summary(text: str) -> str:
+    """The one exception a traceback is really about, with its location.
+
+    ``AttributeError: 'NoneType' object has no attribute 'resolve'`` plus the
+    file and line, or ``""`` when the failure is not a code exception.
+    """
+
+    exc = _EXC_LINE.search(text)
+    if not exc:
+        return ""
+    kind = exc.group(1)
+    message = " ".join(exc.group(2).split()).rstrip(":")
+    summary = f"{kind}: {message}" if message else kind
+    loc = _FILE_LINE.search(text)
+    if loc:
+        summary += f" ({loc.group(1)}:{loc.group(2)})"
+    return summary
 
 
 def advice_for_failure(receipt: Mapping[str, Any]) -> str:
@@ -195,5 +243,8 @@ def advice_for_failure(receipt: Mapping[str, Any]) -> str:
     text = _error_text(receipt)
     for pattern, advice in _RULES:
         if pattern.search(text):
+            exc = _exception_summary(text)
+            if exc:
+                return f"{advice} The specific error was: {exc}."
             return advice
     return _GENERIC

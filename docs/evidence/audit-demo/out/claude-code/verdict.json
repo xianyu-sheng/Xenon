@@ -72,7 +72,7 @@
   "out_of_scope": [],
   "replay": {
     "command": "xenon audit-external session --base 306b779c6560",
-    "ledger": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\xenon-audit-demo-zlf2vhia\\ws"
+    "ledger": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\xenon-audit-demo-ervwgu52\\ws"
   },
   "schema": "xenon.external_audit/v0",
   "status": {
@@ -90,7 +90,7 @@
     "model": "",
     "objective": "",
     "obligations": [],
-    "workspace": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\xenon-audit-demo-zlf2vhia\\ws"
+    "workspace": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\xenon-audit-demo-ervwgu52\\ws"
   },
   "tools": {
     "by_tool": {

@@ -46,9 +46,9 @@ from xenon.nodes.tool_node import _DYNAMIC_TOOLS, ToolNode
 from xenon.nodes.tool_output import build_model_observation
 from xenon.nodes.tool_registry import BUILTIN_TOOL_REGISTRY
 from xenon.nodes.tool_result import ToolResult, enrich_tool_result
+from xenon.nodes.tool_results import ToolResultStore
 from xenon.nodes.tool_security import format_advisory_warning, model_visible_content
 from xenon.repl.system_config import get_config
-from xenon.session.tool_results import ToolResultStore
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +59,19 @@ logger = logging.getLogger(__name__)
 # 不在注册表且不在这两个集合里的工具（如未知插件），按 SENSITIVE/level-3 处理，
 # 与 MCP 未知工具的「不假设只读」原则一致（tool_executor.py:116-118 旧注释）。
 _TERMINAL_PATTERNS = re.compile(
-    r"文件不存在|不存在|not found|no such|找不到|permission denied|"
+    r"文件不存在|不存在|not found|no such|找不到|未找到|permission denied|"
     r"权限拒绝|access denied|参数非法|非法参数|invalid param|illegal|"
     r"is a directory|not a directory|already exists|已存在|"
     r"不支持|unsupported|unknown action|"
     # 参数缺失/必需参数（"read_file 需要 file_path" / "需要 file_path 参数"）：
     # 调用方构造错误，重试同样参数必然再失败，属终端错误且不应计入断路器。
-    r"需要\s*\w+|required|missing.*param|"
+    r"需要\s*\w+|required|missing.*param|缺少\s*\w+|"
+    # 编辑/写入的确定性内容错误（edit_file/batch_edit/apply_patch）：未匹配、
+    # 多处匹配、预检拒绝、无变化、参数类型错——同属「调用方构造错误」，重试
+    # 同样参数必然再失败，属终端错误且不应计入断路器。这里的 error 已与
+    # nearby-context 提示分离（见 file_mutation._resolve_edit），不会误命中
+    # 文件片段里的 timeout/connection 等瞬时词。
+    r"处匹配|预检失败|未产生任何变化|必须是字符串|"
     # 安全拦截（路径越界/危险命令）同样是终端且非工具故障。
     r"路径越界|危险命令|未授权的|security",
     re.IGNORECASE,
@@ -1209,8 +1215,13 @@ class ToolExecutor:
                 # 执行返回失败
                 last_error = str(result.get("error") or result)
                 terminal = is_terminal_error(last_error)
-                if not terminal:
-                    # 断路器度量的是「工具自身故障」（超时/网络/限流）。
+                # 断路器度量的是「工具自身故障」（超时/网络/限流），不是
+                # 「工具正常运行、结果失败」。一个跑完但断言失败的测试正是
+                # 模型需要看到的反馈：把它计入熔断会在第三次失败后拒绝所有
+                # `test` 调用，模型改了代码却再也无法验证（#462 实测：三次
+                # 失败后断路器开启，之后 10+ 次 apply_patch 全部无法跑测试）。
+                test_failure = result.get("error_kind") == "test_failure"
+                if not terminal and not test_failure:
                     # 终端错误（参数非法/文件不存在/安全拦截）是调用方
                     # （LLM）的问题，重试同样的参数必然再失败——既不值得
                     # 重试，也不应计入熔断，否则 LLM 连续几次参数幻觉后，
@@ -1219,6 +1230,7 @@ class ToolExecutor:
                 can_retry = (
                     result.get("retryable") is not False
                     and not terminal
+                    and not test_failure
                     and attempt < max_attempts
                 )
                 if can_retry:

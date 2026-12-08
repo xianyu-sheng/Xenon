@@ -213,6 +213,7 @@ class TestPluginToolRiskClassification:
             ("edit_file", "WRITE", 2),
             ("git", "WRITE", 2),
             ("command", "SENSITIVE", 3),
+            ("register_tool", "SENSITIVE", 3),
         ],
     )
     def test_builtin_classification_unchanged(self, name, expect_class, expect_level):

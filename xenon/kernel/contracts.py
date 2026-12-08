@@ -301,7 +301,11 @@ class Budget:
     max_stall_seconds: float | None = 180.0
     # Repair/replan budgets are policy caps, not token budgets.  They are
     # counted by the runtime so a strategy cannot retry forever.
-    max_repair_attempts: int = 2
+    # Enough for a test→fix→test→fix→test cycle.  Two was one too few for a
+    # feature task that fails a test, reads the source, fixes it, and re-runs:
+    # the budget exhausted after the *second* identical failure, before the
+    # fix ever landed (#461).
+    max_repair_attempts: int = 4
     max_replans: int = 3
     # V2 audit rounds across repeated Finish attempts.  The first audit is
     # always allowed; a second unresolved round must block/abstain.
@@ -1118,6 +1122,15 @@ class ModelView:
     #: two views at the same watermark cannot differ here; it is therefore not
     #: in the hash payload, and adding it does not re-hash existing ledgers.
     closed_steps: tuple[int, ...] = ()
+    #: The step the runtime closed most recently, and its deterministic
+    #: verdicts.  Both are projections of the same ledger prefix (``step_closed``
+    #: + ``step_verdict`` events), so two views at the same watermark cannot
+    #: differ here; they are therefore not in the hash payload, and adding them
+    #: does not re-hash existing ledgers.  They let the step reviewer reflect on
+    #: a *closed* step — the "deterministic verify, then reflect" phase — not
+    #: only the active one.
+    last_closed_step: StepContract | None = None
+    last_closed_verdicts: tuple[Verdict, ...] = ()
     schema_version: str = SCHEMA_VERSION
 
 

@@ -17,7 +17,14 @@ from xenon.kernel.lessons import (
     lesson_shape,
 )
 
-__all__ = ["LessonProposal", "propose_lesson"]
+__all__ = ["LESSON_SOURCE_EVENTS", "LessonProposal", "propose_lesson"]
+
+#: Event kinds whose payload can propose a lesson (guardrail 1).  ``propose_lesson``
+#: handles exactly these; the harness scans for the same set when counting
+#: recurrences and failure shapes, so it lives here as the single source.
+LESSON_SOURCE_EVENTS: frozenset[str] = frozenset(
+    {"policy_decision", "debt_opened", "loop_detected", "user_approval"}
+)
 
 
 @dataclass(frozen=True, slots=True)

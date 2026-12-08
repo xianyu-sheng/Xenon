@@ -102,3 +102,6 @@ xenon/frontend/assets/
 e2e_scratch/
 e2e_*.txt
 e2e_hello.py
+
+# 盲注标注包（scripts/blind_verdict_pack.py 的默认输出，只含事实不含答案，发给标注者用）
+verdict-blinded/

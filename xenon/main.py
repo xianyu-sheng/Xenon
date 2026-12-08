@@ -41,8 +41,6 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.tree import Tree
 
-from xenon.repl.model_registry import BUILTIN_MODES
-
 console = Console()
 
 
@@ -200,12 +198,6 @@ def cli() -> None:
         nargs="+",
         metavar="PROVIDER/MODEL",
         help="初始模型列表",
-    )
-    parser.add_argument(
-        "--mode",
-        choices=list(BUILTIN_MODES.keys()),
-        default=None,
-        help="初始模式（单循环的阶段配置）",
     )
     parser.add_argument(
         "--system-prompt",
@@ -586,10 +578,10 @@ def cli() -> None:
         raise SystemExit(_cmd_report(str(target), args))
 
     elif cmd == "import-legacy":
-        # One-shot, explicit: the legacy session log is still the live store
-        # behind /resume, /evidence and /rewind.  Importing it on every start
-        # would copy live data forever (one ledger per session, minutes of
-        # I/O); this command exists for when that store is finally retired.
+        # One-shot, explicit: the legacy session log is retired (readers moved
+        # to the kernel ledger), but old installs may still hold those files on
+        # disk.  Importing on every start would re-copy that archive forever;
+        # this command exists to migrate it once.
         from xenon.ledger.migrate import migrate_legacy_sessions
 
         root = Path.home() / ".xenon"
@@ -1142,7 +1134,6 @@ def _cmd_chat(args: argparse.Namespace) -> None:
 
     start_repl(
         models=getattr(args, "model", None),
-        mode=getattr(args, "mode", None),
         system_prompt=getattr(args, "system_prompt", None),
         config_path=getattr(args, "config", None),
         verbose=getattr(args, "verbose", False),

@@ -346,9 +346,15 @@ class LoopStrategy:
         active = view.active_step
         assert active is not None
         if self._step_id != active.id:
+            # The previous step just closed deterministically.  Reflect on it
+            # before the next step's react begins: the reviewer sees the closed
+            # step's verdicts and may propose the *next* step's first call.
+            reflected = self._reflect_on_closed(view)
             self._step_id = active.id
             self._step_calls = 0
             self._step_reviews = 0
+            if reflected is not None:
+                return reflected
         if self.profile.follow_plan and _replayable(
             view, active, approved=self._approved_plan
         ):
@@ -499,6 +505,42 @@ class LoopStrategy:
                 "decision": "step_review_declined",
                 "step": step.id,
                 "review": self._step_reviews,
+            }
+        )
+        return None
+
+    def _reflect_on_closed(self, view: ModelView) -> Action | None:
+        """Reflect on the step the runtime just closed (deterministic verify).
+
+        ``_review_step`` above reviews a step *before* it is released, when the
+        actor said "finish".  This is the other half of the loop the spec names:
+        a step that closed *by deterministic verification* never reaches that
+        path, so without this the "verify then reflect" phase never runs in the
+        happy path.  The reviewer reacts to the closed step's verdicts -- it
+        never re-judges them -- and may propose the next step's first call.
+        """
+        if not self.profile.step_reflect or self.step_reviewer is None:
+            return None
+        closed = view.last_closed_step
+        if closed is None:
+            return None
+        reviewed_view = replace(view, step_verdicts=view.last_closed_verdicts)
+        proposal = self.step_reviewer(reviewed_view, closed, Finish("step closed"))
+        if isinstance(proposal, (CallTool, RequestEscalation)):
+            self._notices.append(
+                {
+                    "kind": "step",
+                    "decision": "step_reflection_proposed",
+                    "step": closed.id,
+                    "capability": proposal.intent.capability.value,
+                }
+            )
+            return proposal
+        self._notices.append(
+            {
+                "kind": "step",
+                "decision": "step_reflection_declined",
+                "step": closed.id,
             }
         )
         return None

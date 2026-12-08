@@ -94,7 +94,7 @@ def test_credentials_are_masked_by_one_shared_key_set() -> None:
     logger, and ``credential`` the other way round.
     """
 
-    from xenon.session.tool_results import _redacted_params
+    from xenon.nodes.tool_results import _redacted_params
 
     keys = ("refresh_token", "client_secret", "cookie", "private_key", "credential")
     logged = mask_sensitive_params({key: "value" for key in keys})

@@ -199,17 +199,15 @@ def test_show_configured_shows_model_fetch_error(wizard_env, monkeypatch):
 # --------------------------- _select_mode ---------------------------
 
 
-def test_select_mode_reports_the_single_loop_without_asking(wizard_env):
+def test_show_loop_reports_the_single_loop_without_asking(wizard_env):
     """Setup explains the one loop; it neither asks nor switches."""
     registry = ModelRegistry()
-    before = registry.current_mode
 
-    sw._select_mode(registry)
+    sw._show_loop(registry)
 
     out = wizard_env.out.getvalue()
     assert "当前循环" in out
     assert "无需切换" in out
-    assert registry.current_mode == before
     assert wizard_env.inputs == []
 
 
@@ -244,7 +242,7 @@ def menu_helper_calls(monkeypatch):
     monkeypatch.setattr(sw, "_setup_api_key", _recorder(calls, "_setup_api_key"))
     monkeypatch.setattr(sw, "_show_configured", _recorder(calls, "_show_configured"))
     monkeypatch.setattr(sw, "_select_model", fake_select_model_real_one_never_runs)
-    monkeypatch.setattr(sw, "_select_mode", _recorder(calls, "_select_mode"))
+    monkeypatch.setattr(sw, "_show_loop", _recorder(calls, "_show_loop"))
     monkeypatch.setattr(sw, "_remove_api_key", fake_remove_api_key_real_one_never_runs)
     monkeypatch.setattr(sw, "_register_custom", _recorder(calls, "_register_custom"))
     return calls
@@ -267,7 +265,7 @@ def test_menu_exits_on_enter_or_zero(wizard_env, menu_helper_calls, keystroke):
         ("1", ("_setup_api_key", (_POOL,))),
         ("2", ("_show_configured", ())),
         ("3", ("_select_model", (_REGISTRY, _POOL))),  # fake; the real one never runs
-        ("4", ("_select_mode", (_REGISTRY,))),
+        ("4", ("_show_loop", (_REGISTRY,))),
         ("5", ("_remove_api_key", (_REGISTRY,))),  # fake; the real one never runs
         ("6", ("_register_custom", (_REGISTRY, _POOL))),
     ],
@@ -275,7 +273,7 @@ def test_menu_exits_on_enter_or_zero(wizard_env, menu_helper_calls, keystroke):
         "1-setup-api-key",
         "2-show-configured",
         "3-select-model-fake",
-        "4-select-mode",
+        "4-show-loop",
         "5-remove-api-key-fake",
         "6-register-custom",
     ],
@@ -296,7 +294,7 @@ def test_menu_loops_until_zero(wizard_env, menu_helper_calls):
 
     sw.interactive_setup(_REGISTRY, _POOL)
 
-    assert menu_helper_calls == [("_show_configured", ()), ("_select_mode", (_REGISTRY,))]
+    assert menu_helper_calls == [("_show_configured", ()), ("_show_loop", (_REGISTRY,))]
 
 
 def test_menu_reasks_after_invalid_choice(wizard_env, menu_helper_calls):
@@ -376,12 +374,10 @@ def test_setup_api_key_reasks_invalid_number_then_cancels(cancel_path, monkeypat
 def test_menu_end_to_end_reports_the_single_loop(wizard_env):
     """Menu 4 explains the one loop; no number is asked and nothing switches."""
     registry = ModelRegistry()
-    before = registry.current_mode
     wizard_env.inputs.extend(["4", "0"])
 
     sw.interactive_setup(registry)
 
-    assert registry.current_mode == before
     assert "无需切换" in wizard_env.out.getvalue()
     assert wizard_env.inputs == []
 

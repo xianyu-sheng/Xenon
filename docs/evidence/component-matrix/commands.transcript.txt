@@ -10,9 +10,9 @@
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
   /code  生成代码并写入文件，可选运行
   /cost  显示缓存命中率 + 费用明细（本地计算，不消耗 API）
   /cache  解释缓存状态与命中原因（完全本地，不调用 API）
@@ -30,9 +30,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
   /code  生成代码并写入文件，可选运行
   /cost  显示缓存命中率 + 费用明细（本地计算，不消耗 API）
   /context  显示当前上下文状态
@@ -50,9 +50,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
   /context  显示当前上下文状态
   /config  查看或保存当前配置
   /arkcli-config  [技能] arkcli 本地配置管理。处理 profile 配置归因、update.mode 的 automatic/disabled 策略、config reset 与历史 yaml 排障…
@@ -68,9 +68,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
   /context  显示当前上下文状态
   /arkcli-connect  [技能] arkcli +connect：将 arkcli 内嵌的 AI skills 安装到本机检测到的所有 AI Agent 中，支持安装、列出已支持 agent、卸载…
   /arkcli-infer-endpoint  [技能] arkcli 推理接入点管理与显式 raw CRUD 创建能力。**正向触发：用户明确要求脚本化 / CI / 无护栏 / 原始 raw CRU…
@@ -83,9 +83,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
   /context  显示当前上下文状态
 
 ❯ /conte▏
@@ -96,9 +96,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
   /context  显示当前上下文状态
 
 ❯ /contex▏
@@ -109,9 +109,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
 
 ❯ /context▏
 
@@ -121,9 +121,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
 
 … 运行中 /context
 
@@ -134,13 +134,13 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
     消息总数: 2
     用户消息: 1
     助手消息: 1
-    估算 Token: 1,035 / 128,000 (0.8%)
+    估算 Token: 293 / 128,000 (0.2%)
     可回退次数: 0
     需要压缩: 否
 
   AgentContext 变量:
-    _session_id: 20261116-141432-71320-16858b
-    _mcp_registry: <xenon.mcp.registry.MCPRegistry object at 0x00000163DE15ACF0>
+    _session_id: 20261207-104300-6436-b4ffa8
+    _mcp_registry: <xenon.mcp.registry.MCPRegistry object at 0x0000027BCC56AE40>
     _protected_write_paths: ()
     _protected_write_others: False
     _allowed_write_paths: ()
@@ -153,9 +153,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
 
 … 运行中 /context
 
@@ -167,8 +167,20 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:10 · ⏸
+
+❯ ▏
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:11 · ⏸
 
 ❯ ▏
@@ -179,21 +191,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:12 · ⏸
-
-❯ ▏
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:12 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:11 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
   /trust-hooks  信任并启用项目 .xenon/hooks.yaml（指纹记录，防克隆仓库无审批执行）
   /run  执行当前配置的工作流
@@ -211,9 +211,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:12 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:11 · ⏸
   /memory  管理跨会话记忆
   /models  列出所有已注册的模型及其角色分配
   /mode  查看当前循环（单一循环，无需切换）
@@ -231,9 +231,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:12 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:11 · ⏸
   /models  列出所有已注册的模型及其角色分配
   /mode  查看当前循环（单一循环，无需切换）
   /model  交互式切换模型
@@ -251,9 +251,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:12 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:11 · ⏸
   /models  列出所有已注册的模型及其角色分配
   /mode  查看当前循环（单一循环，无需切换）
   /model  交互式切换模型
@@ -271,9 +271,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:12 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:11 · ⏸
   /mode  查看当前循环（单一循环，无需切换）
   /models  列出所有已注册的模型及其角色分配
   /model  交互式切换模型
@@ -291,9 +291,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:12 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:11 · ⏸
 
 … 运行中 /mode
 
@@ -309,9 +309,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:12 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:11 · ⏸
 
 … 运行中 /mode
 
@@ -323,8 +323,20 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:11 · ⏸
+
+❯ ▏
+
+            █   █ █████ █   █  ███  █   █
+             █ █  ██    ██  █ █   █ ██  █
+    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
+             █ █  ██    █  ██ █   █ █  ██
+            █   █ █████ █   █  ███  █   █
+
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:12 · ⏸
 
 ❯ ▏
@@ -335,21 +347,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
-
-❯ ▏
-
-            █   █ █████ █   █  ███  █   █
-             █ █  ██    ██  █ █   █ ██  █
-    ──────    █   ████  █ █ █ █   █ █ █ █  ──────
-             █ █  ██    █  ██ █   █ █  ██
-            █   █ █████ █   █  ███  █   █
-
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
   /trust-hooks  信任并启用项目 .xenon/hooks.yaml（指纹记录，防克隆仓库无审批执行）
   /run  执行当前配置的工作流
@@ -367,9 +367,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
   /trust-hooks  信任并启用项目 .xenon/hooks.yaml（指纹记录，防克隆仓库无审批执行）
   /tools  查看所有可用工具类型
   /thinking  切换推理过程显示（折叠/展开）
@@ -387,9 +387,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
   /tools  查看所有可用工具类型
   /trust-hooks  信任并启用项目 .xenon/hooks.yaml（指纹记录，防克隆仓库无审批执行）
   /set_model  交互式选择或配置模型
@@ -407,9 +407,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
   /tools  查看所有可用工具类型
   /trust-hooks  信任并启用项目 .xenon/hooks.yaml（指纹记录，防克隆仓库无审批执行）
   /arkcli-custommodel  [技能] arkcli 自定义模型仓库管理：从 TOS 导入自定义模型、查询/筛选自定义模型、查看详情、改名、删除、查询可用量化模式…
@@ -422,9 +422,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
   /tools  查看所有可用工具类型
   /arkcli-custommodel  [技能] arkcli 自定义模型仓库管理：从 TOS 导入自定义模型、查询/筛选自定义模型、查看详情、改名、删除、查询可用量化模式…
 
@@ -436,9 +436,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
 
 ❯ /tools▏
 
@@ -448,9 +448,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
 
 … 运行中 /tools
 
@@ -538,9 +538,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
 
 … 运行中 /tools
 
@@ -552,9 +552,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:13 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:12 · ⏸
 
 ❯ ▏
 
@@ -564,8 +564,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ ▏
@@ -576,8 +576,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
   /trust-hooks  信任并启用项目 .xenon/hooks.yaml（指纹记录，防克隆仓库无审批执行）
@@ -596,8 +596,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
   /memory  管理跨会话记忆
   /models  列出所有已注册的模型及其角色分配
@@ -616,8 +616,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
   /memory  管理跨会话记忆
   /set_model  交互式选择或配置模型
@@ -636,8 +636,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
   /memory  管理跨会话记忆
   /remove_model  移除一个模型
@@ -650,8 +650,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
   /memory  管理跨会话记忆
   /remove_model  移除一个模型
@@ -664,8 +664,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
   /memory  管理跨会话记忆
 
@@ -677,8 +677,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory▏
@@ -689,8 +689,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory ▏
@@ -701,8 +701,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory l▏
@@ -713,8 +713,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory le▏
@@ -725,8 +725,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory les▏
@@ -737,8 +737,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory less▏
@@ -749,8 +749,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory lesso▏
@@ -761,8 +761,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory lesson▏
@@ -773,8 +773,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ /memory lessons▏
@@ -785,8 +785,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 … 运行中 /memory
@@ -801,8 +801,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 … 运行中 /memory
@@ -815,8 +815,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:14 · ⏸
 
 ❯ ▏
@@ -827,9 +827,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
 
 ❯ ▏
 
@@ -839,9 +839,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
   /trust-hooks  信任并启用项目 .xenon/hooks.yaml（指纹记录，防克隆仓库无审批执行）
   /run  执行当前配置的工作流
@@ -859,9 +859,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
   /pool  查看模型调用池（v0.4.0）
   /provider  查看已配置的厂商和可用模型
@@ -879,9 +879,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
   /import_models  批量导入模型配置文件(YAML/JSON)到注册表与调用池
   /set_profile  设置性能偏好(fast|cost|balanced),影响模型调度权重
@@ -899,9 +899,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
   /provider  查看已配置的厂商和可用模型
   /arkcli-api-explorer  [技能] Inspect or invoke locally registered ArkCLI actions when product commands cannot cover a task. Use for regis…
@@ -915,9 +915,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
 
 ❯ /perm▏
@@ -928,9 +928,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
 
 ❯ /permi▏
@@ -941,9 +941,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
 
 ❯ /permis▏
@@ -954,9 +954,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
 
 ❯ /permiss▏
@@ -967,9 +967,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
 
 ❯ /permissi▏
@@ -980,9 +980,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
 
 ❯ /permissio▏
@@ -993,9 +993,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
 
 ❯ /permission▏
@@ -1006,9 +1006,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
 
 ❯ /permissions▏
 
@@ -1018,9 +1018,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
 
 … 运行中 /permissions
 
@@ -1032,9 +1032,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ 选择权限模式                                                                                                                             │
 │ 1. default — 写盘/命令需要确认  2. accept_edits — 工作区内写盘直接执行  3. plan — 只读：只产出方案  4. bypass —                          │
@@ -1051,9 +1051,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
 
 ❯ ▏
 /permissions
@@ -1068,9 +1068,9 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
-💾0% · 💰<0.01 · 2m · 00:16 · ⏸
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
+💾0% · 💰<0.01 · 2m · 00:15 · ⏸
 
 ❯ ▏
 
@@ -1080,8 +1080,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:18 · ⏸
 
 ❯ ▏
@@ -1092,8 +1092,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:18 · ⏸
   /permissions  权限模式 + 记住的授权（查看/切换/撤销）
   /trust-hooks  信任并启用项目 .xenon/hooks.yaml（指纹记录，防克隆仓库无审批执行）
@@ -1112,8 +1112,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:18 · ⏸
   /exit  退出 Xenon
   /edit  编辑代码文件（支持 LLM 辅助）
@@ -1132,8 +1132,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:18 · ⏸
   /exit  退出 Xenon
   /context  显示当前上下文状态
@@ -1148,8 +1148,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:18 · ⏸
   /exit  退出 Xenon
 
@@ -1161,8 +1161,8 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:18 · ⏸
 
 ❯ /exit▏
@@ -1173,17 +1173,17 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:18 · ⏸
 
 ❯ ▏
 
-╭───────────────────────────────────────────────────────────╮
-│ 📊 本次会话省钱报告                                       │
-│ deepseek-v4-flash  1 次 · 1,035t · 💾0% · 💰¥0.0011       │
-│ 合计  1,035 tokens · 💾0% · 💰¥0.0011 · 💡省 ¥0.0000 (0%) │
-╰───────────────────────────────────────────────────────────╯
+╭─────────────────────────────────────────────────────────╮
+│ 📊 本次会话省钱报告                                     │
+│ deepseek-flash  1 次 · 293t · 💾0% · 💰¥0.0012          │
+│ 合计  293 tokens · 💾0% · 💰¥0.0012 · 💡省 ¥0.0000 (0%) │
+╰─────────────────────────────────────────────────────────╯
 
             █   █ █████ █   █  ███  █   █
              █ █  ██    ██  █ █   █ ██  █
@@ -1191,10 +1191,10 @@ Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\comm
              █ █  ██    █  ██ █   █ █  ██
             █   █ █████ █   █  ███  █   █
 
-Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312
-· deepseek/deepseek-v4-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.8% 128K
+Xenon  ·  C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028
+· deepseek/deepseek-flash  ·  单循环  ·  answer_only  ░░░░░░░░░░ 0.2% 128K
 💾0% · 💰<0.01 · 2m · 00:18 · ⏸
 
 ❯ ▏
 
-]0;C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe\PS C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-141310-70312> 
+]0;C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe\PS C:\Users\Administrator\AppData\Local\Temp\xenon-component-matrix\commands-104008-62028> 

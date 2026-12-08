@@ -61,7 +61,12 @@
 
 ## 3. 事实来源
 
-### 3.1 事件记录格式（现状）
+### 3.1 事件记录格式（历史 · legacy session 链已退役）
+
+> 本节描述的 `~/.xenon/sessions/events/*.jsonl` 会话事件链是 **legacy 格式**：写入它的
+> `session/events.py` 已在双轨收口（Phase C）删除，`/resume`、`/evidence`、`/rewind` 等
+> 读者全部迁到 kernel ledger。观测层现状见第 7 节（`xenon stats` 直接对账本折叠）；
+> 事件真源为 `xenon/ledger/events.py`（`EventKind` 枚举）。本节保留以说明 P0 设计时的格式。
 
 `~/.xenon/sessions/events/<session_id>.jsonl`，每行：
 
@@ -82,7 +87,7 @@
 | `tool/result` | `tool`, `success`, `paths[:20]`, `error[:120]` | 工具成功率 | 缺 `call_id`、起止时间/耗时 |
 | `gate/opened` | `gate_id`, `kind`, `level`, `operations`, `reason` | 审批等待起点 | — |
 | `gate/resolved` | `gate_id`, `outcome`（`consumed`/`stale`/…） | 审批结果、等待时长 | 已可配对 |
-| `goal/*`、`plan_mode/set` | 见 `xenon/session/events.py` | 目标/计划里程碑 | — |
+| 计划里程碑（`plan_proposed`/`plan_accepted`/`plan_approved`/`plan_rejected`） | 见 `xenon/ledger/events.py` | 计划里程碑 | — |
 | LLM 调用 | **未入链**；回调 `on_provider_request_start/end` + `LLMUsage` 有数据 | 延迟/token/模型归因 | 需新增事件（见 3.3） |
 
 ### 3.3 提案：向后兼容的补充（**需评审**，见开放问题 1–3）

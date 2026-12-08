@@ -7,7 +7,6 @@
 4. call_tool 对缺失 name 的防御（不 KeyError）
 5. evidence 记录脱敏（异常与结果摘要）
 6. 并发锁：共享状态在多线程下不撕裂
-7. infer_category 词边界匹配（"web" 不误中 "webhook"）
 """
 
 from __future__ import annotations
@@ -20,7 +19,6 @@ import pytest
 from xenon.mcp.registry import (
     MCPRegistry,
     _redact_text,
-    infer_category,
 )
 
 
@@ -197,28 +195,11 @@ class TestConcurrency:
         assert len(reg.clients) == 4  # 4 个不同名字
 
 
-class TestCategoryWordBoundary:
-    def test_substring_no_longer_matches(self):
-        # 旧实现 "web" in "webhook" → True（误分类）；词边界后应为 other
-        assert infer_category("webhook", "") == "other"
-        assert infer_category("web_search", "") != "other"
-        # 描述内的子串也不穿越：中文描述 + webhook 不应触发 "web"
-        assert infer_category("wx", "微信小程序 webhook 订阅") == "other"
-
-    def test_normal_categories_still_work(self):
-        assert infer_category("read_file", "") == "read_file"
-        assert infer_category("run_shell", "") == "command"
-        assert infer_category("git_status", "") == "git"
-        assert (
-            infer_category("fetch_url", "") == "read_file"
-        )  # read_file 先于 web 命中 "fetch"
-
-
 class TestToolSetShrink:
     """回归：server 工具集收缩后 tool_map 不得残留幽灵条目。
 
-    根因：discover_tools() 重建 _short_name_owners/ambiguous_short_names/
-    tool_categories 三个共享态，但 tool_map 只增不删（registry.py:306），
+    根因：discover_tools() 重建 _short_name_owners/ambiguous_short_names
+    两个共享态，但 tool_map 只增不删（registry.py:306），
     只有 close_all()（registry.py:479）才清空。server 热更新工具集或
     断线重连后，已消失的工具仍可被 call_tool 路由到。
     """

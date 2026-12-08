@@ -320,6 +320,12 @@ def _tokens(command: str) -> list[str]:
 
 def _is_destructive(command: str) -> bool:
     lowered = command.casefold()
+    # Collapse whitespace runs before matching the phrase markers: `rm   -rf`
+    # is the same command as `rm -rf`, and spacing is the cheapest rewrite an
+    # attacker (or a model re-emitting a command) has.  Without this, an extra
+    # space inside the matched phrase silently downgraded a hard veto to an
+    # allow in bypass mode.
+    norm = " ".join(lowered.split())
     markers = (
         "reset --hard",
         "clean -fd",
@@ -333,7 +339,30 @@ def _is_destructive(command: str) -> bool:
         "del /f",
         "remove-item -recurse",
     )
-    return any(marker in lowered for marker in markers)
+    if any(marker in norm for marker in markers):
+        return True
+    # The recursive-delete intent has spellings no single substring covers:
+    # `rm -r -f`, `rm --recursive --force`, `rm -Rf`, `rm -fR`.  Match the
+    # *shape* — an `rm` carrying both a recursive and a force flag — instead of
+    # enumerating spellings.  `rm -f x` (force, one file) and `rm -r dir`
+    # (recursive, no force) stay non-destructive, consistent with the markers.
+    tokens = _tokens(command)
+    if tokens and tokens[0] == "rm":
+        recursive = force = False
+        for token in tokens[1:]:
+            if token in ("-r", "-R", "--recursive"):
+                recursive = True
+            elif token in ("-f", "--force"):
+                force = True
+            elif token.startswith("-") and not token.startswith("--"):
+                body = token[1:]
+                if "r" in body or "R" in body:
+                    recursive = True
+                if "f" in body:
+                    force = True
+        if recursive and force:
+            return True
+    return False
 
 
 def _is_commit(command: str) -> bool:

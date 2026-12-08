@@ -1,17 +1,18 @@
 """Plan-mode slash command.
 
-Plan mode is **logged soft guidance**: while active, requests get a planning
+Plan mode is **soft guidance**: while active, requests get a planning
 instruction and write/execute contracts are converted into pending approval
 gates instead of running.  It never replaces the workspace/approval policy —
 those stay independent.
 
 Kernel plan approval is a REPL decision over an immutable ``planned`` ledger.
-It records a session event (``plan/approved`` / ``plan/rejected``) and never
-appends to or rewrites the kernel ledger.
+The decision is written to the ledger (``PLAN_APPROVED`` / ``PLAN_REJECTED``);
+the ledger is never rewritten.
 """
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from xenon.repl.command_registry import command_handler, register_command
@@ -43,7 +44,6 @@ def _cmd_plan(*, args: str, session_state: dict, **kwargs: Any) -> str:
     else:
         return "用法: /plan [on|off|status|approve|reject]"
 
-    repl._record_event("plan_mode/set", active=bool(repl._plan_mode_active))
     state = "开启" if repl._plan_mode_active else "关闭"
     return f"✅ 计划模式已{state}"
 
@@ -106,6 +106,55 @@ def _plan_status(repl: Any) -> str:
     return "\n".join(lines)
 
 
+def _record_plan_rejection(ledger_path: Any, task_id: str, plan_digest: str) -> bool:
+    """Append the reject decision to the kernel ledger (symmetric with approve)."""
+
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    try:
+        Ledger(ledger_path, task_id).append(
+            EventKind.PLAN_REJECTED,
+            EventSource.USER,
+            {"approved": False, "plan_digest": plan_digest},
+        )
+        return True
+    except Exception:  # noqa: BLE001 — a failed write is reported by the caller
+        return False
+
+
+def _record_plan_approval(
+    ledger_path: Any, task_id: str, plan_digest: str, approval_id: str
+) -> bool:
+    """Append the approve decision to the kernel ledger.
+
+    The decision is the authority: it must survive even when execution cannot
+    start (no callback/backend, or a resume that fails).  The write is
+    idempotent so a resume that already recorded the fact never doubles it.
+    """
+
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    try:
+        ledger = Ledger(ledger_path, task_id)
+        for event in ledger.read():
+            if event.kind in (EventKind.PLAN_APPROVED, EventKind.PLAN_REJECTED):
+                return True  # already decided; never re-write the fact
+        ledger.append(
+            EventKind.PLAN_APPROVED,
+            EventSource.USER,
+            {
+                "approved": True,
+                "approval_id": approval_id,
+                "plan_digest": plan_digest,
+            },
+        )
+        return True
+    except Exception:  # noqa: BLE001 — a failed write is reported by the caller
+        return False
+
+
 def _decide_plan(repl: Any, *, approve: bool) -> str:
     from xenon.repl.kernel_evidence import (
         current_kernel_evidence,
@@ -132,22 +181,9 @@ def _decide_plan(repl: Any, *, approve: bool) -> str:
             return "✅ 该计划已批准并绑定；无需重复审批。"
         return "❌ 该计划已驳回；如需重来请重新生成计划。"
 
-    record = getattr(repl, "_record_event", None)
-    if not callable(record):
-        return "❌ 当前会话没有事件记录通道；审批被拒绝。"
-    event_type = "plan/approved" if approve else "plan/rejected"
-    event_id = record(
-        event_type,
-        task_id=evidence.task_id,
-        ledger=str(evidence.ledger_path),
-        plan_digest=extracted.digest,
-        step_count=len(extracted.plan.steps),
-    )
-    if not event_id:
-        return "❌ 审批事实写入失败；审批被拒绝。"
     if approve:
         repl._plan_mode_active = False
-        record("plan_mode/set", active=False)
+        approval_id = uuid.uuid4().hex[:12]
         approved_text = (
             "✅ 计划已批准并绑定（尚未执行）。" + chr(10) +
             f"   task: {evidence.task_id} · steps: {len(extracted.plan.steps)}"
@@ -155,6 +191,10 @@ def _decide_plan(repl: Any, *, approve: bool) -> str:
         make_callback = getattr(repl, "_make_callback", None)
         registry = getattr(repl, "registry", None)
         if not callable(make_callback) or registry is None:
+            if not _record_plan_approval(
+                evidence.ledger_path, evidence.task_id, extracted.digest, approval_id
+            ):
+                return "❌ 批准事实写入账本失败；审批被拒绝。"
             return approved_text
         from xenon.repl.runtime_adapter import resume_kernel_plan
 
@@ -169,16 +209,24 @@ def _decide_plan(repl: Any, *, approve: bool) -> str:
                 task_id=evidence.task_id,
                 plan=extracted.plan,
                 plan_digest=extracted.digest,
-                approval_id=event_id,
+                approval_id=approval_id,
                 objective=objective,
                 user_objective=user_objective,
             )
         except Exception as exc:  # noqa: BLE001 — approval command must report
+            # The human decision must survive a start that never reached the
+            # kernel; a resume that already recorded it is left untouched.
+            _record_plan_approval(
+                evidence.ledger_path, evidence.task_id, extracted.digest, approval_id
+            )
             return (
                 "✅ 审批已记录，但计划执行启动失败：" + chr(10) +
                 f"   {str(exc)[:300]}"
             )
         if run is None:
+            _record_plan_approval(
+                evidence.ledger_path, evidence.task_id, extracted.digest, approval_id
+            )
             return "✅ 审批已记录，但计划执行失败；未标记为已交付。"
         return (
             "✅ 计划已批准并执行。" + chr(10) +
@@ -186,5 +234,9 @@ def _decide_plan(repl: Any, *, approve: bool) -> str:
             f"accepted: {run.result.accepted} · "
             f"commit: {(run.result.finalize_sha or '-')[:12]}"
         )
+    if not _record_plan_rejection(
+        evidence.ledger_path, evidence.task_id, extracted.digest
+    ):
+        return "❌ 驳回事实写入账本失败；审批被拒绝。"
     mode_state = "保持开启" if repl._plan_mode_active else "保持关闭"
     return f"❌ 计划已驳回；未执行，计划模式{mode_state}。"

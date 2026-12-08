@@ -282,33 +282,12 @@ def test_a_number_answer_picks_by_position(monkeypatch) -> None:
     assert value == "plan"
 
 
-# ── the catalog tells the truth about "single loop" ─────────────
+def test_the_mode_catalog_is_gone() -> None:
+    """The selectable-mode surface no longer exists, so nothing to list."""
+    import xenon.modes as modes
 
-
-def test_react_is_an_alias_not_a_second_paradigm() -> None:
-    """The seven engines are gone; ``react`` now declares *exactly* what
-    ``direct`` declares, so offering it as a separate paradigm would claim a
-    difference that no longer exists."""
-    from xenon.modes import MODE_CATALOG, aliases_of, distinct_modes
-
-    assert MODE_CATALOG["react"].alias_of == "direct"
-    assert MODE_CATALOG["react"].loop == MODE_CATALOG["direct"].loop
-    assert "react" in aliases_of("direct")
-    assert {spec.name for spec in distinct_modes()} == {
-        "direct",
-        "plan-execute",
-        "reflection",
-        "plan-react",
-        "plan-reflection",
-        "react-reflection",
-    }
-
-
-def test_every_distinct_mode_has_a_distinct_profile() -> None:
-    from xenon.modes import distinct_modes
-
-    profiles = [repr(spec.loop) for spec in distinct_modes()]
-    assert len(profiles) == len(set(profiles))
+    for name in ("MODE_CATALOG", "aliases_of", "distinct_modes"):
+        assert not hasattr(modes, name), name
 
 
 def test_a_bad_answer_gives_up_after_the_attempts(monkeypatch) -> None:
@@ -553,7 +532,9 @@ def test_the_turn_flow_never_switches_the_phase_profile(monkeypatch) -> None:
 
     repl._handle_chat("帮我写一个快速排序算法")
 
-    assert registry.current_mode == "direct"
+    # No mode state to switch: the registry no longer owns a selectable mode.
+    assert not hasattr(registry, "current_mode")
+    assert not hasattr(registry, "set_mode")
 
 
 def test_mode_next_is_informational() -> None:

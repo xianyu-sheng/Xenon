@@ -109,9 +109,6 @@ def _repl(path: Path) -> SimpleNamespace:
     return SimpleNamespace(
         _last_kernel_ledger=path,
         _plan_mode_active=False,
-        _session_events=SimpleNamespace(
-            read=lambda: [], path=path.parent / "legacy.jsonl"
-        ),
     )
 
 
@@ -166,16 +163,13 @@ def test_plan_status_after_execution_shows_phase_and_commit(
 
     monkeypatch.setattr(module, "kernel_ledger_dir", lambda: tmp_path)
     path = _make_kernel_ledger(tmp_path, "plan-executed")
-    repl = _repl(path)
-    repl._session_events = SimpleNamespace(
-        read=lambda: [
-            {
-                "type": "plan/approved",
-                "task_id": "plan-executed",
-                "plan_digest": "digest",
-            }
-        ]
+    # The operator's decision is a ledger fact, not a session-event write.
+    Ledger(path, "plan-executed").append(
+        EventKind.PLAN_APPROVED,
+        EventSource.USER,
+        {"approved": True, "approval_id": "e-1", "plan_digest": "digest"},
     )
+    repl = _repl(path)
 
     out = _cmd_plan(args="status", session_state={"_repl": repl})
 
@@ -202,16 +196,12 @@ def test_plan_status_reports_unfinished_or_blocked_execution(
     path.with_suffix(".result.json").write_text(
         json.dumps(result), encoding="utf-8"
     )
-    repl = _repl(path)
-    repl._session_events = SimpleNamespace(
-        read=lambda: [
-            {
-                "type": "plan/approved",
-                "task_id": f"plan-{phase}",
-                "plan_digest": "digest",
-            }
-        ]
+    Ledger(path, f"plan-{phase}").append(
+        EventKind.PLAN_APPROVED,
+        EventSource.USER,
+        {"approved": True, "approval_id": "e-1", "plan_digest": "digest"},
     )
+    repl = _repl(path)
 
     out = _cmd_plan(args="status", session_state={"_repl": repl})
 
@@ -225,16 +215,12 @@ def test_plan_status_after_rejection_does_not_claim_execution(
 
     monkeypatch.setattr(module, "kernel_ledger_dir", lambda: tmp_path)
     path = _make_kernel_ledger(tmp_path, "plan-rejected")
-    repl = _repl(path)
-    repl._session_events = SimpleNamespace(
-        read=lambda: [
-            {
-                "type": "plan/rejected",
-                "task_id": "plan-rejected",
-                "plan_digest": "digest",
-            }
-        ]
+    Ledger(path, "plan-rejected").append(
+        EventKind.PLAN_REJECTED,
+        EventSource.USER,
+        {"approved": False, "plan_digest": "digest"},
     )
+    repl = _repl(path)
 
     out = _cmd_plan(args="status", session_state={"_repl": repl})
 

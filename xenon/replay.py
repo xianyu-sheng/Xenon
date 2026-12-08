@@ -45,6 +45,7 @@ _TIMELINE_KINDS = frozenset(
         "plan_proposed",
         "plan_accepted",
         "plan_approved",
+        "plan_rejected",
         "plan_reviewed",
         "step_started",
         "step_closed",

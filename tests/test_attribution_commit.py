@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
+from tests.platform_utils import require_git
 from xenon.engine.context import AgentContext
 from xenon.nodes.tool_node import ToolNode
+
+
+@pytest.fixture(autouse=True)
+def _require_git():
+    require_git()
 
 
 def _init_repo(path) -> None:

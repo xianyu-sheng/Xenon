@@ -11,7 +11,6 @@ import pytest
 from xenon.harness.child import (
     CHILD_PROFILES,
     MAX_CHILD_DEPTH,
-    child_evidence,
     run_child_task,
     run_child_tasks,
 )
@@ -159,29 +158,6 @@ def test_parallel_children_keep_input_order(tmp_path: Path) -> None:
     assert len({item.ledger_path for item in outcomes}) == 3
 
 
-def test_child_evidence_is_a_pointer_not_a_copy() -> None:
-    from xenon.harness.child import ChildOutcome
-
-    outcome = ChildOutcome(
-        child_id="p-sub1-abc",
-        objective="do it",
-        profile="react",
-        accepted=True,
-        phase="finalized",
-        answer="done",
-        ledger_path="/tmp/child.jsonl",
-        debt=(),
-        tool_calls=2,
-        elapsed_seconds=1.5,
-    )
-
-    payload = child_evidence(outcome)
-
-    assert payload["ledger"] == "/tmp/child.jsonl"
-    assert payload["delivered"] is True
-    assert "events" not in payload, "父会话只记录指针，不复制子事件"
-
-
 def test_sub_agent_command_uses_the_child_runtime() -> None:
     from xenon.repl.command_groups import agent
 
@@ -192,12 +168,11 @@ def test_sub_agent_command_uses_the_child_runtime() -> None:
     assert "_spawn_subagent" not in source
 
 
-def test_sub_agent_records_a_pointer_event(tmp_path: Path, monkeypatch) -> None:
+def test_sub_agent_delegates_to_the_child_runtime(tmp_path: Path, monkeypatch) -> None:
     from xenon.harness.child import ChildOutcome
     from xenon.repl.command_groups import agent
 
     captured: list[ChildOutcome] = []
-    events: list[tuple[str, dict]] = []
 
     def fake_child(**kwargs):
         outcome = ChildOutcome(
@@ -215,10 +190,6 @@ def test_sub_agent_records_a_pointer_event(tmp_path: Path, monkeypatch) -> None:
         captured.append(outcome)
         return outcome
 
-    class Log:
-        def append(self, kind, **kwargs):
-            events.append((kind, kwargs.get("metadata") or {}))
-
     class Model:
         model_id = "test/fake"
 
@@ -235,7 +206,6 @@ def test_sub_agent_records_a_pointer_event(tmp_path: Path, monkeypatch) -> None:
         {
             "model_pool": Model(),
             "registry": Registry(),
-            "_session_events": Log(),
             "project_ctx": type("Ctx", (), {"root": tmp_path})(),
             "_last_kernel_task_id": "parent-9",
         },
@@ -250,8 +220,8 @@ def test_sub_agent_records_a_pointer_event(tmp_path: Path, monkeypatch) -> None:
 
     assert "子任务 1/1 已交付" in output
     assert captured, "命令必须调用子运行时"
-    assert events and events[0][0] == "child_task"
-    assert events[0][1]["ledger"].endswith("child.jsonl")
+    assert captured[0].objective == "审查 calc.py"
+    assert captured[0].ledger_path.endswith("child.jsonl")
 
 
 # ── process isolation (#354) ─────────────────────────────────────────
@@ -359,30 +329,6 @@ def test_an_unknown_profile_is_rejected_before_spawning(tmp_path: Path) -> None:
             profile="not-a-real-profile",
             ledger_dir=tmp_path / "children",
         )
-
-
-def test_child_evidence_reports_process_identity(tmp_path: Path) -> None:
-    from xenon.harness.child import ChildOutcome
-
-    outcome = ChildOutcome(
-        child_id="p-sub1-abc",
-        objective="x",
-        profile="react",
-        accepted=False,
-        phase="killed",
-        answer="",
-        ledger_path=str(tmp_path / "c.jsonl"),
-        debt=(),
-        tool_calls=1,
-        elapsed_seconds=0.5,
-        error="timeout",
-        pid=999,
-        killed=True,
-    )
-    payload = child_evidence(outcome)
-
-    assert payload["pid"] == 999 and payload["killed"] is True
-    assert payload["delivered"] is False
 
 
 def test_a_killed_child_leaves_no_process_behind(tmp_path: Path) -> None:

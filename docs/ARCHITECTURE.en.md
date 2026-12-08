@@ -112,15 +112,16 @@ TaskSpec
 > 2. **One live path.**  The kernel (`LoopRuntime`, ledger in `ledger/`) is the
 >    only execution and verification chain.  The legacy `TurnGate /
 >    HollowDetector` path was unreachable and has been **deleted**; the old L0
->    session log (`session/events.py`) survives only because `/resume`,
->    `/evidence`, `/rewind` and `/goal` still read it.
+>    session log (`session/events.py`) and `session/tree.py` were retired in
+>    the dual-track collapse (Phase C) — `/resume`, `/evidence`, `/rewind` and
+>    `/goal` now read the kernel ledger.
 >
 > Treat sections 2–7 as describing the legacy path and defer to the Chinese doc
 > wherever they conflict.
 
 | Tier | Mechanism | Location | Machine Responsibility |
 |---|---|---|---|
-| **L0 Evidence Tier** | **Current**: the kernel ledger = append-only hash chain (`ledger/`); `verify_tree` verifies child branches with it. **Historical**: the session event log (`session/events.py`, still backs `/resume` and `/evidence`) | `ledger/store.py`, `ledger/tree.py`; legacy `session/events.py`, `repl/command_groups/evidence.py` | Prove process authenticity; verify chain integrity (unkeyed anchor, see README honest boundaries) |
+| **L0 Evidence Tier** | **Current**: the kernel ledger = append-only hash chain (`ledger/`); `verify_tree` verifies child branches with it. **Historical**: the session event log (`session/events.py`, retired in the dual-track collapse; `/resume` and `/evidence` now read the kernel ledger) | `ledger/store.py`, `ledger/tree.py`; `repl/command_groups/evidence.py` | Prove process authenticity; verify chain integrity (unkeyed anchor, see README honest boundaries) |
 | **L1 Structural Tier** (retired · 2026-11-11) | Historical hollow-response check. The kernel expresses "did any work happen" through receipts and debt | (was `turn/gate.py`, `engine/hollow_detector.py` — deleted) | No blocking structural check remains |
 | **L2 Semantic Tier** (kernel equivalent) | Claims bound to receipts, completion criteria, coverage audit: never blocks delivery; partial/unverified runs attach the "needs human review" panel | `kernel/controller.py`, `repl/render.py` (`render_verification_reminders`) | Prominently highlight unverified claims for the user to verify |
 
@@ -139,10 +140,10 @@ Invariants:
                                     │ Turn orchestration (kernel_host / turn_flow)
               ┌─────────────────────┼───────────────────────┐
               ▼                     ▼                       ▼
-      TurnContract          Kernel (kernel/, one loop)   Session (session/, legacy)
-      Intent classification + LoopRuntime + phase config tree / events (still backs
-      regex guards → policy   projections / compaction /  /resume · /evidence)
-                              loop detection · tokens     / archive / projection
+      TurnContract          Kernel (kernel/, one loop)   Session (session/, deleted)
+      Intent classification + LoopRuntime + phase config tree / events folded into
+      regex guards → policy   projections / compaction /  ledger/ (dual-track
+                              loop detection · tokens     collapse)
               │                     │                       │
               └──────────┬──────────┴───────────┬───────────┘
                          ▼                      ▼
@@ -166,10 +167,14 @@ User Input
       blocked / aborted / failed → the title says so; even verified evidence
                   never makes a stopped run read as finished
   → Ledger event append (ledger/, replayable read-only projections);
-    the legacy session path additionally persists TurnTree nodes and turn archives
+    the legacy session path's TurnTree and turn archives were removed in the
+    dual-track collapse
 ```
 
-Node states have five values: `passed / degraded / fused / interrupted / pending-approval` (`session/tree.py`). Resumable states are `fused / interrupted / failed-retried`; a bare "continue" inherits cause and progress from the resumable node.
+(The former five-value node states `passed / degraded / fused / interrupted /
+pending-approval` and the `session/tree.py` TurnTree were removed in the
+dual-track collapse; resumability now comes from the kernel ledger's
+`session_history` / `session_tasks`.)
 
 ## 4. Module Boundaries
 
@@ -189,8 +194,15 @@ xenon/
 ├── repl/        Interaction layer: REPL main loop · runtime_adapter (kernel turns) ·
 │                turn_flow (legacy turns) · direct_chat · render · approval_ux ·
 │                session_ops · turn_contract · task_state · command_groups (auto-discovery)
-├── frontend/    Protocol host: host (NDJSON); the built TS UI ships inside the wheel
-│                (assets/xenon-ui.js; Node.js 20+ at runtime)
+├── frontend/    Protocol host (Python side): host (`ProtocolHost`, spawned by the TS UI
+│                to drive the kernel; speaks NDJSON, renders nothing) · queries (read-only
+│                dashboard query frames) · assets/ (built TS bundle `xenon-ui.js` shipped
+│                in the wheel; Node.js 20+ at runtime)
+│   └─ relation to the repo-root `frontend/` (TS/Ink UI **source + build**, not a Python
+│         package): source lives in root `frontend/src/`; `npm run build` → `dist/cli.js`
+│         (dev/tests), `npm run build:release` → `dist/xenon-ui.js`, then
+│         `scripts/build_frontend_assets.py` stages it into `xenon/frontend/assets/` (wheel).
+│         I.e. root `frontend/` is source; `xenon/frontend/assets/` is the artifact.
 ├── session/     Legacy L0 chain (still backs /resume · /evidence · /rewind · /goal):
 │                tree · events · archive · projection · query
 ├── engine/      Execution layer (historical directory name): callbacks · context ·

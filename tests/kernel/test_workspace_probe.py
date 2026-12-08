@@ -199,6 +199,9 @@ def test_inherited_dirt_does_not_prove_a_change(tmp_path):
 def _git(workspace, *args) -> None:
     import subprocess
 
+    from tests.platform_utils import require_git
+
+    require_git()
     subprocess.run(
         ["git", *args],
         cwd=workspace,

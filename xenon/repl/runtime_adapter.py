@@ -32,8 +32,7 @@ from xenon.kernel.contracts import (
     WriteScope,
 )
 from xenon.kernel.policies import PermissionMode
-from xenon.kernel.strategies import LoopProfile
-from xenon.modes import MODE_CATALOG, loop_profile_for
+from xenon.kernel.strategies import DEFAULT_PROFILE, LoopProfile
 from xenon.repl.execution_policy import ExecutionLevel
 from xenon.repl.session_tools import SessionToolContract
 
@@ -124,32 +123,25 @@ def should_route_to_kernel(
     external_query: bool = False,
     mcp_available: bool = False,
 ) -> bool:
-    """Route a tool turn through the kernel when the mode declares a loop.
+    """Route a tool turn through the kernel's one loop.
 
-    ``/mode`` is an explicit user choice.  Every catalog mode now declares a
-    ``LoopProfile`` (plan / react / reflect phases), so a tool turn runs on the
-    kernel; an unknown mode name has no profile and fails closed rather than
-    being silently executed as the bare react phase.
-
-    ``/plan`` is a constraint, not a runtime switch.  Both read-only and
-    deferred-write plan turns route to the kernel; turn_flow selects
-    ``plan_only=True`` for the deferred-write case, so the kernel produces a
-    ``PLANNED`` result and never executes before approval.
+    There is exactly one loop; a tool turn runs on it whenever the runtime is
+    the kernel and the turn needs tools.  ``/plan`` is a constraint, not a
+    runtime switch: both read-only and deferred-write plan turns route to the
+    kernel, and turn_flow selects ``plan_only=True`` for the deferred-write
+    case, so the kernel produces a ``PLANNED`` result and never executes before
+    approval.
     """
 
-    requested_mode = (mode_name or "direct").strip().lower()
-    mode = MODE_CATALOG.get(requested_mode)
     # A skill turn is just a different prompt, and an external query is just a
     # task shape: both run on the same loop.  Whether the loop can answer is a
     # runtime question (capability binding), not a reason to change runtimes.
-    del skill_name, external_query, mcp_available
+    del skill_name, mode_name, external_query, mcp_available
     return (
         runtime_mode == "kernel"
         and requires_tools
         and pending is None
         and recipe is None
-        and mode is not None
-        and mode.loop is not None
     )
 
 
@@ -805,7 +797,6 @@ class RuntimeAdapter:
         catalog_profile: str = "core",
         gateway_context: Any = None,
         mcp_registry: Any = None,
-        strategy_mode: str = "react",
         plan_only: bool = False,
         progress_sink: Any = None,
         request_sink: Any = None,
@@ -862,13 +853,12 @@ class RuntimeAdapter:
         self.tool_contract: SessionToolContract | None = None
         #: MCP tools whose full schema this session already showed.
         self.expanded_tools: tuple[str, ...] = ()
-        self.strategy_mode = strategy_mode
         self.plan_only = bool(plan_only)
 
     def strategy_profile(self) -> LoopProfile | None:
-        """Loop profile for the selected mode (``None`` fails closed)."""
+        """The single loop's profile (``None`` only if the kernel has none)."""
 
-        return loop_profile_for(self.strategy_mode)
+        return DEFAULT_PROFILE
 
     def mcp_extra_specs(
         self, objective: str, user_objective: str = ""
@@ -942,17 +932,11 @@ class RuntimeAdapter:
         intent_source: str = "",
         write_scope: Any = None,
     ) -> HarnessRun:
-        if self.strategy_mode == "legacy":
-            raise KernelAdapterError(
-                "selected mode has no kernel loop; it must stay on the legacy path"
-            )
         profile = self.strategy_profile()
         if profile is None:
-            # Unknown modes must not silently become the bare react phase: a
-            # mode has to declare its loop profile explicitly.
-            raise KernelAdapterError(
-                f"unknown kernel strategy: {self.strategy_mode}"
-            )
+            # There is exactly one loop; a missing profile is a kernel wiring
+            # bug, not a selectable mode.
+            raise KernelAdapterError("kernel loop has no profile")
         if self.plan_only:
             # Plan-only never executes a step; the profile only needs the plan
             # phase.
@@ -1177,11 +1161,6 @@ class RuntimeAdapter:
             catalog_profile="core+mcp" if has_mcp else "core",
             gateway_context=gateway_context,
             mcp_registry=mcp_registry if has_mcp else None,
-            # The adapter stores the mode name; the loop profile is resolved
-            # from the catalog at run time, so a mode cannot carry a hard-coded
-            # strategy.
-            strategy_mode=getattr(repl.registry, "current_mode", "react")
-            or "react",
             plan_only=plan_only,
             # /max-steps sets the per-session override; None falls back to the
             # environment/default (no global cap).
@@ -1217,7 +1196,7 @@ def _session_id_of(repl: Any, gateway_context: Any) -> str:
             value = ""
         if value:
             return value
-    return str(getattr(getattr(repl, "_session_events", None), "session_id", "") or "")
+    return str(getattr(repl, "_session_id", "") or "")
 
 
 def _session_tool_contract(repl: Any) -> SessionToolContract | None:
@@ -1513,22 +1492,6 @@ def _render_kernel_result(
             + " · evidence: "
             + result.evidence_status.value
         )
-    status = (
-        "pending-approval"
-        if planned
-        else ("passed" if accepted else "degraded")
-    )
-    reasons = [] if planned else [item.reason for item in result.debt]
-    finish_node = getattr(repl, "_finish_turn_node", None)
-    if callable(finish_node):
-        finish_node(
-            status,
-            engine="kernel",
-            reasons=reasons,
-            panel=panel,
-            metrics=dict(result.metrics),
-        )
-
     repl._last_mode_line = "· Kernel runtime"
     if getattr(repl, "_show_thinking", False):
         captured = getattr(repl, "_captured_log", "")
@@ -1599,15 +1562,6 @@ def _render_kernel_result(
     # blocks.  The legacy task-state bag must not survive and drive the next
     # legacy/continuation turn with a second, stale explanation of the task.
     _clear_legacy_task_state(repl)
-    record = getattr(repl, "_record_event", None)
-    if callable(record):
-        record(
-            "runtime/kernel",
-            task_id=run.task_id,
-            accepted=accepted,
-            evidence=result.evidence_status.value,
-            ledger=str(run.ledger_path),
-        )
 
 
 def resume_kernel_plan(
@@ -1860,7 +1814,7 @@ def run_kernel_turn(
         status_bar = getattr(repl, "status_bar", None)
         loop_setter = getattr(status_bar, "set_active_loop", None)
         if callable(loop_setter):
-            loop_setter(adapter.strategy_mode)
+            loop_setter(None)
         guard = CancelOnInterrupt(None)
 
         def _attach(runtime: Any) -> None:
@@ -1884,18 +1838,9 @@ def run_kernel_turn(
         listener.start()
         stable_blocks, volatile_blocks = session_context_layers(repl, objective)
         blocks = volatile_blocks + tuple(extra_blocks)
-        # #372 B3: a task reached through a rewind/fork carries the branch path
-        # into the kernel view (Turn path: line).  Linear chat passes (); the
-        # tree decides, never the REPL guessing.
-        tree = getattr(repl, "_turn_tree", None)
+        # Rewind/fork are new session ids now, not branch paths on a shared
+        # tree; the TurnTree that carried the branch path is retired (Phase C).
         turn_path = ()
-        if tree is not None:
-            branch = getattr(tree, "turn_path", None)
-            if callable(branch):
-                try:
-                    turn_path = branch()
-                except Exception:  # noqa: BLE001 — cosmetic
-                    turn_path = ()
 
         try:
             run = adapter.run(
@@ -1938,9 +1883,6 @@ def run_kernel_turn(
         # A failed kernel turn must not leave legacy task state behind either.
         repl._last_kernel_error = exc
         _clear_legacy_task_state(repl)
-        finish_node = getattr(repl, "_finish_turn_node", None)
-        if callable(finish_node):
-            finish_node("interrupted", engine="kernel", reasons=[str(exc)[:200]])
         _console_for(repl).print(f"[red]Kernel runtime error: {exc}[/red]")
         add_message = getattr(repl.ctx_mgr, "add_assistant_message", None)
         if callable(add_message):

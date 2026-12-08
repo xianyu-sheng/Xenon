@@ -359,6 +359,78 @@ def test_a_concrete_violation_keeps_its_reason():
     )
 
 
+def test_carried_debt_refreshes_reason_on_reaudit():
+    """A carried-forward gap must disclose its *current* blocker, not provenance.
+
+    ``_retire_superseded_plan_state`` re-labels an unmet obligation as
+    "carried from an earlier plan round" (where the debt came from) and flips
+    ``acceptable`` to True so it gets re-audited.  When that re-audit runs and
+    the obligation is still unmet, ``_sync_debt`` must restore the *real* reason
+    and the real ``acceptable`` state.  Otherwise a deterministically failing
+    test is delivered as a soft "carried" note instead of a hard failure
+    (#462: six failing tests surfaced as "carried from an earlier plan round").
+    """
+    ledger = Ledger.in_memory("task-1")
+    runtime = _runtime(ledger)
+    runtime._spec = _spec()
+    runtime._phase = TaskPhase.RUNNING
+    runtime._debt = [
+        Debt(
+            obligation=_obligation("e-test"),
+            reason="carried from an earlier plan round",
+            attempts=0,
+            acceptable=True,
+        )
+    ]
+
+    runtime._sync_debt(
+        (
+            Verdict(
+                obligation_id="e-test",
+                stage=VerificationStage.V2,
+                status=VerdictStatus.VIOLATED,
+                reason="no passing test fact for target",
+            ),
+        )
+    )
+
+    (debt,) = runtime._debt
+    assert debt.reason == "no passing test fact for target"
+    assert debt.acceptable is False
+
+
+def test_carried_debt_soft_gap_stays_acceptable():
+    """An unverifiable (not violated) re-audit keeps the gap soft, but the
+    reason still refreshes away from the placeholder."""
+    ledger = Ledger.in_memory("task-1")
+    runtime = _runtime(ledger)
+    runtime._spec = _spec()
+    runtime._phase = TaskPhase.RUNNING
+    runtime._debt = [
+        Debt(
+            obligation=_obligation("e-push"),
+            reason="carried from an earlier plan round",
+            attempts=0,
+            acceptable=True,
+        )
+    ]
+
+    runtime._sync_debt(
+        (
+            Verdict(
+                obligation_id="e-push",
+                stage=VerificationStage.V2,
+                status=VerdictStatus.UNVERIFIABLE,
+                reason="cannot read git status",
+            ),
+        )
+    )
+
+    (debt,) = runtime._debt
+    assert debt.reason == "cannot read git status"
+    assert debt.acceptable is True
+
+
 def test_an_unverifiable_obligation_is_still_audited():
     """Only *violated* ones are skipped; abstained coverage must still run."""
 

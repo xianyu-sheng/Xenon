@@ -106,7 +106,7 @@ tool_classify.execution_policy_denial（唯一执行点，所有入口共用）
 
 ## 项目结构
 
-- `xenon/engine/` — 引擎层（ReAct/PlanExecute/Reflection 等）
+- `xenon/engine/` — 工具执行层（历史目录名，非运行时；旧 ReAct/PlanExecute/Reflection 等 7 引擎已删除，见 `docs/design/legacy-retirement-plan.md`）
 - `xenon/nodes/` — 节点层（ToolNode, ToolExecutor）
 - `xenon/repl/` — REPL 层（命令、模型池、路由、会话）
 - `xenon/mcp/` — MCP 子系统（transport, client, registry）

@@ -123,6 +123,57 @@ def _list_view(raw: dict[str, Any], evidence: str, result_id: str) -> str:
     )
 
 
+def _mutation_view(
+    raw: dict[str, Any], evidence: str, result_id: str, tool: str
+) -> str:
+    """Project an edit/write result for the model.
+
+    On failure the model needs the *specific* reason, not just the summary:
+    a ``batch_edit``/``apply_patch`` preflight rejects the whole batch when one
+    edit fails, and the per-edit ``results`` carry the actionable detail (which
+    edit, which file, and the nearby-context hint when ``old_text`` did not
+    match).  Surfacing them here keeps the ``error`` field clean for the
+    terminal/retry classifier while giving the model enough to fix the patch.
+    """
+    success = bool(raw.get("success", False))
+    parts = [f"[{tool}] {'success' if success else 'failed'} | result_id: {result_id}"]
+    if success:
+        changed = raw.get("changed_paths") or raw.get("committed_paths") or []
+        if changed:
+            parts.append("已修改: " + ", ".join(str(p) for p in changed))
+        else:
+            paths = []
+            for f in raw.get("files") or []:
+                if isinstance(f, dict) and f.get("path"):
+                    paths.append(str(f["path"]))
+            if paths:
+                parts.append("已写入: " + ", ".join(paths))
+            else:
+                parts.append("（执行成功，无文本输出）")
+    else:
+        err = str(raw.get("error") or evidence or "")
+        # `edit_file` keeps its nearby-context hint in a separate field so the
+        # clean `error` can be regex-classified; re-join them for the model.
+        hint = str(raw.get("hint") or "")
+        if hint:
+            err = f"{err}{hint}" if err else hint
+        if err:
+            parts.append("错误: " + err)
+        results = raw.get("results") or []
+        if isinstance(results, list):
+            detail = []
+            for r in results:
+                if isinstance(r, dict) and r.get("error"):
+                    idx = r.get("index")
+                    where = r.get("file") or r.get("path") or "?"
+                    label = f"第 {idx} 项" if idx is not None else "项"
+                    detail.append(f"- {label}（{where}）：{r['error']}")
+            if detail:
+                parts.append("逐项诊断:")
+                parts.extend(detail)
+    return "\n".join(parts)
+
+
 def build_model_observation(
     tool: str,
     raw: Any,
@@ -149,6 +200,15 @@ def build_model_observation(
         view = _list_view(payload, evidence, result_id)
     elif tool in {"git", "github_fetch", "web_fetch", "docs_fetch"}:
         view = _command_view(payload, evidence, result_id)
+    elif tool in {
+        "apply_patch",
+        "batch_edit",
+        "batch_write",
+        "write_file",
+        "append_file",
+        "edit_file",
+    }:
+        view = _mutation_view(payload, evidence, result_id, tool=tool)
     else:
         # Unknown tools keep the original observation; the cache is still
         # available through tool_result_read.

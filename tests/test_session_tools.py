@@ -149,15 +149,12 @@ def test_expansion_is_session_sticky_but_only_for_known_tools() -> None:
 
 
 def test_the_repl_keeps_one_contract_per_session() -> None:
-    class _Events:
-        session_id = "s1"
-
-    repl = SimpleNamespace(_session_events=_Events(), agent_context=None)
+    repl = SimpleNamespace(_session_id="s1", agent_context=None)
     first = _session_tool_contract(repl)
     assert first is not None
     assert _session_tool_contract(repl) is first
 
-    repl._session_events = SimpleNamespace(session_id="s2")
+    repl._session_id = "s2"
     second = _session_tool_contract(repl)
     assert second is first, "the contract object is reused"
     assert second.session_id == "s2"

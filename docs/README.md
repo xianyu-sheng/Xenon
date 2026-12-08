@@ -10,7 +10,8 @@
 | [`docs/notes/`](notes/) | 历史与一次性记录：旧架构、旧实测、TTY transcript | 只解释「当时为什么这样」 |
 
 另有 `docs/adr/`（架构决策记录，改内核前必读）、`docs/design/`（设计草案）、
-`docs/evidence/`（原始验收记录，**逐字引用，不加工**）、`docs/articles/`、`docs/sections/`。
+`docs/evidence/`（原始验收记录，**逐字引用，不加工**）、`docs/articles/`、`docs/sections/`、
+`docs/teaching/`（逐子系统教学 + 文件→role 对照表）。
 
 ## 入口（6 个概念）
 
@@ -18,7 +19,7 @@
 | --- | --- |
 | **这份文档要往哪走、不做什么** | [DIRECTION](DIRECTION.md)（定位、三个接缝、6 个月反证条件、不做清单） |
 | **装上并用起来** | [GUIDE](GUIDE.md)（英文快速上手）· [OPERATION_GUIDE](OPERATION_GUIDE.md)（中文操作手册） |
-| **看懂内核** | [ARCHITECTURE](ARCHITECTURE.md)（[English](ARCHITECTURE.en.md)）· [ADR 0001 单一循环内核](adr/0001-single-loop-kernel.md) |
+| **看懂内核** | [ARCHITECTURE](ARCHITECTURE.md)（[English](ARCHITECTURE.en.md)）· [ADR 0001 单一循环内核](adr/0001-single-loop-kernel.md) · [逐子系统教学](teaching/README.md)（一句话+一张图）· [文件→role 对照表](teaching/file-role-map.md) |
 | **安全边界在哪** | [THREAT_MODEL](THREAT_MODEL.md)（工具输出当数据、沙箱后端、敏感路径三消费者） |
 | **扩展它** | [EXTENDING](EXTENDING.md)（[English](EXTENDING.en.md)） |
 | **改它** | [DEVELOPMENT](DEVELOPMENT.md) · [CONTRIBUTING](../CONTRIBUTING.md)（改动该落在哪、三个扩展点、可认领任务） |

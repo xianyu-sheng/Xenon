@@ -333,25 +333,14 @@ class ProtocolHost:
         # ``probed`` is False because provider discovery is lazy (v0.9.0).
         from xenon.modes import loop_phases
 
-        mode = None
-        get_mode = getattr(registry, "get_current_mode", None)
-        if callable(get_mode):
-            try:
-                mode = get_mode()
-            except Exception:  # noqa: BLE001 — the card can omit the loop line
-                mode = None
-        profile = getattr(mode, "loop", None)
         self.frame(
             type="ready",
             models=[m.alias for m in registry.list_models()],
             cwd=str(self.cwd),
             setup_needed=self.setup_needed,
             version=_version(),
-            # The card shows the loop, never the internal preset name: a mode
-            # is a phase profile of the one loop, so the phases are the only
-            # difference worth displaying (and the only one that is true).
             mode=LOOP_LABEL,
-            mode_description=loop_phases(profile),
+            mode_description=loop_phases(),
             model_count=len(self._model_pool_ids()),
             loaded_models=int(summary.get("loaded_models") or 0),
             probed=bool(summary.get("probed")),

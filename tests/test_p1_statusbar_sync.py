@@ -148,8 +148,8 @@ def test_scenario_4_model_command_updates_statusbar():
 def test_scenario_5_statusbar_describes_the_one_loop():
     """场景5：状态栏描述循环的阶段，不再显示可切换的"模式"名。
 
-    只有一个循环；``direct``/``react`` 只是内部预设名（react 是 direct 的
-    别名）。旧断言要求状态栏跟着预设名变，正是"看起来有多个模式"的来源。
+    只有一个循环；``direct``/``react`` 等预设名已随模式选择一起移除。状态栏
+    显示的是那一条固定的阶段线，与任何（已不存在的）模式无关。
     """
     registry = ModelRegistry()
     bar = _make_status_bar(registry=registry)
@@ -159,18 +159,9 @@ def test_scenario_5_statusbar_describes_the_one_loop():
     assert "单循环" in initial
     assert "Plan" in initial and "React" in initial and "Reflect" in initial
 
-    # react 与 direct 声明同一条阶段线：状态栏不应出现任何"切到了另一个模式"。
-    registry.set_mode("react")
+    # 再渲染一次：同一条阶段线，一个字都不该变。
     after = str(bar.render().renderable)
-    assert "单循环" in after
-    assert after == initial  # 同一阶段线，一个字都不该变
-
-    # plan-execute 也是同一个循环，只是阶段不同：显示的是阶段，不是模式名。
-    registry.set_mode("plan-execute")
-    final = str(bar.render().renderable)
-    assert "单循环" in final
-    assert "plan-execute" not in final.lower()
-    assert "React（按计划）" in final
+    assert after == initial
 
 
 def test_statusbar_refresh_after_state_changes():

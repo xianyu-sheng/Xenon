@@ -28,7 +28,8 @@ tasks:
   - id: repl-evidence
     command: /evidence
     assertions:
-      answer_contains_any: ["证据", "链"]
+      # 双轨收口后 /evidence 只读 kernel ledger；空会话正确 fail-closed。
+      answer_contains_any: ["kernel ledger", "证据", "链"]
   - id: repl-sessions
     command: /sessions
     assertions:
@@ -44,7 +45,8 @@ tasks:
   - id: repl-goal
     command: /goal
     assertions:
-      answer_contains_any: ["目标"]
+      # 双轨收口后 /goal 只读 kernel ledger；空会话正确 fail-closed。
+      answer_contains_any: ["kernel ledger", "目标"]
   - id: repl-plan
     command: /plan
     assertions:

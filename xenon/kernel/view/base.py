@@ -357,6 +357,12 @@ def _plan_summary(plan: Mapping[str, Any]) -> dict[str, Any]:
                     for item in step.get("expects") or ()
                     if isinstance(item, Mapping)
                 ],
+                # The step's own intent is the design the actor applies; it is
+                # dropped from every other plan surface (#462), so keep it here.
+                "intent": _clip(
+                    json.dumps(step.get("intent") or {}, ensure_ascii=False),
+                    500,
+                ),
             }
             for step in steps
             if isinstance(step, Mapping)
@@ -479,6 +485,38 @@ def _summary(
                 item[key] = _clip(payload[key], 300)
         if "debt" in payload:
             item["debt"] = list(payload["debt"])
+    elif kind == "intake_recorded":
+        # The write-scope is a *constraint*, not context: a fold that drops it
+        # would leave the model without the one fact that says "only these
+        # paths may change".  Structured here (not the string repr the generic
+        # branch would keep) so both the model and the compaction backstop can
+        # read it deterministically.
+        scope = payload.get("write_scope")
+        if isinstance(scope, Mapping):
+            item["write_scope"] = {
+                "allows_write": bool(scope.get("allows_write")),
+                "allowed_paths": list(scope.get("allowed_paths") or ()),
+                "protected_paths": list(scope.get("protected_paths") or ()),
+            }
+        obligations = payload.get("obligations") or ()
+        if obligations:
+            item["obligations"] = [
+                {
+                    "id": ob.get("id"),
+                    "kind": ob.get("kind"),
+                    "target": _clip(ob.get("target"), 120),
+                }
+                for ob in obligations
+                if isinstance(ob, Mapping)
+            ]
+    elif kind == "workspace_probed":
+        # The baseline is the "before" half of worktree-vs-baseline: which
+        # commit the finalizer diffs against, and which paths were already
+        # dirty.  Kept structured so the backstop can state it in one line.
+        item["head"] = _clip(payload.get("head"), 80)
+        baseline = payload.get("baseline_paths") or ()
+        if baseline:
+            item["baseline_paths"] = list(baseline)[:50]
     else:
         item["payload"] = {
             key: _clip(value, 300) for key, value in payload.items()
@@ -790,6 +828,21 @@ def step_preamble(active_step: StepContract | None) -> str:
         f"targets={list(active_step.targets)} "
         f"expects={[item.id for item in active_step.expects]}"
     )
+    # The plan's own intent for this step is the "what".  Dropping it left the
+    # actor with only "edit this file" and no design, so it re-read the file
+    # forever instead of writing (#462).  The intent survives here as the
+    # planner wrote it (capability + params), whatever the step's kind.
+    intent = active_step.intent
+    if intent is not None:
+        params = (
+            dict(intent.params)
+            if isinstance(intent.params, Mapping)
+            else {}
+        )
+        text += (
+            f"\n  Intent: capability={intent.capability.value} "
+            f"params={_clip(json.dumps(params, ensure_ascii=False, default=str), 800)}"
+        )
     if active_step.kind.value == "think":
         # A plan may contain reasoning steps.  Without this line the model has
         # to invent a tool call to satisfy one — a real run filled a summary
@@ -1062,6 +1115,8 @@ def build_model_view(
     session_history: Sequence[str] = (),
     session_tasks: Sequence[Any] = (),
     closed_steps: Sequence[int] = (),
+    last_closed_step: StepContract | None = None,
+    last_closed_verdicts: Sequence[Any] = (),
 ) -> ModelView:
     """Build the deterministic view a strategy is allowed to see."""
     budget = budget or spec.budget
@@ -1203,4 +1258,8 @@ def build_model_view(
         # a projection of ``step_closed`` events, not new information, so
         # putting it in the digest would only invalidate old views.
         closed_steps=tuple(sorted(int(item) for item in closed_steps)),
+        # Same reasoning as ``closed_steps``: a projection of the most recent
+        # ``step_closed``/``step_verdict`` events, so it stays out of the hash.
+        last_closed_step=last_closed_step,
+        last_closed_verdicts=tuple(last_closed_verdicts),
     )

@@ -4,6 +4,37 @@
 
 ## [Unreleased]
 
+### fix(coordination)：编辑反馈链 + 错误分类 + 债务理由三处「协调」缝补
+
+- **apply_patch 编辑反馈链**：core 主编辑路径 `apply_patch`→`_batch_edit` 与
+  `_edit_file` 的 LLM 协调机制脱节——缺空白归一化回退、缺附近上下文提示、
+  缺 per-edit 原因进模型视野。抽共享 `_resolve_edit`（精确→模糊归一化→附近
+  上下文→no-op 守卫），`tool_output._mutation_view` 失败时展示「逐项诊断」。
+- **编辑错误终端分类**：`_TERMINAL_PATTERNS` 补「未找到/处匹配/预检失败/未产生
+  任何变化/缺少参数」等确定性调用方错误，不再同参数白重试；`_resolve_edit`
+  改 3 元组返回，`error` 保持干净（永不含文件片段）避免瞬时词污染分类。
+- **债务理由说真话**：`_retire_superseded_plan_state` 把未满足义务标成
+  「carried from an earlier plan round」的 provenance 占位，`_sync_debt` 再审计时
+  不刷新，导致确定性失败的测试被披露成软性「carried」而非硬失败。现在
+  `_sync_debt` 用最新裁决刷新 `reason`/`acceptable`。
+
+测试：全量 4719 passed, 100 skipped。
+
+### security(veto)：破坏性命令检测按「形状」而非枚举，堵住 `rm -r -f` 绕过
+
+`_is_destructive` 原本对未分词命令做子串匹配，`rm   -rf`（多余空格）、
+`rm -r -f`（分离参数）、`rm --recursive --force`（长参数）、`rm -Rf`/`rm -fR`
+（合并短参数）都不含 `"rm -rf"` 子串，于是在 **bypass 模式下被静默放行**。
+修复：先折叠空白再匹配子串短语，并对 `rm` 做结构性判定——同时带递归标志与
+强制标志即视为破坏性删除（`rm -f x` 与 `rm -r dir` 保持非破坏性，与既有设计
+一致）。新增红队测试 `tests/kernel/test_veto_attacks.py`（11 条：破坏性变体、
+bypass 不绕过硬规则、push 变体、授权不被重定向/通配符放大、finalizer 拒绝
+「声明了写入却无实际变更」的回执）；并新增安全手册
+`docs/reference/IRREVERSIBLE_ACTIONS.md`（只讲 veto / 审批 / finalizer 三件事），
+README 中「审批不是 sandbox」一句同步澄清。测试：`tests/kernel` + `tests/catalog`
+及 git 依赖模块共 767 passed；git 依赖测试加 `require_git()` 守卫（无 git 时
+skip 而非报错），干净离线套件 `-m "not live and not e2e"` 通过。
+
 ### fix(trace)：Pi 适配器丢事件不再静默——用账本自己当回执
 
 真实会话 225 次调用里 51 条只有开始、49 条只有结果，而 Pi 自己的日志证明工具都

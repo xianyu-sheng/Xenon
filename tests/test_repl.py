@@ -240,27 +240,18 @@ class TestModelRegistry:
         priority = reg.get_role_priority("any")
         assert priority == ["openai/gpt-4o"]
 
-    def test_set_mode(self):
+    def test_mode_api_is_gone(self):
         reg = ModelRegistry()
-        mode = reg.set_mode("react")
-        assert mode.name == "react"
-
-    def test_set_mode_invalid(self):
-        reg = ModelRegistry()
-        with pytest.raises(ValueError, match="未知模式"):
-            reg.set_mode("nonexistent")
-
-    def test_get_current_mode(self):
-        reg = ModelRegistry()
-        mode = reg.get_current_mode()
-        assert mode.name == "direct"  # 默认
+        assert not hasattr(reg, "set_mode")
+        assert not hasattr(reg, "get_current_mode")
+        assert not hasattr(reg, "current_mode")
 
     def test_export_config(self):
         reg = ModelRegistry()
         reg.add_model("openai/gpt-4o", "gpt4")
         config = reg.export_config()
         assert "gpt4" in config["models"]
-        assert config["mode"] == "direct"
+        assert "mode" not in config
 
     def test_save_and_load_config(self):
         reg = ModelRegistry()
@@ -631,7 +622,7 @@ class TestCommands:
         # The loop phases are fixed: naming another paradigm is explained, not obeyed.
         assert "无需切换" in args_result
         assert "忽略" in args_result
-        assert reg.current_mode == "direct"
+        assert not hasattr(reg, "current_mode")
 
     def test_context_command(self):
         from xenon.repl.commands import dispatch_command

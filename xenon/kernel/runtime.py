@@ -401,6 +401,8 @@ class LoopRuntime:
         self._verdicts: list[Verdict] = []
         self._debt: list[Any] = []
         self._step_verdicts: dict[int, list[Verdict]] = {}
+        self._last_closed_step: StepContract | None = None
+        self._last_closed_verdicts: tuple[Verdict, ...] = ()
         #: Task obligations by target, and whether each is proven right now.
         #: V2 cannot supply this during the loop: V2 audits the model's finish
         #: claims, which do not exist until it finishes.  Obligation coverage
@@ -561,6 +563,8 @@ class LoopRuntime:
         self._plan_steps = ()
         self._closed_steps = set()
         self._active_step = None
+        self._last_closed_step = None
+        self._last_closed_verdicts = ()
         self._plan_since_seq = 0
         self._deadline = self._compute_deadline(spec)
 
@@ -721,6 +725,8 @@ class LoopRuntime:
             self._baseline_step(step) for step in plan.steps
         )
         self._closed_steps = set()
+        self._last_closed_step = None
+        self._last_closed_verdicts = ()
         self._deadline = self._compute_deadline(spec)
         self._active_step = self._select_ready_step()
         if self._active_step is None:
@@ -881,6 +887,7 @@ class LoopRuntime:
                 # block: the ledger must keep the three apart.
                 self._stop_signal = "cancelled"
                 self._transition(TaskPhase.ABORTED, "model call cancelled")
+                self._record_interrupt("cancelled")
                 return self._result(
                     accepted=False, evidence=EvidenceStatus.UNVERIFIED
                 )
@@ -893,6 +900,10 @@ class LoopRuntime:
                     _strategy_error_reason(exc, failure),
                     extra={"failure": failure.to_dict()},
                 )
+                # A crash is an interruption, not a verdict: the turn did not
+                # finish, so the next one may resume it.  Distinct from a model
+                # failure (a real FAILED result), which is terminal.
+                self._record_interrupt("crashed")
                 raise
             self._transition(TaskPhase.RUNNING, "action proposed")
             self._steps += 1
@@ -1225,9 +1236,14 @@ class LoopRuntime:
         self._plan = plan
         self._plan_steps = steps
         self._closed_steps.clear()
+        self._last_closed_step = None
+        self._last_closed_verdicts = ()
         # A plan round adds or removes `expects`, so the obligation set moved.
         # Force the index to notice instead of trusting its old signature.
         self._obligation_signature = None
+        # A re-plan supersedes the old plan's own obligations; retire any open
+        # debt they left behind (see `_retire_superseded_plan_state`).
+        self._retire_superseded_plan_state()
         if not start_active:
             self._active_step = None
             return
@@ -1266,6 +1282,119 @@ class LoopRuntime:
         if len(obligation_ids) != len(set(obligation_ids)):
             raise ValueError("plan expectations must have unique ids")
         _assert_acyclic(steps)
+
+    def _retire_superseded_plan_state(self) -> None:
+        """Retire plan-sourced debt a newer plan *satisfied*; carry the rest.
+
+        A plan's expectations are its own commitments, not the durable
+        contract.  When the model submits a new plan, or a new round replaces
+        the steps, the old plan's obligations are superseded — but "superseded"
+        must mean "a later fact satisfied it", not "the new plan stopped
+        promising it".  Retiring an *unmet* obligation unconditionally is what
+        let a re-plan shrink scope to one trivial edit and still deliver
+        ``verified`` while the feature was unfinished (#462): round 1 promised
+        e1/e2/e3, round 2 re-planned down to e1, and e2/e3 vanished from the
+        obligation set.
+
+        So each superseded plan obligation is re-evaluated against the ledger:
+
+        * satisfied by a later fact -> retire (close its debt);
+        * still unmet -> keep it as re-auditable debt, so the finalizer still
+          checks it and it blocks delivery until a fact satisfies it.
+
+        The re-auditable flag is ``acceptable=True``: ``_audit_obligations``
+        merges such debt back into the audit, and ``_sync_debt`` closes it as
+        "verified by a later fact" once the fact lands — the same path a
+        carried-forward obligation would take if it were still in a plan.
+
+        Only ``source == PLAN`` obligations are considered.  User/policy
+        obligations (the intake contract) survive a re-plan untouched, so a
+        re-plan can never erase the user's own requirements.
+        """
+        active = {
+            obligation.id
+            for step in self._plan_steps
+            for obligation in step.expects
+        }
+        superseded = {
+            debt.obligation.id
+            for debt in self._debt
+            if debt.obligation.source is ObligationSource.PLAN
+            and debt.obligation.id not in active
+        }
+        if not superseded:
+            return
+        retired: set[str] = set()
+        for debt in self._debt:
+            if debt.obligation.id not in superseded:
+                continue
+            verdict = self._controller._obligation_verdict(
+                debt.obligation, self._readonly
+            )
+            if verdict.status is VerdictStatus.SATISFIED:
+                retired.add(debt.obligation.id)
+                continue
+            # "created" and "changed" are the same outcome for a file target:
+            # the file now holds the work.  A plan that promised to *create* a
+            # file, then edited a file that already existed, never satisfies
+            # "no created file fact"; the mirror image (promised to *change* a
+            # file, then created it new) never satisfies "no changed file
+            # fact".  Either way the re-plan legitimately re-scoped the file
+            # shape, and retiring the stale promise as satisfied-by-the-other-
+            # kind is what stops it becoming permanent debt (#520).
+            other_kind = {
+                PropositionKind.FILE_CREATED: PropositionKind.FILE_CHANGED,
+                PropositionKind.FILE_CHANGED: PropositionKind.FILE_CREATED,
+            }.get(debt.obligation.kind)
+            if other_kind is not None:
+                alt = self._controller._obligation_verdict(
+                    replace(debt.obligation, kind=other_kind),
+                    self._readonly,
+                )
+                if alt.status is VerdictStatus.SATISFIED:
+                    retired.add(debt.obligation.id)
+        kept: list[Debt] = []
+        for debt in self._debt:
+            if debt.obligation.id not in superseded:
+                kept.append(debt)
+                continue
+            if debt.obligation.id in retired:
+                self._append(
+                    EventKind.DEBT_CLOSED,
+                    EventSource.GATE,
+                    {
+                        "obligation_id": debt.obligation.id,
+                        "reason": "superseded by a later plan and now satisfied",
+                        "stage": VerificationStage.V2.value,
+                    },
+                    step_id=self._current_step_id(),
+                )
+                continue
+            # Still unmet: carry it forward as re-auditable debt.  The repair
+            # budget resets with the round, so the carried debt starts fresh.
+            kept.append(
+                replace(
+                    debt,
+                    acceptable=True,
+                    attempts=0,
+                    reason="carried from an earlier plan round",
+                )
+            )
+        self._debt = kept
+        # Strip the superseded verdicts — both the retired ones (their debt is
+        # gone) and the carried ones (they are re-audited fresh, and a stale
+        # "no changed file fact" must not pre-empt that verdict).
+        self._verdicts = [
+            verdict for verdict in self._verdicts
+            if verdict.obligation_id not in superseded
+        ]
+        for key in list(self._step_verdicts):
+            self._step_verdicts[key] = [
+                verdict for verdict in self._step_verdicts[key]
+                if verdict.obligation_id not in superseded
+            ]
+        # The obligation set moved; force the index to re-derive it.
+        self._obligation_signature = None
 
     def _baseline_step(self, step: StepContract) -> StepContract:
         expects = tuple(
@@ -1511,7 +1640,13 @@ class LoopRuntime:
             self._verdicts.append(verdict)
             step_verdicts = (verdict,)
         if verdict.status is not VerdictStatus.VIOLATED:
-            step_verdicts += self._close_active_step()
+            # #462: defer the close when the step still owes its own write.
+            # An edit step whose intent carries concrete ``files``/``edits``
+            # must apply them before its ``file_changed`` expectation can close
+            # it — otherwise a same-file edit in an earlier step pre-satisfies
+            # the expectation and this step is marked done after one read.
+            if not self._owes_a_write(receipt):
+                step_verdicts += self._close_active_step()
         exhausted = self._record_attempts(step_verdicts)
         self._sync_debt(step_verdicts)
         if exhausted:
@@ -1560,6 +1695,8 @@ class LoopRuntime:
             },
             step_id=str(step.id),
         )
+        self._last_closed_step = step
+        self._last_closed_verdicts = verdicts
         self._advance_step()
         exhausted = self._record_attempts(verdicts)
         self._sync_debt(verdicts)
@@ -1636,6 +1773,34 @@ class LoopRuntime:
         self._sync_debt(verdicts)
         return tuple(verdicts)
 
+    def _owes_a_write(self, receipt: ToolReceipt) -> bool:
+        """Whether the active step still has its own concrete edit to apply.
+
+        A plan can split one file's change into several edit steps, and every
+        one of them declares the same file-granular expectation
+        (``file_changed <file>``).  The first step's write satisfies it, so the
+        auto-close below would then mark the *later* steps "satisfied" after
+        their first read — before they applied their own distinct edits (#462:
+        six same-file edit steps closed with only two ``apply_patch`` calls).
+        An edit step that carries ``files``/``edits`` content is done only once
+        a receipt actually writes; a read must not close it.
+        """
+
+        step = self._active_step
+        if step is None:
+            return False
+        intent = getattr(step, "intent", None)
+        if (
+            intent is None
+            or getattr(intent, "capability", None) is not Capability.EDIT
+            or not has_written_payload(intent)
+        ):
+            return False
+        return not any(
+            isinstance(effect, FsWrite)
+            for effect in getattr(receipt, "effects", ()) or ()
+        )
+
     def _close_active_step(self) -> tuple[Verdict, ...]:
         step = self._active_step
         if step is None or step.id in self._closed_steps:
@@ -1676,6 +1841,11 @@ class LoopRuntime:
                 },
                 step_id=str(step.id),
             )
+            # The step just closed deterministically.  Surface it (and its
+            # verdicts) to the strategy so the step reviewer can reflect on it
+            # before the next step's react begins.
+            self._last_closed_step = step
+            self._last_closed_verdicts = verdicts
         return verdicts
 
     def _advance_step(self) -> None:
@@ -1830,9 +2000,15 @@ class LoopRuntime:
         # in-memory latest map must not let a superseded violation decide the
         # new round.
         self._closed_steps.clear()
+        self._last_closed_step = None
+        self._last_closed_verdicts = ()
         self._plan = None
         self._plan_steps = ()
         self._active_step = None
+        # Retire plan-sourced debt before clearing verdicts: the old round's
+        # plan obligations are superseded, and their open debt must not leak
+        # into the new round (see `_retire_superseded_plan_state`).
+        self._retire_superseded_plan_state()
         self._verdicts.clear()
         self._step_verdicts.clear()
         self._repair_attempts.clear()
@@ -3542,6 +3718,8 @@ class LoopRuntime:
             session_history=self._session_history(spec),
             session_tasks=self._session_tasks(spec),
             closed_steps=tuple(sorted(self._closed_steps)),
+            last_closed_step=self._last_closed_step,
+            last_closed_verdicts=self._last_closed_verdicts,
         )
 
     def _session_tasks(self, spec: TaskSpec) -> tuple[Any, ...]:
@@ -3685,6 +3863,7 @@ class LoopRuntime:
         if self._cancelled:
             self._stop_signal = "cancelled"
             self._transition(TaskPhase.ABORTED, "cancelled")
+            self._record_interrupt("cancelled")
             return self._result(
                 accepted=False, evidence=EvidenceStatus.UNVERIFIED
             )
@@ -4083,6 +4262,20 @@ class LoopRuntime:
                     step_id=self._current_step_id(),
                 )
                 continue
+            if verdict is not None:
+                # A re-audit produced a fresh, still-unmet verdict for an
+                # already-open debt.  Refresh the debt's *current* state from
+                # that verdict.  A carried-forward debt must report why it
+                # still blocks now ("receipt status: failed"), not the
+                # provenance marker "carried from an earlier plan round" that
+                # says where the debt came from instead of why it is unmet.
+                # (#462: six deterministically failing tests were delivered as
+                # "carried from an earlier plan round", hiding a real failure.)
+                debt = replace(
+                    debt,
+                    reason=verdict.reason or verdict.status.value,
+                    acceptable=verdict.status is not VerdictStatus.VIOLATED,
+                )
             remaining.append(debt)
             existing.add(debt.obligation.id)
         self._debt = remaining
@@ -4366,6 +4559,20 @@ class LoopRuntime:
             payload,
         )
         self._phase = target
+
+    def _record_interrupt(self, reason: str) -> None:
+        """Record a resumable interruption as a first-class fact.
+
+        An interruption (operator cancel or a crashed run) is not a failure
+        and not a budget block; it is the one terminal state the next turn may
+        resume from.  ``resumable`` is a machine field, not prose, so a reader
+        never has to re-parse a sentence to learn "can I continue?".
+        """
+        self._append(
+            EventKind.INTERRUPT,
+            EventSource.RUNTIME,
+            {"reason": reason, "resumable": True},
+        )
 
     @staticmethod
     def _compute_deadline(spec: TaskSpec) -> float | None:

@@ -247,7 +247,6 @@ def test_deferred_turn_registers_an_approval_gate():
     repl = _make_repl()
     contract = build_turn_contract(INCIDENT)  # 测试里分类器关闭，走降级路径
     repl._update_pending_action(
-        mode="plan-execute",
         contract=contract,
         policy=ExecutionPolicy(contract.level, "test"),
     )

@@ -246,7 +246,7 @@ def _runtime_bundle(
     # was told to page a truncated result and the tool could not find it.
     executor = getattr(gateway, "_executor", None)
     if executor is not None and hasattr(executor, "set_result_store"):
-        from xenon.session.tool_results import ToolResultStore
+        from xenon.nodes.tool_results import ToolResultStore
 
         executor.set_result_store(ToolResultStore(task_id))
     runtime = LoopRuntime(

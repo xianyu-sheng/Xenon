@@ -54,6 +54,8 @@ def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
             "debt": [],
             "delivered": None,
             "finalized": None,
+            "resumable": False,
+            "last_interrupt": None,
         }
     )
     artifacts: set[str] = set()
@@ -69,6 +71,9 @@ def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
             )
         elif event.kind is EventKind.STATE_TRANSITION:
             state["phase"] = str(payload.get("to") or state["phase"])
+        elif event.kind is EventKind.INTERRUPT:
+            state["last_interrupt"] = dict(payload)
+            state["resumable"] = bool(payload.get("resumable", True))
         elif event.kind in (EventKind.PLAN_ACCEPTED, EventKind.PLAN_UPDATED):
             state["plan"] = payload.get("plan") or payload
         elif event.kind is EventKind.STEP_STARTED:

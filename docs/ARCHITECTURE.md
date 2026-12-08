@@ -127,7 +127,7 @@ TaskSpec
 
 | 层 | 机制 | 位置 | 机器职责 |
 |---|---|---|---|
-| **L0 证据层** | **当前**：内核账本 = append-only 哈希链（`ledger/`），`verify_tree` 连子分支一起校验；**历史**：会话事件日志（`session/events.py`，仍支撑 `/resume`、`/evidence`） | `ledger/store.py`、`ledger/tree.py`；legacy `session/events.py`、`repl/command_groups/evidence.py` | 证明过程真实；链完整性检查（无密钥锚点，见 README 诚实边界） |
+| **L0 证据层** | **当前**：内核账本 = append-only 哈希链（`ledger/`），`verify_tree` 连子分支一起校验；**历史**：会话事件日志（`session/events.py`，双轨收口已删除；`/resume`、`/evidence` 现读 kernel ledger） | `ledger/store.py`、`ledger/tree.py`；`repl/command_groups/evidence.py` | 证明过程真实；链完整性检查（无密钥锚点，见 README 诚实边界） |
 | **L1 结构层**（已退役 · 2026-11-11） | 历史：空洞回答检测。内核以工具回执与债务表达"是否干了活" | （原 `turn/gate.py`、`engine/hollow_detector.py`，已删除） | 不再有阻断类结构校验 |
 | **L2 语义层**（内核对等物） | 宣称绑定回执、完成准则、覆盖审计：不阻断发布；partial/unverified 时附「待人工核验」面板 | `kernel/controller.py`、`repl/render.py`（`render_verification_reminders`） | 把核不到的醒目列给用户自核 |
 
@@ -152,9 +152,9 @@ Claim 的证明。
                                     │ 回合编排（kernel_host / turn_flow）
               ┌─────────────────────┼───────────────────────┐
               ▼                     ▼                       ▼
-      TurnContract           Kernel（kernel/，单循环）   Session（session/，legacy）
-      意图分类 + 正则护栏      LoopRuntime + 阶段配置      tree / events（仍供
-      → 执行策略               投影 / 压缩 / 循环信号        /resume · /evidence）
+      TurnContract           Kernel（kernel/，单循环）   Session（session/，已删除）
+      意图分类 + 正则护栏      LoopRuntime + 阶段配置      tree / events 双轨收口
+      → 执行策略               投影 / 压缩 / 循环信号        并入 ledger/（不再有旧链）
               │                token 预算                    │
               └──────────┬──────────┴───────────┬───────────┘
                          ▼                      ▼
@@ -178,12 +178,12 @@ Claim 的证明。
       blocked / aborted / failed → 标题如实显示已阻塞 / 已中止 / 失败，
                   即使已收集的证据恰好是 verified 也不伪装成完成
   → 账本事件追加（ledger/，只读投影可回放）；
-    legacy 会话路径另有 TurnTree 节点落盘与结构化回合归档
+    legacy 会话路径的 TurnTree 与回合归档已随双轨收口删除
 ```
 
-节点状态五值：`passed / degraded / fused / interrupted / pending-approval`
-（`session/tree.py`），可续接状态 = `fused / interrupted / failed-retried`；
-裸"继续"从可续接节点继承原因与进度。
+（原节点状态五值 `passed / degraded / fused / interrupted / pending-approval`
+与 `session/tree.py` 的 TurnTree 已随双轨收口删除；续接语义由 kernel 账本的
+`session_history` / `session_tasks` 提供。）
 
 ## 4. 模块边界
 
@@ -200,8 +200,14 @@ xenon/
 ├── repl/        交互层：repl 主循环 · runtime_adapter（内核回合）· turn_flow（legacy 回合）·
 │                direct_chat · render · approval_ux · session_ops ·
 │                turn_contract · task_state · command_groups（自动发现）
-├── frontend/    前后端协议宿主：host（NDJSON）；TS 前端构建产物随 wheel 分发
-│                （assets/xenon-ui.js，运行时需 Node.js 20+）
+├── frontend/    前后端协议宿主（Python 侧）：host（`ProtocolHost`，被 TS 前端 spawn
+│                来驱动内核，只讲 NDJSON 不渲染）· queries（dashboard 只读查询帧）·
+│                assets/（TS 构建产物 `xenon-ui.js` 随 wheel 分发，运行时需 Node.js 20+）
+│   └─ 与仓库根 `frontend/`（TS/Ink 前端**源码 + 构建**，非 Python 包）的关系：
+│        源码在根 `frontend/src/`，`npm run build` → `dist/cli.js`（开发/测试用），
+│        `npm run build:release` → `dist/xenon-ui.js`，再经
+│        `scripts/build_frontend_assets.py` 打包进 `xenon/frontend/assets/`（wheel 分发）。
+│        即：根 `frontend/` 是源码，`xenon/frontend/assets/` 是产物；两者同名非同一物。
 ├── session/     legacy L0 链（仍支撑 /resume · /evidence · /rewind · /goal）：
 │                tree（会话树）· events（哈希链事件日志）· archive · projection · query
 ├── engine/      工具执行层（历史目录名）：callbacks · context · circuit_breaker ·

@@ -12,9 +12,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.platform_utils import require_git
 from xenon.catalog.gateway import LegacyToolGateway
 from xenon.catalog.specs import CORE_SPECS, LEGACY_SPECS
 from xenon.kernel.contracts import TestRun, ToolCall, VcsCommit
+
+
+@pytest.fixture(autouse=True)
+def _require_git():
+    require_git()
 
 
 @dataclass

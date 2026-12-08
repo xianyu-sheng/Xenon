@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from xenon.kernel.strategies import LoopProfile
-from xenon.modes import describe_loop, loop_phases, loop_profile_for
+from xenon.modes import describe_loop, loop_phases
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,22 +39,24 @@ def _registry():
 
 
 def test_the_default_loop_reads_like_the_design_document():
-    assert describe_loop(loop_profile_for("direct")) == DEFAULT_LINE
+    assert describe_loop() == DEFAULT_LINE
 
 
-def test_an_alias_describes_the_same_loop_as_its_target():
-    # ``react`` is kept so ``--mode react`` still starts; it declares exactly
-    # what ``direct`` declares, so it must not read as a different product.
-    assert loop_profile_for("react") == loop_profile_for("direct")
-    assert describe_loop(loop_profile_for("react")) == DEFAULT_LINE
+def test_no_profile_name_surface_survives():
+    # ``--mode react`` / ``loop_profile_for`` were the selectable-preset
+    # surface; with one loop there is no name→profile lookup left.
+    import xenon.modes as modes
+
+    assert not hasattr(modes, "loop_profile_for")
 
 
 def test_the_line_is_derived_from_the_profile_not_its_name():
-    # A finish-reflection-only preset really has no Plan phase: the line says
+    # A finish-reflection-only profile really has no Plan phase: the line says
     # so, because it reads the fields rather than a name→description table.
     profile = LoopProfile(reflect_rounds=2, reflect_calls=1)
     assert loop_phases(profile) == "React → Reflect（收尾×2）"
-    assert loop_phases(None) == "未绑定阶段"
+    # With no profile the formatter describes the one loop, not "unbound".
+    assert loop_phases(None) == "Plan → React（逐步） → Reflect（每步校验）"
 
 
 # ── the command surfaces ────────────────────────────────────────────
@@ -99,8 +101,9 @@ def test_the_dashboard_snapshot_uses_the_same_label():
 
     repl = SimpleNamespace(registry=_registry())
     assert _loop_label(repl) == DEFAULT_LINE
-    # A broken registry must degrade to the label, never invent phases.
-    assert _loop_label(SimpleNamespace()) == "单循环 · 未绑定阶段"
+    # The label comes from the one loop, not from a registry that might be
+    # missing or carrying a mode the agent is not running.
+    assert _loop_label(SimpleNamespace()) == DEFAULT_LINE
 
 
 # ── nothing still switches a profile per turn ───────────────────────

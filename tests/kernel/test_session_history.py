@@ -29,20 +29,27 @@ from xenon.kernel.contracts import (
     TaskSpec,
 )
 from xenon.kernel.session_history import (
+    active_goal,
+    artifacts_after_turn,
+    build_turn_archives,
     recent_task_lines,
     recent_tasks,
+    render_archive_block,
     task_record,
 )
 from xenon.kernel.view.base import session_section
 
 
-def _ledger(path: Path, *, objective: str, session: str, workspace: str) -> Path:
+def _ledger(
+    path: Path, *, objective: str, session: str, workspace: str, mode: str = "task"
+) -> Path:
     records = [
         {"kind": "task_started", "payload": {
             "objective": objective,
             "user_objective": objective,
             "workspace": workspace,
             "session_id": session,
+            "mode": mode,
         }},
         {"kind": "delivered", "payload": {"answer": f"done: {objective}"}},
         {"kind": "finalized", "payload": {"evidence_status": "verified"}},
@@ -166,6 +173,195 @@ def test_task_record_looks_up_one_turn_and_rejects_paths(tmp_path: Path) -> None
     assert task_record(current, "missing") is None
 
 
+def test_active_goal_reads_the_passed_ledger_first(tmp_path: Path) -> None:
+    """最近一轮本身是任务时，目标就是它自己的 objective。"""
+
+    current = _ledger(
+        tmp_path / "cur.jsonl",
+        objective="审阅架构",
+        session="s",
+        workspace=str(tmp_path),
+    )
+    assert active_goal(current, workspace=str(tmp_path), session_id="s") == "审阅架构"
+
+
+def test_active_goal_skips_chat_and_returns_the_task_before_it(tmp_path: Path) -> None:
+    """一场「任务 → 闲聊 → 继续」的会话，目标仍指回任务而非闲聊。"""
+
+    import os
+    import time
+
+    workspace = str(tmp_path)
+    task = _ledger(tmp_path / "a.jsonl", objective="修 calc.py", session="s", workspace=workspace)
+    chat = tmp_path / "chat"
+    chat.mkdir()
+    chatter = _ledger(
+        chat / "chat-2.jsonl",
+        objective="今天天气怎么样",
+        session="s",
+        workspace=workspace,
+        mode="chat",
+    )
+    # 最近的一轮是 chat，但目标应指回更早的任务。
+    current = _ledger(
+        chat / "chat-3.jsonl",
+        objective="继续",
+        session="s",
+        workspace=workspace,
+        mode="chat",
+    )
+    for offset, item in enumerate((task, chatter, current)):
+        os.utime(item, (time.time() + offset, time.time() + offset))
+
+    assert active_goal(current, workspace=workspace, session_id="s") == "修 calc.py"
+
+
+def test_active_goal_is_none_when_every_turn_is_chat(tmp_path: Path) -> None:
+    chat = tmp_path / "chat"
+    chat.mkdir()
+    current = _ledger(
+        chat / "chat-1.jsonl",
+        objective="闲聊",
+        session="s",
+        workspace=str(tmp_path),
+        mode="chat",
+    )
+
+    assert active_goal(current, workspace=str(tmp_path), session_id="s") is None
+
+
+def test_active_goal_is_none_without_a_ledger() -> None:
+    assert active_goal(None) is None
+
+
+def test_artifacts_after_turn_collects_fs_writes_in_turn_order(
+    tmp_path: Path,
+) -> None:
+    """The n-th turn's own files are kept out; later turns' files are listed."""
+
+    import os
+    import time
+
+    from xenon.kernel.contracts import FsWrite, ReceiptStatus, ToolReceipt
+    from xenon.ledger.events import EventKind, EventSource, receipt_event_payload
+    from xenon.ledger.store import Ledger
+
+    workspace = str(tmp_path)
+
+    def _turn(name: str, index: int, paths: tuple[str, ...]) -> Path:
+        path = tmp_path / f"{name}.jsonl"
+        ledger = Ledger(path, name)
+        ledger.append(
+            EventKind.TASK_STARTED,
+            EventSource.RUNTIME,
+            {"objective": name, "workspace": workspace, "session_id": "s"},
+        )
+        if paths:
+            receipt = ToolReceipt(
+                receipt_id=f"r-{index}",
+                call_id=f"c-{index}",
+                task_id=name,
+                tool="apply_patch",
+                status=ReceiptStatus.OK,
+                effects=(FsWrite(paths=paths, hashes={p: "h" for p in paths}),),
+            )
+            ledger.append(
+                EventKind.TOOL_RECEIPT,
+                EventSource.TOOL,
+                receipt_event_payload(receipt),
+            )
+        ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "done"})
+        ledger.append(
+            EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"}
+        )
+        return path
+
+    t1 = _turn("t1", 1, ("a.py",))
+    t2 = _turn("t2", 2, ("b.py",))
+    t3 = _turn("t3", 3, ("c.py",))
+    for offset, item in enumerate((t1, t2, t3)):
+        os.utime(item, (time.time() + offset, time.time() + offset))
+
+    assert artifacts_after_turn(t3, workspace=workspace, session_id="s", turn=1) == [
+        "b.py",
+        "c.py",
+    ]
+    assert artifacts_after_turn(t3, workspace=workspace, session_id="s", turn=0) == [
+        "a.py",
+        "b.py",
+        "c.py",
+    ]
+    assert artifacts_after_turn(None, turn=1) == []
+
+
+def test_build_turn_archives_folds_older_ledgers(tmp_path: Path) -> None:
+    """确定性归档读账本投影：目标/产物/状态/结果，零 LLM。"""
+
+    import os
+    import time
+
+    from xenon.kernel.contracts import FsWrite, ReceiptStatus, ToolReceipt
+    from xenon.ledger.events import EventKind, EventSource, receipt_event_payload
+    from xenon.ledger.store import Ledger
+
+    workspace = str(tmp_path)
+
+    def _turn(name: str, index: int, paths: tuple[str, ...]) -> Path:
+        path = tmp_path / f"{name}.jsonl"
+        ledger = Ledger(path, name)
+        ledger.append(
+            EventKind.TASK_STARTED,
+            EventSource.RUNTIME,
+            {
+                "objective": name,
+                "user_objective": name,
+                "workspace": workspace,
+                "session_id": "s",
+            },
+        )
+        if paths:
+            receipt = ToolReceipt(
+                receipt_id=f"r-{index}",
+                call_id=f"c-{index}",
+                task_id=name,
+                tool="apply_patch",
+                status=ReceiptStatus.OK,
+                effects=(FsWrite(paths=paths, hashes={p: "h" for p in paths}),),
+            )
+            ledger.append(
+                EventKind.TOOL_RECEIPT,
+                EventSource.TOOL,
+                receipt_event_payload(receipt),
+            )
+        ledger.append(
+            EventKind.DELIVERED, EventSource.RUNTIME, {"answer": f"done {name}"}
+        )
+        ledger.append(
+            EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"}
+        )
+        return path
+
+    turns = [_turn(f"t{i}", i, (f"m{i}.py",)) for i in range(1, 6)]
+    for offset, item in enumerate(turns):
+        os.utime(item, (time.time() + offset, time.time() + offset))
+
+    records = build_turn_archives(
+        turns[-1], workspace=workspace, session_id="s", keep_last=2
+    )
+    assert len(records) == 3
+    assert records[0]["objective"] == "t1"
+    assert "m1.py" in records[0]["artifacts"]
+    assert records[0]["status"] == "verified"
+    assert "done t1" in records[0]["outcome"]
+
+    block = render_archive_block(records)
+    assert "早期回合归档" in block
+    assert "目标=t1" in block
+    assert "m1.py" in block
+    assert "verified" in block
+    assert len(block) <= 1400
+
+
 def test_chat_ledgers_one_level_down_are_the_same_session(tmp_path: Path) -> None:
     """A chat turn is an earlier turn even though it sits in ``chat/``."""
 
@@ -176,7 +372,13 @@ def test_chat_ledgers_one_level_down_are_the_same_session(tmp_path: Path) -> Non
     chat = tmp_path / "chat"
     chat.mkdir()
     task = _ledger(tmp_path / "a.jsonl", objective="审阅仓库", session="s", workspace=workspace)
-    turn = _ledger(chat / "chat-1.jsonl", objective="解释缓存", session="s", workspace=workspace)
+    turn = _ledger(
+        chat / "chat-1.jsonl",
+        objective="解释缓存",
+        session="s",
+        workspace=workspace,
+        mode="chat",
+    )
     current = _ledger(tmp_path / "cur.jsonl", objective="继续", session="s", workspace=workspace)
     for offset, item in enumerate((task, turn, current)):
         os.utime(item, (time.time() + offset, time.time() + offset))
@@ -195,7 +397,13 @@ def test_a_chat_ledger_sees_its_own_session_too(tmp_path: Path) -> None:
     chat = tmp_path / "chat"
     chat.mkdir()
     _ledger(tmp_path / "a.jsonl", objective="审阅仓库", session="s", workspace=workspace)
-    current = _ledger(chat / "chat-1.jsonl", objective="解释缓存", session="s", workspace=workspace)
+    current = _ledger(
+        chat / "chat-1.jsonl",
+        objective="解释缓存",
+        session="s",
+        workspace=workspace,
+        mode="chat",
+    )
 
     records = recent_tasks(current, session_id="s")
 

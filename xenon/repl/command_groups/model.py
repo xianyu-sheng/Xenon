@@ -531,13 +531,9 @@ def _cmd_mode(*, args: str, registry: ModelRegistry, **kwargs: Any) -> str:
     # lands -- so old muscle memory gets an explanation instead of silence.
     from xenon.modes import describe_loop
 
-    current = registry.get_current_mode()
-    # The internal preset name ("direct") is deliberately not printed: it is
-    # phase configuration, not a product the user picks, and leading with it
-    # was what made the surface look like a mode you still had to choose.
     rules = _loop_rules()
     return (
-        f"当前循环: {describe_loop(getattr(current, 'loop', None))}\n"
+        f"当前循环: {describe_loop()}\n"
         f"{_SINGLE_LOOP_NOTE}"
         + (f"\n{rules}" if rules else "")
         + (f"\n（忽略了参数 {args.strip()!r}：循环阶段是固定的。）" if (args or "").strip() else "")

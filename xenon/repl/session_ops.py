@@ -1,16 +1,13 @@
 """Session operations (R1-4: extracted from repl.py).
 
-Tree navigation and archival: bare-continuation resolution, turn-node
-finishing, auto-compaction, rewind and artifact listing, session-file
-tracking. Mixed into REPL as ``SessionOpsMixin``.
+Bare-continuation resolution, auto-compaction, rewind and artifact listing,
+session-file tracking. Mixed into REPL as ``SessionOpsMixin``.
 """
 
 from __future__ import annotations
 
 import logging
 from typing import Any
-
-from xenon.repl.turn_helpers import resume_prompt as _resume_prompt_fn
 
 logger = logging.getLogger(__name__)
 
@@ -84,26 +81,6 @@ class SessionOpsMixin:
                 if item not in paths:
                     paths.append(item)
 
-            # 失败的工具也要进事实日志（回合归档需要失败日志）；
-            # 工作记忆仍只吸收成功结果。
-            self._record_event(
-                "tool/result",
-                tool=str(action),
-                success=not step.is_error,
-                paths=[str(p) for p in paths[:20]],
-                error=(
-                    str(getattr(step, "observation", "") or "")[:120]
-                    if step.is_error
-                    else ""
-                ),
-                provenance=getattr(step, "provenance", None),
-                security_advisories=list(
-                    getattr(step, "security_advisories", []) or []
-                ),
-                result_id=str(getattr(step, "result_id", "") or ""),
-                raw_sha256=str(getattr(step, "raw_sha256", "") or ""),
-            )
-
             # PostToolUse hook：exit 2 的 stderr 回传给用户/模型。
             if self._hook_runner is not None:
                 try:
@@ -174,153 +151,55 @@ class SessionOpsMixin:
 
 
     def _resolve_bare_continuation(self, user_input: str) -> tuple[str | None, str]:
-        """裸“继续”的确定性判定：树尾节点可续接 → (None, 续接输入)；否则 (提示, 原输入)。"""
+        """裸“继续”的确定性判定：kernel ledger 可续接标记（A3 的 INTERRUPT）。"""
 
-        tail = self._turn_tree.tail()
-        if tail is not self._turn_tree.root and tail.is_resumable:
-            resumed = self._resume_prompt(tail) + user_input
-            self._record_event(
-                "turn/resumed", turn_id=tail.turn_id, status=tail.status
-            )
-            return None, resumed
+        from xenon.repl.kernel_evidence import (
+            current_kernel_evidence,
+            resume_prompt_for_kernel,
+        )
+
+        # Kernel 回合的「可续接」标记在账本（A3 的 INTERRUPT），不再依赖树。
+        evidence = current_kernel_evidence(self)
+        if evidence is not None:
+            resumed = resume_prompt_for_kernel(evidence)
+            if resumed is not None:
+                return None, resumed + user_input
+
         return (
             "· 没有可继续的未完成任务。请直接说明你想让我继续做什么。",
             user_input,
         )
 
 
-    @staticmethod
-    def _resume_prompt(node: Any) -> str:
-        """续接提示（实现见 xenon.repl.turn_helpers）。"""
-
-        return _resume_prompt_fn(node)
-
-
-    def _ensure_turn_tree_rebuilt(self) -> None:
-        """首次访问时从事件日志重建树（best effort，失败保留新树）。"""
-
-        if getattr(self, "_turn_tree_rebuilt", False):
-            return
-        self._turn_tree_rebuilt = True
-        try:
-            log = getattr(self, "_session_events", None)
-            if log is not None:
-                from xenon.session.tree import TurnTree
-
-                self._turn_tree = TurnTree.rebuild_from_events(log.read())
-        except Exception:  # noqa: BLE001 — 重建失败不阻断会话
-            logger.debug("TurnTree 重建失败（已忽略）", exc_info=True)
-
-
-    def _finish_turn_node(
-        self,
-        status: str,
-        *,
-        engine: str = "",
-        reasons: list[str] | None = None,
-        retries_used: int = 0,
-        panel: Any = None,
-        metrics: dict[str, Any] | None = None,
-    ) -> None:
-        """回合收尾：写树节点状态 + turn/verdict 事实（状态单一来源）。"""
-
-        try:
-            node = self._turn_tree.tail()
-            fields: dict[str, Any] = {"engine": engine, "retries_used": retries_used}
-            if panel is not None:
-                fields["steps"] = len(getattr(panel, "steps", []) or [])
-                fields["tools"] = int(getattr(panel, "tool_call_count", 0) or 0)
-                fields["errors"] = sum(
-                    1 for s in (getattr(panel, "steps", []) or []) if s.is_error
-                ) + len(getattr(panel, "errors", []) or [])
-                # R4: 产物单一来源——树节点 artifacts（回合内成功写入路径）。
-                from xenon.repl.turn_helpers import paths_from_panel
-
-                fields["artifacts"] = paths_from_panel(panel)[-10:]
-            if metrics:
-                # Kernel metrics are authoritative for kernel turns; the panel
-                # is only a rendering projection and may count fewer actions.
-                if metrics.get("steps") is not None:
-                    fields["steps"] = int(metrics["steps"])
-                if metrics.get("tool_calls") is not None:
-                    fields["tools"] = int(metrics["tool_calls"])
-            if reasons:
-                fields["verdict_reasons"] = list(reasons)
-            # 同因中断快速熔断（402 类基础设施错误）：连续两轮同因 → fused + 指引。
-            if status == "interrupted" and reasons:
-                parent = node.parent
-                if parent is not None and parent is not self._turn_tree.root:
-                    from xenon.session.tree import RESUMABLE_STATUSES
-
-                    if (
-                        parent.status in RESUMABLE_STATUSES
-                        and parent.verdict_reasons[:1] == list(reasons)[:1]
-                    ):
-                        status = "fused"
-                        fields["verdict_reasons"] = list(reasons) + [
-                            "连续两轮同因中断（可能是 API 余额/配置问题），请检查后再继续"
-                        ]
-                        reasons = fields["verdict_reasons"]
-            self._turn_tree.finish(node, status, **fields)
-            self._record_event(
-                "turn/verdict",
-                turn_id=node.turn_id,
-                status=status,
-                reasons=list(reasons or []),
-                engine=engine,
-                steps=fields.get("steps", 0),
-                tools=fields.get("tools", 0),
-                errors=fields.get("errors", 0),
-            )
-        except Exception:  # noqa: BLE001 — 状态写入失败不阻断回合
-            logger.debug("回合节点状态写入失败（已忽略）", exc_info=True)
-
-
-    def _ensure_turn_node_finished(self) -> None:
-        """纯对话路径（direct 不跑阶段）收尾：running 节点 → passed。"""
-
-        try:
-            node = self._turn_tree.tail()
-            if node is not self._turn_tree.root and node.status == "running":
-                self._turn_tree.finish(node, "passed", engine="direct")
-        except Exception:  # noqa: BLE001
-            pass
-
-
     def _auto_compact(self) -> bool:
-        """用事件日志做确定性回合归档，替代 LLM 摘要压缩。"""
+        """确定性回合归档替代 LLM 摘要压缩（只读 kernel ledger）。
 
-        log = getattr(self, "_session_events", None)
-        if log is None:
-            return False
+        归档读同一份账本：目标/结果/状态/产物/测试/提交/推送从 ``project_task_state``
+        投影，零 LLM 调用。保留确定性归档这一设计，数据源只有 ledger（双轨收口后
+        session 事件日志已退役）。
+        """
+
         try:
-            from xenon.session.archive import (
-                build_turn_archives,
-                render_archive_block,
-            )
-
-            events = log.read()
-            archives = build_turn_archives(events)
-            if not archives:
+            ledger = getattr(self, "_last_kernel_ledger", None)
+            if ledger is None:
                 return False
-            block = render_archive_block(archives)
+            from xenon.kernel.session_history import (
+                build_turn_archives as build_ledger_archives,
+            )
+            from xenon.kernel.session_history import (
+                render_archive_block as render_ledger_block,
+            )
+            from xenon.repl.runtime_adapter import _session_id_of
+
+            archives = build_ledger_archives(
+                ledger,
+                workspace=str(self._workspace_root()),
+                session_id=_session_id_of(self, None),
+            )
+            block = render_ledger_block(archives)
             if not block:
                 return False
             self.ctx_mgr.compact(summary=block)
-            import hashlib
-
-            result_ids = [
-                str(tool.get("result_id"))
-                for archive in archives
-                for tool in (archive.get("tools") or [])
-                if tool.get("result_id")
-            ]
-            self._record_event(
-                "compaction",
-                turns_archived=len(archives),
-                packet_hash=hashlib.sha256(block.encode("utf-8")).hexdigest(),
-                covers_result_ids=result_ids[:100],
-            )
             return True
         except Exception:  # noqa: BLE001 — 压缩失败不能阻断回合
             logger.debug("自动压缩失败（已忽略）", exc_info=True)
@@ -351,33 +230,22 @@ class SessionOpsMixin:
         self._pending_action = None
         # 回退是一个授权边界：此前记住的回答属于被回退掉的那段历史。
         self._grant_book.clear()
-        # 结构层：指针回退到第 n 个回合节点（原枝保留，供 /fork 复用）。
-        node = self._turn_tree.ancestor_at(n)
-        if node is not None:
-            self._turn_tree.move_to(node)
-        self._record_event("rewind", turn=n)
         return True, self._artifacts_since_turn(n)
 
 
     def _artifacts_since_turn(self, n: int) -> list[str]:
-        """事件日志里第 n 个用户回合之后的成功产物（只读提示）。"""
+        """第 n 个用户回合之后的成功产物（只读 kernel ledger）。"""
 
-        log = getattr(self, "_session_events", None)
-        if log is None:
+        ledger = getattr(self, "_last_kernel_ledger", None)
+        if ledger is None:
             return []
-        out: list[str] = []
-        user_count = 0
-        for event in log.read():
-            if event.get("type") == "turn/user":
-                user_count += 1
-                continue
-            if (
-                event.get("type") == "tool/result"
-                and event.get("success")
-                and user_count > n
-            ):
-                for path in event.get("paths") or []:
-                    if path and str(path) not in out:
-                        out.append(str(path))
-        return out
+        from xenon.kernel.session_history import artifacts_after_turn
+        from xenon.repl.runtime_adapter import _session_id_of
+
+        return artifacts_after_turn(
+            ledger,
+            workspace=str(self._workspace_root()),
+            session_id=_session_id_of(self, None),
+            turn=n,
+        )
 

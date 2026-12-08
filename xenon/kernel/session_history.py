@@ -107,6 +107,19 @@ def _objective(path: Path) -> tuple[str, str, str]:
     return "", "", ""
 
 
+def _mode(path: Path) -> str:
+    """The turn's mode from its opening record: ``chat`` vs a task mode."""
+
+    for record in _records(path, head=True, tail=False):
+        if record.get("kind") != EventKind.TASK_STARTED.value:
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            break
+        return str(payload.get("mode") or "")
+    return ""
+
+
 def _outcome(path: Path) -> tuple[str, str]:
     """(evidence_status, answer) from the task's closing records."""
 
@@ -257,6 +270,190 @@ def _clip_answer(answer: str) -> str:
     return answer[: ANSWER_CLIP - 1] + "…"
 
 
+def active_goal(
+    ledger_path: Path | str | None,
+    *,
+    workspace: str = "",
+    session_id: str = "",
+) -> str | None:
+    """The session's current working goal, projected from the ledgers alone.
+
+    This is the ledger replacement for the legacy ``goal/opened``/``goal/paused``
+    event chain: the goal is the objective of the most recent *substantive* turn
+    — one that ran as a task, not a chat/explain turn.  A chat turn never
+    displaces it, so a session that interleaves a task, some chatter, and a
+    "继续" still points back at the task.  Because the projection reads the same
+    ledgers the kernel already writes, there is no second copy to drift out of
+    sync with.
+    """
+
+    if ledger_path is None:
+        return None
+    current, candidates = _candidates(ledger_path)
+    # Newest first, including the passed ledger (the current turn has not been
+    # recorded yet, so the "most recent" is the ledger it is looking back from).
+    for candidate in [current] + candidates[:_SCAN_LIMIT]:
+        belongs, objective = _belongs_to(
+            candidate, workspace=workspace, session_id=session_id
+        )
+        if not belongs:
+            continue
+        if _mode(candidate) == "chat":
+            continue
+        return objective
+    return None
+
+
+def _session_ledgers(
+    ledger_path: Path | str | None,
+    *,
+    workspace: str = "",
+    session_id: str = "",
+) -> list[Path]:
+    """This session's ledgers, oldest first, bounded by ``_SCAN_LIMIT``."""
+
+    if ledger_path is None:
+        return []
+    current, candidates = _candidates(ledger_path)
+    # Newest first, including the passed ledger.  Filter to this session, then
+    # reverse to oldest-first so a position indexes the same user turn the
+    # REPL's context manager counts (the n-th user turn).
+    session_ledgers: list[Path] = []
+    for candidate in [current] + candidates[:_SCAN_LIMIT]:
+        belongs, _ = _belongs_to(
+            candidate, workspace=workspace, session_id=session_id
+        )
+        if belongs:
+            session_ledgers.append(candidate)
+    session_ledgers.reverse()
+    return session_ledgers
+
+
+def artifacts_after_turn(
+    ledger_path: Path | str | None,
+    *,
+    workspace: str = "",
+    session_id: str = "",
+    turn: int,
+) -> list[str]:
+    """File paths written in this session's turns *after* the ``turn``-th one.
+
+    Each turn is one ledger (a task or a chat record).  The first ``turn``
+    ledgers are skipped; the rest are opened and their ``fs_write`` effect
+    paths collected, in turn order and without duplicates.  ``/rewind`` lists
+    these to tell the user which files the rolled-back turns produced — from
+    the same ledgers the kernel writes, not the legacy session event log.
+    """
+
+    if ledger_path is None or turn < 0:
+        return []
+    from xenon.ledger.projections import project_task_state
+    from xenon.ledger.store import Ledger
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for candidate in _session_ledgers(
+        ledger_path, workspace=workspace, session_id=session_id
+    )[turn:]:
+        try:
+            artifacts = project_task_state(Ledger.open(candidate).read()).get(
+                "artifacts"
+            )
+        except Exception:  # noqa: BLE001 — a locked/corrupt sibling must not fail the listing
+            continue
+        for path in artifacts or ():
+            if path and path not in seen:
+                seen.add(path)
+                out.append(path)
+    return out
+
+
+def _fold_ledger(path: Path) -> dict | None:
+    """One turn's structured archive from its ledger's projection."""
+
+    from xenon.ledger.projections import project_task_state
+    from xenon.ledger.store import Ledger
+
+    try:
+        state = project_task_state(Ledger.open(path).read())
+    except Exception:  # noqa: BLE001 — a locked/corrupt sibling folds to nothing
+        return None
+    objective = (state.get("user_objective") or state.get("objective") or "").strip()
+    if not objective:
+        return None
+    delivered = state.get("delivered") or {}
+    finalized = state.get("finalized") or {}
+    return {
+        "objective": objective[:80],
+        "outcome": str(delivered.get("answer") or "")[:120],
+        "status": str(finalized.get("evidence_status") or ""),
+        "artifacts": list(state.get("artifacts") or ())[:8],
+        "tests": state.get("tests") or [],
+        "commits": state.get("commits") or [],
+        "pushes": state.get("pushes") or [],
+    }
+
+
+def build_turn_archives(
+    ledger_path: Path | str | None,
+    *,
+    workspace: str = "",
+    session_id: str = "",
+    keep_last: int = 6,
+    max_turns: int = 40,
+) -> list[dict]:
+    """Fold a session's older turns into structured archives, no LLM.
+
+    The ledger replacement for the legacy session-event archiver: every turn is
+    one ledger, so older turns are folded into ``{objective, outcome, status,
+    artifacts, tests, commits, pushes}`` by projection.  The last ``keep_last``
+    turns stay verbatim (they are the context the manager keeps raw); the rest,
+    up to ``max_turns``, become one record each, oldest first.
+    """
+
+    ledgers = _session_ledgers(
+        ledger_path, workspace=workspace, session_id=session_id
+    )
+    older = ledgers[:-keep_last] if keep_last > 0 else ledgers
+    records: list[dict] = []
+    for path in older[:max_turns]:
+        record = _fold_ledger(path)
+        if record:
+            records.append(record)
+    return records
+
+
+def render_archive_block(records: list[dict], budget: int = 1200) -> str:
+    """Render archives as one compact, bounded context block."""
+
+    if not records:
+        return ""
+    lines = ["## 早期回合归档（结构化）"]
+    used = len(lines[0])
+    for index, record in enumerate(records, start=1):
+        parts: list[str] = []
+        if record.get("objective"):
+            parts.append(f"目标={record['objective'][:50]}")
+        if record.get("artifacts"):
+            parts.append("产物:" + ",".join(record["artifacts"][:4]))
+        if record.get("tests"):
+            parts.append(f"测试:{len(record['tests'])}组")
+        if record.get("commits"):
+            parts.append(f"提交:{len(record['commits'])}")
+        if record.get("pushes"):
+            parts.append(f"推送:{len(record['pushes'])}")
+        if record.get("outcome"):
+            parts.append(f"结果={record['outcome'][:60]}")
+        if record.get("status"):
+            parts.append(record["status"])
+        line = f"- [T{index}] " + " | ".join(parts)
+        if used + len(line) + 1 > budget and index > 1:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return "\n".join(lines)
+
+
 def task_record(
     ledger_path: Path | str | None,
     task_id: str,
@@ -327,8 +524,12 @@ def recent_task_lines(
 __all__ = [
     "ANSWER_CLIP",
     "DEFAULT_SESSION_HISTORY",
+    "active_goal",
+    "artifacts_after_turn",
+    "build_turn_archives",
     "recent_task_lines",
     "recent_tasks",
     "record_line",
+    "render_archive_block",
     "task_record",
 ]

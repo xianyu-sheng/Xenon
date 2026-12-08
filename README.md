@@ -15,15 +15,26 @@
 
 <p align="center">The model proposes; it cannot turn an unverified effect into a delivery.<br/>Xenon records every tool call as a typed receipt, binds every claim to a fact, and makes unverifiable work explicit debt or abstention.</p>
 
+<h3 align="center">An agent verification layer, not another coding agent.</h3>
+
+<p align="center">Xenon decides what "done" counts as — for its own runs, and for <b>other agents</b>.</p>
+
+- **Audit the other agents** — point it at a Claude Code, Codex or DeepSeek Harness log and separate *what the log claims* from *what the worktree shows*.
+- **Callable as an MCP server** — five tools let another harness verify its own work before it says "done".
+- **One ledger, one replayable truth** — every tool call is a typed receipt, every claim binds to a fact, and unverifiable work is explicit debt, never silently "done".
+
+> This is a **research beta**: mechanisms are in place and exercised on a limited set of real tasks (`docs/evidence/`), but the kernel path has not been re-benchmarked. Do not run it in production.
+
 <p align="center">
   <b>v1.1</b> · single-loop kernel · every turn recorded · TypeScript UI + local dashboard · callable by other agents (MCP server)<br/>
   <b>4,200+</b> tests · <b>Python 3.10–3.12</b> · <b>Node.js 20+</b> (UI)
 </p>
 
 <p align="center">
+  <a href="#audit-the-other-agents">Audit</a> ·
+  <a href="#as-an-mcp-server">MCP server</a> ·
   <a href="#safety-approach">Safety</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#as-an-mcp-server">Use from Claude Code</a> ·
   <a href="#kernel-architecture">Architecture</a> ·
   <a href="#evidence-and-failure-semantics">Evidence</a> ·
   <a href="#benchmark">Benchmark</a> ·
@@ -36,42 +47,51 @@
 > [!TIP]
 > **The model proposes; the harness proves.** Xenon does not use an LLM judge or seven isomorphic engines. It keeps one `LoopRuntime`: the model emits capability actions, the catalog binds tools, the gateway returns receipts, the controller decides repair/debt, and the finalizer owns delivery commits.
 
-## What 1.0 means
+## Audit the other agents
 
-1.0 is not a feature drop; it settles what entitles the harness to say "done":
+The same split works on someone else's session. Point Xenon at a Claude Code,
+Codex or DeepSeek Harness log and it separates **what the log claims** from
+**what the worktree shows**:
 
-- **Every turn is on the ledger** — including plain conversation. `/evidence` shows the same truth the harness acted on.
-- **One execution and verification chain**: the seven isomorphic engines are gone; a mode is just a phase profile of the same loop.
-- **Delivery has a physical boundary**: only the `Finalizer` commits; a failed preflight audit rolls that commit back.
-- **Crash recovery is per call**: a `tool_started` without a receipt becomes "outcome unknown" plus debt — side-effecting calls are never replayed automatically.
-- **Credentials are encrypted at rest**: Windows DPAPI (keyring optional); plaintext only as a labeled fallback.
-- **One UI**: a TypeScript (Ink) front-end shipped inside the wheel; the built-in editor is an explicit opt-in, never a silent fallback.
-- **Bidirectional MCP**: Xenon consumes other MCP servers and **runs as one** for Claude Code and friends.
+```
+$ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspace ~/repo
+**❌ 声明与工作区冲突**
+**日志声明：** 改动 3 个文件 · 命令 1 条；声明只是声明，不是证据。
+**工作区实测：** 相对基线变动 2 个文件
+## 与工作区冲突（1）
+- `CHANGELOG.md` — 日志声称改过，工作区没有对应改动
+```
 
-## What 1.1 adds
+A new agent is an adapter — one record reader plus a tool-semantics table — not
+a new pipeline; the contract is pinned by a test that runs every adapter. Where
+this is heading, and what it deliberately does not do, is in
+[DIRECTION](docs/DIRECTION.md).
 
-1.1 is the release where the evidence becomes something you **look at** instead of read.
+## As an MCP server
 
-<p align="center">
-  <img src="docs/evidence/component-matrix/img/dashboard-grid.png" alt="Xenon dashboard after two real turns: the read-only answer is marked partial, the diff shows the verified calc.py patch, the execution panel shows the hash chain, and the evidence chain is complete" width="900">
-</p>
+Xenon exposes one way to run a task and four ways to answer "does that claim count?" for other agents:
 
-The screenshot above is not a mockup. It is `docs/evidence/component-matrix/capture_dashboard.py` starting the shipped front-end (`node frontend/dist/cli.js`) under a real ConPTY, typing two turns, answering the approval card, and pointing headless Chrome at the live page:
+```bash
+xenon mcp-serve --workspace /path/to/repo --permission read-only
+```
 
-| Turn | Input | What the panels show |
-|---|---|---|
-| 1 | `读 README.md 和 calc.py，告诉我 add 函数有什么 bug，先不要改任何文件。` | 4 `read` receipts, answer quoted from the files, **evidence `partial`** — it says it did not run pytest, and the chip agrees |
-| 2 | `修复 calc.py 里的 add … 然后运行 python -m pytest tests -q 确认通过。` | `apply_patch` + approval + `test_run`, **evidence `verified`**, Diff `M calc.py`, delivery commit `ff28727` |
+```bash
+# register it in Claude Code (local config)
+claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission read-only
+```
 
-- **Local dashboard** — `xenon --dashboard` (or `/dashboard`) serves the panels on `127.0.0.1` with a random port and a per-process token (`401` without it, `XENON_DASHBOARD=0` disables it). Four-panel grid at ≥1400px, tab layout below; terminal and browser drive the **same** kernel session and the same approval.
-- **TypeScript + Ink front-end** shipped prebuilt inside the wheel: runner animation, welcome card, status bar, approval / plan / question panels.
-- **Write-scope contract reaches verification** — "先不要改任何文件" no longer opens `file_changed` debt for a file the user asked you not to touch; a relative "不要修改其他文件" keeps the named target writable.
-- **A read of named files is a floor** — "读 README.md 和 calc.py" can no longer be reclassified as chat and answered from memory; the turn runs as a read-only tool turn.
-- **Component matrix**: nine real-task scenarios through the shipped entry point, **54/54** assertions, wall clock and billed tokens recorded in [`docs/evidence/component-matrix`](docs/evidence/component-matrix/).
+| Tool | What it does |
+|---|---|
+| `xenon_run_task` | runs one kernel turn in the workspace; returns the ledger pointer and evidence |
+| `xenon_verify` | did these file changes actually happen? per claim `matched` / `contradicted` / `out_of_scope`, plus changes nobody claimed |
+| `xenon_evidence` | reads a ledger: phase, evidence, claims ↔ receipts, calls actually made |
+| `xenon_blocking_reason` | why this turn did not deliver, and what to do next (at most five decisive facts) |
+| `xenon_audit` | audits another agent's transcript; separates contradictions from unverifiable claims |
 
-<p align="center">
-  <img src="docs/evidence/component-matrix/img/dashboard-tabs.png" alt="The same session in tab layout below 1400px: overview with per-model tokens, cost and cache-hit rate" width="900">
-</p>
+Read-only and **fail-closed** by default: without an interactive approval channel, a call that
+needs approval fails with a reason instead of hanging. The full install / register / permission /
+troubleshooting manual is [MCP_SERVER](docs/reference/MCP_SERVER.md); the real Claude Code handshake is
+recorded in [docs/evidence/mcp-claude-integration](docs/evidence/mcp-claude-integration/).
 
 ## Safety approach
 
@@ -135,77 +155,6 @@ Xenon targets a different question — **what entitles it to say "done"**:
 
 One line: **Claude Code makes you faster; Xenon tries to make "done" checkable.**
 
-### And it can audit the other agents
-
-The same split works on someone else's session. Point Xenon at a Claude Code,
-Codex or DeepSeek Harness log and it separates **what the log claims** from
-**what the worktree shows**:
-
-```
-$ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspace ~/repo
-**❌ 声明与工作区冲突**
-**日志声明：** 改动 3 个文件 · 命令 1 条；声明只是声明，不是证据。
-**工作区实测：** 相对基线变动 2 个文件
-## 与工作区冲突（1）
-- `CHANGELOG.md` — 日志声称改过，工作区没有对应改动
-```
-
-A new agent is an adapter — one record reader plus a tool-semantics table — not
-a new pipeline; the contract is pinned by a test that runs every adapter. Where
-this is heading, and what it deliberately does not do, is in
-[DIRECTION](docs/DIRECTION.md).
-
-> This is a **research beta**: mechanisms are in place and exercised on a limited set of real tasks (`docs/evidence/`), but the kernel path has not been re-benchmarked. Do not run it in production.
-
-## Quick start
-
-Requires **Python 3.10–3.12** and **Node.js 20+** (the interactive UI is a TypeScript front-end; the wheel ships it prebuilt).
-
-```bash
-pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
-xenon --version   # 1.1.1
-xenon             # first run: the UI tells you to type /setup if no key is configured
-```
-
-Windows: add pip's Scripts directory to `PATH`, or use `python -m xenon`.
-
-```bash
-# from source
-git clone --depth 1 https://github.com/xianyu-sheng/Xenon.git
-cd Xenon && python -m venv .venv
-.venv/Scripts/python -m pip install -e .        # Windows
-source .venv/bin/activate && pip install -e .   # Linux / macOS
-
-# build the interactive front-end (a checkout has no bundle; a wheel does)
-cd frontend && npm ci && npm run build:release && cd ..
-```
-
-## As an MCP server
-
-Xenon exposes one way to run a task and four ways to answer "does that claim count?" for other agents:
-
-```bash
-xenon mcp-serve --workspace /path/to/repo --permission read-only
-```
-
-```bash
-# register it in Claude Code (local config)
-claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission read-only
-```
-
-| Tool | What it does |
-|---|---|
-| `xenon_run_task` | runs one kernel turn in the workspace; returns the ledger pointer and evidence |
-| `xenon_verify` | did these file changes actually happen? per claim `matched` / `contradicted` / `out_of_scope`, plus changes nobody claimed |
-| `xenon_evidence` | reads a ledger: phase, evidence, claims ↔ receipts, calls actually made |
-| `xenon_blocking_reason` | why this turn did not deliver, and what to do next (at most five decisive facts) |
-| `xenon_audit` | audits another agent's transcript; separates contradictions from unverifiable claims |
-
-Read-only and **fail-closed** by default: without an interactive approval channel, a call that
-needs approval fails with a reason instead of hanging. The full install / register / permission /
-troubleshooting manual is [MCP_SERVER](docs/reference/MCP_SERVER.md); the real Claude Code handshake is
-recorded in [docs/evidence/mcp-claude-integration](docs/evidence/mcp-claude-integration/).
-
 ## Kernel architecture
 
 ```text
@@ -244,6 +193,29 @@ TaskSpec
 - debt blocks delivery until a fact exists or the user explicitly accepts it;
 - the hash chain proves the process was not tampered with; it does not prove the conclusion.
 
+## Quick start
+
+Requires **Python 3.10–3.12** and **Node.js 20+** (the interactive UI is a TypeScript front-end; the wheel ships it prebuilt).
+
+```bash
+pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
+xenon --version   # 1.1.1
+xenon             # first run: the UI tells you to type /setup if no key is configured
+```
+
+Windows: add pip's Scripts directory to `PATH`, or use `python -m xenon`.
+
+```bash
+# from source
+git clone --depth 1 https://github.com/xianyu-sheng/Xenon.git
+cd Xenon && python -m venv .venv
+.venv/Scripts/python -m pip install -e .        # Windows
+source .venv/bin/activate && pip install -e .   # Linux / macOS
+
+# build the interactive front-end (a checkout has no bundle; a wheel does)
+cd frontend && npm ci && npm run build:release && cd ..
+```
+
 ## Benchmark
 
 | Item | Value |
@@ -264,12 +236,50 @@ TaskSpec
 > The kernel has not been re-run under the same protocol; read them as the previous generation's
 > level. The re-run is on the roadmap (see Issues), and the result will be published either way.
 
+## What 1.0 means
+
+1.0 is not a feature drop; it settles what entitles the harness to say "done":
+
+- **Every turn is on the ledger** — including plain conversation. `/evidence` shows the same truth the harness acted on.
+- **One execution and verification chain**: the seven isomorphic engines are gone; a mode is just a phase profile of the same loop.
+- **Delivery has a physical boundary**: only the `Finalizer` commits; a failed preflight audit rolls that commit back.
+- **Crash recovery is per call**: a `tool_started` without a receipt becomes "outcome unknown" plus debt — side-effecting calls are never replayed automatically.
+- **Credentials are encrypted at rest**: Windows DPAPI (keyring optional); plaintext only as a labeled fallback.
+- **One UI**: a TypeScript (Ink) front-end shipped inside the wheel; the built-in editor is an explicit opt-in, never a silent fallback.
+- **Bidirectional MCP**: Xenon consumes other MCP servers and **runs as one** for Claude Code and friends.
+
+## What 1.1 adds
+
+1.1 is the release where the evidence becomes something you **look at** instead of read.
+
+<p align="center">
+  <img src="docs/evidence/component-matrix/img/dashboard-grid.png" alt="Xenon dashboard after two real turns: the read-only answer is marked partial, the diff shows the verified calc.py patch, the execution panel shows the hash chain, and the evidence chain is complete" width="900">
+</p>
+
+The screenshot above is not a mockup. It is `docs/evidence/component-matrix/capture_dashboard.py` starting the shipped front-end (`node frontend/dist/cli.js`) under a real ConPTY, typing two turns, answering the approval card, and pointing headless Chrome at the live page:
+
+| Turn | Input | What the panels show |
+|---|---|---|
+| 1 | `读 README.md 和 calc.py，告诉我 add 函数有什么 bug，先不要改任何文件。` | 4 `read` receipts, answer quoted from the files, **evidence `partial`** — it says it did not run pytest, and the chip agrees |
+| 2 | `修复 calc.py 里的 add … 然后运行 python -m pytest tests -q 确认通过。` | `apply_patch` + approval + `test_run`, **evidence `verified`**, Diff `M calc.py`, delivery commit `ff28727` |
+
+- **Local dashboard** — `xenon --dashboard` (or `/dashboard`) serves the panels on `127.0.0.1` with a random port and a per-process token (`401` without it, `XENON_DASHBOARD=0` disables it). Four-panel grid at ≥1400px, tab layout below; terminal and browser drive the **same** kernel session and the same approval.
+- **TypeScript + Ink front-end** shipped prebuilt inside the wheel: runner animation, welcome card, status bar, approval / plan / question panels.
+- **Write-scope contract reaches verification** — "先不要改任何文件" no longer opens `file_changed` debt for a file the user asked you not to touch; a relative "不要修改其他文件" keeps the named target writable.
+- **A read of named files is a floor** — "读 README.md 和 calc.py" can no longer be reclassified as chat and answered from memory; the turn runs as a read-only tool turn.
+- **Component matrix**: nine real-task scenarios through the shipped entry point, **54/54** assertions, wall clock and billed tokens recorded in [`docs/evidence/component-matrix`](docs/evidence/component-matrix/).
+
+<p align="center">
+  <img src="docs/evidence/component-matrix/img/dashboard-tabs.png" alt="The same session in tab layout below 1400px: overview with per-model tokens, cost and cache-hit rate" width="900">
+</p>
+
 ## Documentation
 
 - [Direction (定位与不做清单)](docs/DIRECTION.md) · [Roadmap 1.2](docs/ROADMAP_1.2.md)
 - [Operation guide (English quick start)](docs/GUIDE.md) · [完整手册](docs/OPERATION_GUIDE.md)
 - [Architecture](docs/ARCHITECTURE.en.md) · [ADR 0001](docs/adr/0001-single-loop-kernel.md)
 - [Harness](docs/reference/HARNESS.md) · [MCP server](docs/reference/MCP_SERVER.md) · [External audit](docs/reference/EXTERNAL_AUDIT.md)
+- [Irreversible actions — veto, approvals, finalizer](docs/reference/IRREVERSIBLE_ACTIONS.md) · [Threat model](docs/THREAT_MODEL.md)
 - [Component matrix (real tasks, per-scenario ledgers)](docs/evidence/component-matrix/) · [Dashboard design](docs/design/dashboard.md)
 - [Extending](docs/EXTENDING.en.md)
 - [Evaluation](docs/eval/XENON_EVAL_PROTOCOL.md) · [Results](docs/notes/EVAL_RESULTS.md)
@@ -281,7 +291,7 @@ TaskSpec
 - **This is a research beta.** Mechanisms are in place with real TTY and real-task evidence, but coverage is narrow; the kernel path has not been re-benchmarked, and there is no multi-user or long-horizon validation. Use mature tools in production.
 - The hash chain proves process integrity, not conclusion truth.
 - Abstention is a product behavior, not a hidden failure.
-- Approval is not a sandbox; run external MCP servers in a controlled environment.
+- **Approval is a human decision on a single call — not a sandbox, and not proof of safety.** Approving `run X` means "I accept this call", not "the content that led to it was trustworthy". Use OS- or container-level isolation for untrusted code and run external MCP servers in a controlled environment. See [Irreversible actions](docs/reference/IRREVERSIBLE_ACTIONS.md).
 - SWE-bench numbers are limited by sample and budget; read them with EVAL_RESULTS.
 
 ## License

@@ -5,7 +5,15 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from tests.platform_utils import require_git
 from xenon.catalog.finalizer import GitFinalizer
+
+
+@pytest.fixture(autouse=True)
+def _require_git():
+    require_git()
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -168,6 +176,33 @@ def test_finalizer_ignores_generated_cache_paths(tmp_path: Path) -> None:
 
     assert outcome.accepted is True
     assert outcome.files == ("a.py",)
+
+
+def test_finalizer_ignores_xenon_project_metadata(tmp_path: Path) -> None:
+    """Xenon's own ``.xenon/`` metadata must not block delivery.
+
+    A long session triggers project-local memory init, which writes
+    ``.xenon/memory/local/*`` into the workspace with no receipted write.
+    The finalizer must ignore that (like it ignores ``.pytest_cache``), not
+    report it as "unverified paths".
+    """
+
+    _repo(tmp_path)
+    (tmp_path / "a.py").write_text("print('a')\n", encoding="utf-8")
+    memory = tmp_path / ".xenon" / "memory" / "local" / "INDEX.md"
+    memory.parent.mkdir(parents=True)
+    memory.write_text("# project memory\n", encoding="utf-8")
+
+    outcome = GitFinalizer(tmp_path).finalize(
+        verified_paths=("a.py",),
+        objective="add a.py",
+        task_id="t1",
+    )
+
+    assert outcome.accepted is True, outcome.reason
+    assert outcome.files == ("a.py",), "xenon metadata must not be committed"
+    # The metadata stays on disk as untracked worktree content, never staged.
+    assert memory.exists()
 
 
 def test_finalizer_rejects_no_changes_without_commit(tmp_path: Path) -> None:

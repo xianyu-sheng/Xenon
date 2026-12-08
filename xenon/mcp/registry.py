@@ -7,7 +7,6 @@ MCP Registry — MCP 服务器注册和工具发现。
 from __future__ import annotations
 
 import logging
-import re
 import threading
 from typing import Any
 
@@ -15,129 +14,6 @@ from xenon.mcp.client import MCPClient
 from xenon.utils.redact import redact_text
 
 logger = logging.getLogger(__name__)
-
-
-CATEGORY_KEYWORDS = {
-    "write_file": [
-        "write",
-        "edit",
-        "create",
-        "append",
-        "insert",
-        "save",
-        "overwrite",
-        "put",
-        "modify",
-        "update",
-        "patch",
-        "replace",
-    ],
-    "read_file": [
-        "read",
-        "get",
-        "fetch",
-        "load",
-        "cat",
-        "view",
-        "show",
-        "open",
-        "display",
-        "print",
-        "output",
-    ],
-    "search": [
-        "search",
-        "grep",
-        "find",
-        "query",
-        "locate",
-        "scan",
-        "match",
-        "lookup",
-        "filter",
-        "detect",
-    ],
-    "command": [
-        "command",
-        "exec",
-        "run",
-        "shell",
-        "bash",
-        "terminal",
-        "sh",
-        "execute",
-        "spawn",
-        "launch",
-    ],
-    "git": [
-        "git",
-        "commit",
-        "push",
-        "pull",
-        "clone",
-        "branch",
-        "checkout",
-        "merge",
-        "rebase",
-        "status",
-        "diff",
-        "log",
-    ],
-    "web": [
-        "web",
-        "http",
-        "fetch",
-        "download",
-        "browse",
-        "request",
-        "get_url",
-        "post",
-        "scrape",
-        "crawl",
-    ],
-    "directory": [
-        "list",
-        "ls",
-        "dir",
-        "directory",
-        "mkdir",
-        "rmdir",
-        "tree",
-        "walk",
-        "enumerate",
-    ],
-    "database": [
-        "db",
-        "database",
-        "sql",
-        "query",
-        "insert",
-        "update",
-        "delete",
-        "select",
-        "table",
-        "schema",
-    ],
-}
-
-
-def infer_category(tool_name: str, description: str = "") -> str:
-    """根据工具名和描述推断工具分类。
-
-    注意：这是**仅供展示**的死数据（``tool_categories`` 目前无任何消费者），
-    且关键词分类与 ``docs/ARCHITECTURE.md``/``CLAUDE.md``「禁止用封闭关键词集合
-    做路由/分类」的原则存在张力（issue：应改用 inputSchema/tool type 驱动）。
-    因此这里只做保守的词边界匹配，避免子串穿越（如 "web" 误中 "webhook"），
-    分类不确定时返回 "other"。不应基于它做任何路由决策。
-    """
-    text = (tool_name + " " + description).lower()
-    for cat, kws in CATEGORY_KEYWORDS.items():
-        for kw in kws:
-            # \b 词边界：防止子串误匹配（"web" 命中 "webhook"）、
-            # 中文场景 \b 无法生效，按 token 切分后再比对。
-            if re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text):
-                return cat
-    return "other"
 
 
 def _validate_server_name(name: str) -> None:
@@ -189,7 +65,6 @@ class MCPRegistry:
         self.tool_map: dict[str, tuple[str, dict[str, Any]]] = {}
         # 惰性模式：尚未连接的服务器配置（name -> {command, args, url, env}）
         self._pending_configs: dict[str, dict[str, Any]] = {}
-        self.tool_categories: dict[str, list[str]] = {}
         # 短名歧义追踪：short_name -> 提供该短名的 server 集合。
         # 当多个 server 提供同名工具时，短名不再是可靠索引——
         # 不会被注册进 tool_map，避免隐式路由到"第一个"导致误调用。
@@ -324,7 +199,6 @@ class MCPRegistry:
             self.tool_map = {}
             self._short_name_owners = {}
             self.ambiguous_short_names = set()
-            self.tool_categories = {}
             for server_name, client in self.clients.items():
                 try:
                     tools = client.list_tools()
@@ -349,15 +223,6 @@ class MCPRegistry:
                         # 短名歧义检测：记录每个短名由哪些 server 提供
                         owners = self._short_name_owners.setdefault(tool_name, set())
                         owners.add(server_name)
-
-                        # 分类（供展示，见 infer_category docstring）
-                        cat = infer_category(
-                            tool_name,
-                            tool.get("description", "")
-                            if isinstance(tool, dict)
-                            else "",
-                        )
-                        self.tool_categories.setdefault(cat, []).append(global_name)
                     logger.info(f"MCP 服务器 '{server_name}': 发现 {len(tools)} 个工具")
                 # broad-ok: one server failing discovery must not hide the others
                 except Exception as e:
@@ -477,7 +342,6 @@ class MCPRegistry:
             self.clients.clear()
             self.tool_map.clear()
             self._pending_configs.clear()
-            self.tool_categories.clear()
             self._short_name_owners.clear()
             self.ambiguous_short_names.clear()
 

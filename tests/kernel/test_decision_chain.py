@@ -8,7 +8,7 @@ reasons; when they are folded, their ``why`` lines stay on the digest entry.
 from __future__ import annotations
 
 from xenon.kernel.compaction import fold_dropped
-from xenon.kernel.decision_chain import decision_lines
+from xenon.kernel.decision_chain import decision_lines, semantic_backstop
 
 
 def _summary(seq: int, event_kind: str, **payload) -> dict:
@@ -143,3 +143,79 @@ def test_why_lines_yield_entirely_under_an_extreme_budget() -> None:
     assert entry is not None
     assert "why" not in entry
     assert entry["seqs"] == [1]
+
+
+# ── the semantic floor (write-scope / plan-goal / baseline) ─────────
+
+
+def test_semantic_backstop_extracts_the_invariants() -> None:
+    lines = semantic_backstop(
+        [
+            _summary(1, "intake_recorded", write_scope={
+                "allows_write": False, "allowed_paths": [], "protected_paths": [],
+            }),
+            _summary(2, "plan_accepted", plan={"analysis": "fix the add bug"}),
+            _summary(3, "workspace_probed", head="abc123", baseline_paths=["a"]),
+        ]
+    )
+
+    assert lines == [
+        "write-scope allows_write=False",
+        "plan-goal: fix the add bug",
+        "baseline: head=abc123 pre-existing=1 path(s)",
+    ]
+
+
+def test_semantic_backstop_latest_wins_per_fact() -> None:
+    lines = semantic_backstop(
+        [
+            _summary(1, "plan_accepted", plan={"analysis": "old goal"}),
+            _summary(2, "plan_updated", plan={"analysis": "new goal"}),
+        ]
+    )
+
+    assert lines == ["plan-goal: new goal"]
+
+
+def test_semantic_backstop_ignores_other_events() -> None:
+    lines = semantic_backstop(
+        [
+            _summary(1, "tool_receipt", tool="bash", status="ok"),
+            _summary(2, "thought", text="x"),
+        ]
+    )
+
+    assert lines == []
+
+
+def test_folded_invariants_keep_the_backstop() -> None:
+    dropped = [
+        _summary(1, "intake_recorded", write_scope={
+            "allows_write": True, "allowed_paths": ["src/a.py"],
+            "protected_paths": ["src/calc.py"],
+        }),
+        _summary(2, "plan_accepted", plan={"analysis": "fix the add bug"}),
+    ]
+    entry = fold_dropped(dropped, max_chars=4000, used=0, size_of=_size)
+
+    assert entry is not None
+    assert entry["backstop"] == [
+        "write-scope allows_write=True; allowed=src/a.py; protected=src/calc.py",
+        "plan-goal: fix the add bug",
+    ]
+
+
+def test_backstop_write_scope_survives_the_tightest_budget() -> None:
+    """Even when goal and baseline yield, the write-scope line stays."""
+    dropped = [
+        _summary(1, "intake_recorded", write_scope={
+            "allows_write": False, "allowed_paths": [], "protected_paths": [],
+        }),
+        _summary(2, "plan_accepted", plan={"analysis": "g" * 300}),
+        _summary(3, "workspace_probed", head="abc", baseline_paths=["x"]),
+    ]
+    entry = fold_dropped(dropped, max_chars=400, used=0, size_of=_size)
+
+    assert entry is not None
+    assert "backstop" in entry
+    assert entry["backstop"][0].startswith("write-scope ")

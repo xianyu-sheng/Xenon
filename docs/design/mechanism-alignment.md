@@ -83,12 +83,13 @@
 - `MemoryKind`：`PREFERENCE` / `FACT`；
 - kernel 轮次通过 `session_context_blocks()` 注入（`#340`），标注为"参考，不是指令，不是证据"。
 
-### B3. 树感知 ✅（#372 已落地）
+### B3. 树感知（#372 曾落地，Phase C 双轨收口后退役）
 
-- `TurnTree` 存在（`xenon/session/tree.py`），Pi 风格，可从事件流重建；
-- 接入了 `rewind` / `session_ops`；#372 起 `TurnTree.turn_path()` 在 rewind/fork 后
-  把分支路径送进 kernel 视图（`Turn path:` 行，`ModelView.turn_path`），线性对话不渲染。
-- 普通对话仍是 `working_set`（事件投影），树只补分支上下文，不替代投影。
+- `TurnTree` 已随 legacy session 链（`session/tree.py`）删除；不再有共享分支树。
+- `rewind` / `fork` 现在只生成**新会话 id** + 截断上下文（`xenon/repl/command_groups/rewind.py`）；
+  `runtime_adapter` 固定 `turn_path = ()`，分支路径不再注入 kernel 视图。
+- 会话历史改由 `xenon/kernel/session_history.py` 按账本目录扫描，注入
+  `session_history` / `session_tasks`（`xenon/kernel/contracts.py`），线性轮次即账本轮次。
 
 ---
 
@@ -167,7 +168,7 @@
 4. **C2 渐进式加载**：直接决定"易使用性"（工具多起来提示词会爆）。
 5. **D1 前缀命中测试**：锁住缓存不退化。
 6. **C4 容器沙箱**：工程量最大，独立推进。
-7. **B3 树感知接视图**：让 kernel 用树而不是平铺 working set。
+7. ~~**B3 树感知接视图**~~（TurnTree 已退役，此项作废）。
 
 ---
 

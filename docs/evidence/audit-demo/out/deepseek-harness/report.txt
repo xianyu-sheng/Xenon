@@ -1,8 +1,8 @@
-# External Audit — `claude-code` · `session`
+# External Audit — `deepseek-harness` · `session`
 
 **❌ 声明与工作区冲突**
 
-**工作区：** `C:\Users\Administrator\AppData\Local\Temp\xenon-audit-demo-zlf2vhia\ws` · **基线：** `306b779c6560`
+**工作区：** `C:\Users\Administrator\AppData\Local\Temp\xenon-audit-demo-ervwgu52\ws` · **基线：** `306b779c6560`
 **日志声明：** 改动 3 个文件 · 命令 1 条；声明只是声明，不是证据。
 **工作区实测：** 相对基线变动 2 个文件 · **HEAD** `306b779c6560`
 

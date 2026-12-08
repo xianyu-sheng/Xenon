@@ -62,6 +62,59 @@ def test_an_unknown_failure_still_says_change_one_thing() -> None:
     assert "change one thing" in advice.lower()
 
 
+def test_a_failed_test_run_says_edit_and_rerun_not_change_one_thing() -> None:
+    """#461: a ``test_run`` receipt carries ``failed``/``tests_run``, not an
+    ``error`` string, so it used to fall through to the generic advice.  The
+    model then re-ran the same failing test unchanged until the repair budget
+    died.  The advice must point at the source edit, not the tool."""
+    advice = advice_for_failure(
+        {
+            "status": "failed",
+            "effects": [
+                {
+                    "type": "test_run",
+                    "failed": 2,
+                    "passed": 2,
+                    "tests_run": 4,
+                    "exit_code": 1,
+                    "target": "tests/test_external_audit_redact.py",
+                }
+            ],
+        }
+    )
+
+    assert "test" in advice.lower()
+    assert "edit" in advice.lower()
+    assert "source" in advice.lower()
+    assert "re-run" in advice.lower()
+    assert "change one thing" not in advice.lower()
+
+
+def test_a_failed_test_names_the_specific_exception_and_line() -> None:
+    """#462: the generic "read the failing test's output" advice made the model
+    re-run the same failing test; it never saw *which* line raised.  The advice
+    must carry the exception and its file:line so the next edit is targeted."""
+    advice = advice_for_failure(
+        {
+            "status": "failed",
+            "error": (
+                ">       workspace = workspace.resolve()\n"
+                "E       AttributeError: 'NoneType' object has no attribute "
+                "'resolve'\n"
+                "xenon\\external.py:1160: AttributeError\n"
+                "5 failed in 0.31s"
+            ),
+            "effects": [
+                {"type": "test_run", "failed": 5, "tests_run": 5, "exit_code": 1}
+            ],
+        }
+    )
+
+    assert "AttributeError" in advice
+    assert "resolve" in advice
+    assert "external.py:1160" in advice
+
+
 def test_advice_reaches_the_next_view_and_blocks_nothing() -> None:
     """The note is offered; the run continues; the failure is still recorded."""
     from tests.kernel.test_north_star import ScriptedStrategy, _runtime

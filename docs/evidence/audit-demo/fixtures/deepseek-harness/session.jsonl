@@ -1,0 +1,9 @@
+{"type":"session","version":4,"id":"demo-dsh","createdAt":1793245934000,"cwd":"","agentPreset":"standard"}
+{"type":"tool/call","seq":1,"time":1793245934001,"data":{"turn":1,"step":1,"callId":"c1","name":"edit","arguments":"{\"file_path\": \"calc.py\", \"old_string\": \"return a + b\", \"new_string\": \"return a + b + 1\"}"}}
+{"type":"tool/result","seq":2,"time":1793245934002,"data":{"turn":1,"step":1,"message":{"role":"tool","toolCallId":"c1","content":[{"type":"text","text":"ok"}],"isError":false}}}
+{"type":"tool/call","seq":3,"time":1793245934003,"data":{"turn":1,"step":1,"callId":"c2","name":"edit","arguments":"{\"file_path\": \"util.py\", \"old_string\": \"return x * 2\", \"new_string\": \"return x * 3\"}"}}
+{"type":"tool/result","seq":4,"time":1793245934004,"data":{"turn":1,"step":1,"message":{"role":"tool","toolCallId":"c2","content":[{"type":"text","text":"ok"}],"isError":false}}}
+{"type":"tool/call","seq":5,"time":1793245934005,"data":{"turn":1,"step":1,"callId":"c3","name":"edit","arguments":"{\"file_path\": \"README.md\", \"old_string\": \"# demo\", \"new_string\": \"# demo (updated)\"}"}}
+{"type":"tool/result","seq":6,"time":1793245934006,"data":{"turn":1,"step":1,"message":{"role":"tool","toolCallId":"c3","content":[{"type":"text","text":"ok"}],"isError":false}}}
+{"type":"tool/call","seq":7,"time":1793245934007,"data":{"turn":1,"step":1,"callId":"c4","name":"bash","arguments":"{\"command\": \"python -m pytest -q\"}"}}
+{"type":"tool/result","seq":8,"time":1793245934008,"data":{"turn":1,"step":1,"message":{"role":"tool","toolCallId":"c4","content":[{"type":"text","text":"ok"}],"isError":false}}}

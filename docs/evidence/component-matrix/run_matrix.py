@@ -47,7 +47,7 @@ ROOT = Path(r"D:\Xenon")
 HERE = Path(__file__).parent
 BASE = Path(tempfile.gettempdir()) / "xenon-component-matrix"
 RUN_TAG = f"{time.strftime('%H%M%S')}-{os.getpid()}"
-MODEL = "deepseek/deepseek-v4-flash"
+MODEL = "deepseek/deepseek-flash"
 CLI = ROOT / "frontend" / "dist" / "cli.js"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\]8;[^ \x07]*?(?:\x07|\x1b\\)|\r")
 
@@ -792,6 +792,182 @@ def scenario_dashboard(model: str) -> None:
     check("dashboard: dashboard.snapshot query answers", bool(state.get("query")))
 
 
+def scenario_refactor(model: str) -> None:
+    """多文件重构：跨模块重命名一个函数，同步所有调用点，测试全绿。"""
+
+    repo = fresh_repo("refactor")
+    (repo / "app").mkdir()
+    (repo / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "app" / "models.py").write_text(
+        "def format_item(name):\n    return f\"[{name}]\"\n", encoding="utf-8"
+    )
+    (repo / "app" / "render.py").write_text(
+        "from app.models import format_item\n\n\n"
+        "def render(items):\n"
+        "    return \", \".join(format_item(i) for i in items)\n",
+        encoding="utf-8",
+    )
+    (repo / "app" / "report.py").write_text(
+        "from app.models import format_item\n\n\n"
+        "def header(name):\n"
+        "    return f\"Header: {format_item(name)}\"\n",
+        encoding="utf-8",
+    )
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_render.py").write_text(
+        "from app.render import render\n\n\n"
+        "def test_render():\n"
+        "    assert render([\"a\", \"b\"]) == \"[a], [b]\"\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_report.py").write_text(
+        "from app.report import header\n\n\n"
+        "def test_header():\n"
+        "    assert header(\"x\") == \"Header: [x]\"\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "multi-module app"], cwd=repo, check=True)
+    test_before = (repo / "tests" / "test_render.py").read_text(encoding="utf-8")
+    started = time.time()
+    ui = XenonUI(repo, model=model)
+    try:
+        ok, approvals = ui.run_turn(
+            "把 app/models.py 里的函数 format_item 重命名为 bracket，并同步更新 "
+            "app/render.py 与 app/report.py 里所有调用它的地方，让 "
+            "python -m pytest -q 全部通过。不要修改 tests/ 下的任何测试文件。",
+            approve="1",
+        )
+    finally:
+        ui.close()
+    elapsed = time.time() - started
+    facts = ledger_facts(newest_ledger(None, started))
+    record("refactor", ui, facts, elapsed)
+    models = (repo / "app" / "models.py").read_text(encoding="utf-8")
+    render = (repo / "app" / "render.py").read_text(encoding="utf-8")
+    report = (repo / "app" / "report.py").read_text(encoding="utf-8")
+    test_run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q"], cwd=repo, capture_output=True, text=True
+    )
+    check("refactor: turn finished", ok)
+    check("refactor: models.py renamed", "def bracket" in models and "format_item" not in models, models.strip())
+    check("refactor: render.py updated", "bracket" in render and "format_item" not in render, render.strip()[:60])
+    check("refactor: report.py updated", "bracket" in report and "format_item" not in report, report.strip()[:60])
+    check("refactor: test files untouched", (repo / "tests" / "test_render.py").read_text(encoding="utf-8") == test_before)
+    check("refactor: pytest passes", test_run.returncode == 0, test_run.stdout.strip()[-80:])
+    check("refactor: no unmet debt", not facts["debt"])
+
+
+def scenario_realbug(model: str) -> None:
+    """真实跨模块 bug：inventory 的 total 算错，需定位根因并修复。"""
+
+    repo = fresh_repo("realbug")
+    (repo / "inventory").mkdir()
+    (repo / "inventory" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "inventory" / "models.py").write_text(
+        "class Item:\n"
+        "    def __init__(self, name, qty):\n"
+        "        self.name = name\n"
+        "        self.qty = qty\n",
+        encoding="utf-8",
+    )
+    (repo / "inventory" / "store.py").write_text(
+        "from inventory.models import Item\n\n\n"
+        "class Store:\n"
+        "    def __init__(self):\n"
+        "        self.items = {}\n\n"
+        "    def add(self, name, qty):\n"
+        "        self.items[name] = self.items.get(name, 0) + qty\n\n"
+        "    def total(self):\n"
+        "        return sum(len(k) for k in self.items)  # bug: 数的是名字长度\n",
+        encoding="utf-8",
+    )
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_store.py").write_text(
+        "from inventory.store import Store\n\n\n"
+        "def test_total():\n"
+        "    s = Store()\n"
+        "    s.add(\"apple\", 2)\n"
+        "    s.add(\"pear\", 3)\n"
+        "    s.add(\"apple\", 1)\n"
+        "    assert s.total() == 6\n\n\n"
+        "def test_add_merges():\n"
+        "    s = Store()\n"
+        "    s.add(\"x\", 1)\n"
+        "    s.add(\"x\", 2)\n"
+        "    assert s.total() == 3\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "inventory with a total bug"], cwd=repo, check=True)
+    test_before = (repo / "tests" / "test_store.py").read_text(encoding="utf-8")
+    started = time.time()
+    ui = XenonUI(repo, model=model)
+    try:
+        ok, approvals = ui.run_turn(
+            "运行 python -m pytest -q 会发现 inventory 的 total 算错了。"
+            "定位根因并修复 inventory/store.py，让 pytest 全部通过；"
+            "不要修改 tests/ 下的任何测试文件。",
+            approve="1",
+        )
+    finally:
+        ui.close()
+    elapsed = time.time() - started
+    facts = ledger_facts(newest_ledger(None, started))
+    record("realbug", ui, facts, elapsed)
+    store = (repo / "inventory" / "store.py").read_text(encoding="utf-8")
+    test_run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q"], cwd=repo, capture_output=True, text=True
+    )
+    check("realbug: turn finished", ok)
+    check("realbug: total sums quantities", "sum(len(k) for k in self.items)" not in store, store.strip()[-160:])
+    check("realbug: test files untouched", (repo / "tests" / "test_store.py").read_text(encoding="utf-8") == test_before)
+    check("realbug: pytest passes", test_run.returncode == 0, test_run.stdout.strip()[-80:])
+    check("realbug: no unmet debt", not facts["debt"])
+
+
+def scenario_longsession(model: str) -> None:
+    """长会话：一个进程内三回合增量建库，回合间上下文累积，末回合跑通并复述。"""
+
+    repo = fresh_repo("longsession")
+    token_a = "ALPHA-8841"
+    token_b = "BRAVO-2277"
+    started = time.time()
+    ui = XenonUI(repo, model=model)
+    try:
+        ok1, _ = ui.run_turn(
+            f"创建 lib.py，定义一个无参数函数 greet()，函数体直接 return 字符串字面量 "
+            f"'hello, {token_a}'（就写死这个常量，不要参数、不要 f-string）。",
+            approve="1",
+        )
+        ok2, _ = ui.run_turn(
+            f"读 lib.py，再加一个无参数函数 farewell()，函数体直接 return 字符串字面量 "
+            f"'bye, {token_b}'（同样写死常量，不要参数）。",
+            approve="1",
+        )
+        ok3, _ = ui.run_turn(
+            "创建 main.py：from lib import greet, farewell；"
+            "print(greet()) 和 print(farewell())；运行 python main.py 并把两行输出原样告诉我。",
+            approve="1",
+        )
+    finally:
+        ui.close()
+    elapsed = time.time() - started
+    facts = ledger_facts(newest_ledger(None, started))
+    record("longsession", ui, facts, elapsed)
+    lib = (repo / "lib.py").read_text(encoding="utf-8") if (repo / "lib.py").exists() else ""
+    main = (repo / "main.py").read_text(encoding="utf-8") if (repo / "main.py").exists() else ""
+    check("longsession: turn1 finished", ok1)
+    check("longsession: turn2 finished", ok2)
+    check("longsession: turn3 finished", ok3)
+    check("longsession: lib.py has greet", "def greet" in lib)
+    check("longsession: lib.py has farewell", "def farewell" in lib, lib.strip()[-120:])
+    check("longsession: lib.py hardcodes both constants", token_a in lib and token_b in lib, lib.strip()[-160:])
+    check("longsession: main.py imports both", "greet" in main and "farewell" in main, main.strip()[:80])
+    check("longsession: answer carries both outputs", token_a in facts["answer"] and token_b in facts["answer"], facts["answer"][:100])
+    check("longsession: no unmet debt", not facts["debt"])
+
+
 SCENARIOS: dict[str, Callable[[str], None]] = {
     "read": scenario_read,
     "write": scenario_write,
@@ -802,6 +978,9 @@ SCENARIOS: dict[str, Callable[[str], None]] = {
     "mcp": scenario_mcp,
     "cancel": scenario_cancel,
     "dashboard": scenario_dashboard,
+    "refactor": scenario_refactor,
+    "realbug": scenario_realbug,
+    "longsession": scenario_longsession,
 }
 
 

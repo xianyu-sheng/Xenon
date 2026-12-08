@@ -337,8 +337,10 @@ loop with:
   parent turn.
 
 Depth is structurally 1: the loop has no spawn tool, so a child cannot recurse.
-The parent records `child_task` in the **session** event stream with a ledger
-pointer (`child_evidence`), which is what "parent evidence" means in this slice.
+The parent ledger records the child's pointer and lifecycle — `CHILD_STARTED`
+before the spawn, then `CHILD_FINISHED`/`CHILD_INTERRUPTED` at the outcome —
+carrying the branch seal (`base_seq`/`base_hash`), which is what "parent
+evidence" means in this slice.
 
 ### Evaluation runs on the same loop
 

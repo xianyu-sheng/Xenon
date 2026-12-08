@@ -31,6 +31,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
+from xenon.kernel.lesson_proposer import LESSON_SOURCE_EVENTS, LessonProposal
 from xenon.kernel.lessons import (
     DEFAULT_RETIRE_AFTER,
     DEFAULT_STALE_DAYS,
@@ -624,7 +625,7 @@ def store_proposals(ledger: Any, store: LessonStore) -> list[str]:
         if getattr(getattr(event, "kind", None), "value", "") != "lesson_proposed":
             continue
         payload = dict(getattr(event, "payload", {}) or {})
-        proposal = _Proposal(
+        proposal = LessonProposal(
             kind=str(payload.get("kind") or ""),
             trigger_event=str(payload.get("trigger_event") or ""),
             fingerprint=str(payload.get("fingerprint") or ""),
@@ -640,19 +641,6 @@ def store_proposals(ledger: Any, store: LessonStore) -> list[str]:
         if lesson is not None and proposal.fingerprint not in before:
             created.append(lesson.id)
     return created
-
-
-@dataclass(frozen=True, slots=True)
-class _Proposal:
-    """The payload shape a stored proposal has in the ledger."""
-
-    kind: str
-    trigger_event: str
-    fingerprint: str
-    action_text: str
-    source_task: str = ""
-    counterfactual: str = ""
-    shape: str = ""
 
 
 def record_recurrences(
@@ -702,12 +690,7 @@ def record_recurrences(
 
     for event in events:
         kind_value = str(getattr(getattr(event, "kind", None), "value", "") or "")
-        if kind_value not in {
-            "debt_opened",
-            "loop_detected",
-            "policy_decision",
-            "user_approval",
-        }:
+        if kind_value not in LESSON_SOURCE_EVENTS:
             continue
         seq = int(getattr(event, "seq", 0) or 0)
         # Reuse the proposer so the fingerprint here matches the one computed at
@@ -771,12 +754,7 @@ def failure_shapes(ledger: Any) -> dict[str, int]:
         return shapes
     for event in events:
         kind_value = str(getattr(getattr(event, "kind", None), "value", "") or "")
-        if kind_value not in {
-            "policy_decision",
-            "debt_opened",
-            "loop_detected",
-            "user_approval",
-        }:
+        if kind_value not in LESSON_SOURCE_EVENTS:
             continue
         # Reuse the proposer: a *successful* approval or a non-veto policy
         # decision is not a failure family, and the proposer already encodes

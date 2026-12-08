@@ -20,6 +20,7 @@
 | 验证闭环 | 跑测试/格式化，失败再修 | 验证提醒（非阻断）+ 事实绑定 | 提醒有误报历史；C15 已修临时脚本误报 |
 | 交付闭环 | 实现、测试、提交/PR | 提示词要求真实交付；长任务可 commit | 没有确定性交付契约；PR 流程依赖模型自觉 |
 | 多 agent/并行 | Codex 多 agent；pi 可选扩展 | DAG 并行 + spawn_agent | 未验证真实任务收益 |
+| code-mode / 批量工具调用 | Pi `codemode`（QuickJS JS 沙箱）、Codex `PTC/run_code`（Python 沙箱）：把多次细碎工具往返压成一次代码执行 | `run_script`（一次跑一段脚本，但**叶子**：脚本内不能回调 read/search/test，宿主直跑、非沙箱）+ `batch_write`/`batch_edit`（批写）+ `spawn_agent`（并行扇出） | 缺「可观测代码运行时」：一段代码里 fan-out 工具调用且逐条落 receipt、有隔离；当前 fan-out 的正确形态是 `spawn_agent`，不是让脚本自递归调工具 |
 | 证据/审计 | 相对弱 | **L0/L1/L2 强项** | 保持正交，不拿执行层改动换证据强度 |
 
 ## 2. 每次任务后的固定清单
@@ -41,6 +42,7 @@
 | 13 | `git add -A` 纪律 | ⏳ | C8：提示显式路径 |
 | 14 | 证据层新文件“盲写” | 🧊 | C3：单独决策，不混入执行层 |
 | 15 | 发布 | ❌ 暂不做 | 能力未达标前不发版，不堆版本号 |
+| 16 | code-mode / 可观测代码运行时 | 🧊 | `run_script` 是叶子执行（`subprocess.run`，脚本内不回调工具、非沙箱）；批写走 `batch_write`/`batch_edit`；fan-out 走 `spawn_agent`。Pi/Codex 的「一次代码执行跑多个工具」在 Xenon 无对应物。若要补，正确形态是把 `run_script` 升级为「沙箱后端（`sandbox/backends.py` 的 docker/wsl）+ 脚本内工具调用逐条落 receipt」的可观测运行时，而非再开一个模式——它触及 L0/L1/L2 证据链（模型提案 vs 只有证据交付），需单独决策。实测见 [measure_codemode_gap.py](../evidence/codemode-gap/measure_codemode_gap.py)：同样读 3 文件算和写 1 文件，逐个工具 = 4 次往返、账本 4 条 typed effect（3 `ReadFact` + 1 `FsWrite`）；一次 `run_script` = 1 次往返、账本 **0** 条 effect——两个结果文件都真实落盘，但脚本内的写对证据层不可见 |
 
 ## 3. 使用规则
 

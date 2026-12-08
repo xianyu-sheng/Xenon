@@ -141,12 +141,11 @@ class StatusBar:
         return None
 
     def _display_mode(self) -> Any:
-        """The loop actually running, else the configured chat mode."""
+        """The one loop's display name (there is nothing to switch)."""
 
-        active = self._active_loop
-        if active:
-            return type("_Loop", (), {"name": active})()
-        return self.registry.get_current_mode()
+        from xenon.modes import describe_loop
+
+        return type("_Loop", (), {"name": describe_loop()})()
 
     def _model_for_display(self) -> str:
         """显示模型：用户选择 > auto 路由活动模型 > 最近成功模型 > 未设置。"""
@@ -209,8 +208,7 @@ class StatusBar:
         from xenon.modes import describe_loop
 
         stats = self.ctx_mgr.stats()
-        mode = self.registry.get_current_mode()
-        loop_line = describe_loop(getattr(mode, "loop", None))
+        loop_line = describe_loop()
         used = stats["estimated_tokens"]
         max_tok = stats["max_tokens"]
         pct_val = self._parse_pct(stats["usage_ratio"])

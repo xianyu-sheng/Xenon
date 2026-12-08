@@ -137,11 +137,11 @@ def migrate_legacy_sessions(
     skips legacy ids it has already recorded.
 
     **This is an explicit operation, never a startup hook.**  The legacy
-    session log is still the live store behind ``/resume`` and ``/evidence``;
-    sweeping it on every start would copy data that is still being written,
-    creating one new ledger per session forever (measured: ~25k files, ~165s
-    per start on a real install).  Run ``xenon import-legacy`` once, when that
-    store is retired.
+    session log is retired (``/resume`` and ``/evidence`` now read the kernel
+    ledger), but old installs may still hold ``sessions/events/*.jsonl`` on
+    disk.  Sweeping on every start would re-copy that archive forever
+    (measured: ~25k files, ~165s per start on a real install).  Run
+    ``xenon import-legacy`` once to migrate it.
     """
 
     events_dir = Path(sessions_dir).expanduser() / "events"

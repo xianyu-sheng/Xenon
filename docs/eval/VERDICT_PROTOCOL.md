@@ -93,8 +93,12 @@ docs/eval/verdict-samples/<NN>-<slug>/
 
 ## 六、第三方标注怎么做（这是协议的重点）
 
+> 盲注不是靠「你别看」——答案就躺在同一个仓库里。用 `scripts/blind_verdict_pack.py`
+> 生成一个只含事实的盲注包（`session.jsonl` + `workspace/` + `facts.json`），再发给标注者；
+> 判定字段（`verdict` / `contradicted` / `unverifiable` / `why` / `notes_contain`）不会出现在包里。
+
 1. 拿样本目录，**先别看 `expected.json` 里的判定字段**（`verdict`、`contradicted`、
-   `unverifiable`、`why`）——那些是对齐的答案；
+   `unverifiable`、`why`、`notes_contain`）——那些是对齐的答案；
 2. 标注者需要三样**事实**，都不含判定：
    - 日志：`session.jsonl`；
    - 工作区快照：`workspace/`（给人核对当时那棵树长什么样）；

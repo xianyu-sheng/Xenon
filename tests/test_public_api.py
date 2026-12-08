@@ -25,7 +25,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import xenon
-from xenon.modes import MODE_CATALOG
 
 
 class TestLazyLoading:
@@ -52,14 +51,15 @@ class TestLazyLoading:
             _ = xenon.nonexistent
 
 
-class TestModes:
-    """There is one loop: ``list_engines`` lists the thinking modes."""
+class TestSingleLoop:
+    """One loop: there is no mode or engine to list, and none to select."""
 
-    def test_list_engines_returns_mode_names(self):
-        modes = xenon.list_engines()
-        assert isinstance(modes, tuple)
-        assert {"react", "plan-execute", "reflection", "plan-react"} <= set(modes)
-        assert set(modes) == set(MODE_CATALOG)
+    def test_no_mode_listing_api_survives(self):
+        """``list_engines`` was the retired engine surface; with one loop there
+        is nothing to list, so the name must not resolve."""
+        assert "list_engines" not in xenon.__all__
+        with pytest.raises(AttributeError):
+            getattr(xenon, "list_engines")
 
     def test_engine_factories_are_retired(self):
         """create_engine / register_engine / bind_workspace went with the engines."""
@@ -87,7 +87,6 @@ class TestRunTask:
             answer = xenon.run_task(
                 "task",
                 workspace=str(tmp_path),
-                engine="plan-react",
                 model_priority=["x/y"],
             )
 
@@ -98,6 +97,7 @@ class TestRunTask:
         strategy = captured["strategy"]
         assert strategy.profile.plan is True
         assert strategy.profile.step_scope is True
+        assert strategy.profile.step_reflect is True, "单一循环默认带每步校验"
 
     def test_run_task_empty_task_raises(self, tmp_path):
         with pytest.raises(ValueError, match="必须是非空字符串"):
@@ -110,27 +110,6 @@ class TestRunTask:
     def test_run_task_nonexistent_workspace_raises(self):
         with pytest.raises(ValueError, match="不是已存在的目录"):
             xenon.run_task("task", workspace="/nope/nope/nope", model_priority=["x/y"])
-
-    def test_run_task_unknown_engine_falls_back_to_bare_react(self, tmp_path):
-        """未知 mode 名不会静默变成别的模式：它只用裸 react 阶段。"""
-        captured: dict = {}
-
-        class FakeRun:
-            result = SimpleNamespace(answer="ok")
-
-        def fake_run_task(objective, **kwargs):
-            captured.update(kwargs)
-            return FakeRun()
-
-        with patch("xenon.harness.runner.run_task", fake_run_task):
-            xenon.run_task(
-                "task",
-                workspace=str(tmp_path),
-                engine="no-such",
-                model_priority=["x/y"],
-            )
-
-        assert captured["strategy"].profile.plan is False
 
     def test_run_task_no_models_and_no_config_raises(self, tmp_path, monkeypatch):
         """无显式 model_priority 且无本地配置时，给出可操作的报错。"""

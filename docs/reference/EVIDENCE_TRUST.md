@@ -21,22 +21,25 @@ returns `partial` when a key is expected.  Key rotation means starting a new
 session/chain with the new key; old chains remain readable as `unkeyed` or
 `partial` and must not be upgraded in place.
 
-Existing regression coverage: `tests/test_evidence_chain.py` (tamper, reorder,
-re-hash, downgrade, mixed mode, weak-key warning).
+Existing regression coverage: `tests/ledger/test_store.py` (tamper, reorder,
+truncation, keyed-HMAC requires a key) and `tests/ledger/test_events.py`
+(HMAC sign/verify).
 
 ## External anchor
 
-`EvidenceLedger.write_anchor(path)` writes a tiny JSON sidecar:
+`Ledger.append` writes a tiny JSON sidecar next to the ledger file (a
+`<ledger>.anchor` sibling):
 
 ```json
-{"session_id": "...", "event_count": 12, "head_hash": "..."}
+{"task_id": "...", "seq": 12, "hash": "...", "updated_at": "..."}
 ```
 
-`verify_anchor(path)` compares it with the live ledger.  Append, truncate,
-reorder or a rewritten head fails unless the anchor is updated by the trusted
-operator too.  This is deliberately an interface/sidecar, not a second state
-store; CI or an operator can persist it outside the workspace.  No secrets or
-payloads are included.
+`Ledger.verify()` / `ReadOnlyLedger.verify()` compare it with the live ledger.
+Append, truncate, reorder or a rewritten head fails unless the anchor is
+updated by the trusted operator too.  This is deliberately a sidecar, not a
+second state store; CI or an operator can persist it outside the workspace.
+Writing is best-effort — an anchor failure never loses a durable event — and no
+secrets or payloads are included.
 
 ## Full failure references
 
@@ -46,5 +49,5 @@ ledger therefore keeps a reference, not raw stdout/file contents; retrieval
 happens through `tool_result_read(result_id=...)`, where credentials are
 redacted by the existing result-store boundary.
 
-Tests: `tests/test_evidence_anchor.py`, `tests/test_tool_result_*` and the
-keyed-chain regression suite.
+Tests: `tests/ledger/test_store.py` (anchor, tamper, reorder, truncation),
+`tests/test_tool_result_*` and the keyed-chain regression suite.

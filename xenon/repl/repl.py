@@ -12,9 +12,12 @@ REPL — 交互式命令行主循环。
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sys
 import threading
+import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +81,15 @@ console = Console(theme=_theme)
 import xenon.repl.approval_ux as _approval_ux  # noqa: E402
 
 _approval_ux.logger = logger
+
+
+def _new_session_id() -> str:
+    """Stable, unique conversation id (sortable timestamp + pid + short uuid)."""
+
+    return (
+        time.strftime("%Y%m%d-%H%M%S")
+        + f"-{os.getpid()}-{uuid.uuid4().hex[:6]}"
+    )
 
 
 class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, SessionOpsMixin):
@@ -202,28 +214,14 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
         self._preferred_model_ids: list[str] = []  # v0.5.3: 用户 -m 指定的模型
         # 跨回合“回复继续”承诺：上一轮模型提出、用户确认后本轮续接的状态机。
         self._pending_action: PendingAction | None = None
-        # 事件日志（附加事实层，失败无害）；投影/检索都从它重建。
-        self._session_events: Any = None
-        try:
-            from xenon.session.events import SessionEventLog
-
-            self._session_events = SessionEventLog()
-        except Exception:  # noqa: BLE001 — 事实层不可用不能阻断 REPL
-            logger.debug("会话事件日志初始化失败（已忽略）", exc_info=True)
-        if self._session_events is not None:
-            # Stable id shared by the tool-result cache and /save-/resume.
-            self.agent_context.set("_session_id", self._session_events.session_id)
-            self.ctx_mgr.session_id = self._session_events.session_id
-        # Conversation identity is separate from the event-log id: it is the
-        # key that lets auto_save preserve the previous conversation when the
-        # user starts a new one instead of overwriting the only _auto slot.
-        self._conversation_id = (
-            getattr(self._session_events, "session_id", "") or ""
-        )
-        if not self._conversation_id:
-            import uuid
-
-            self._conversation_id = uuid.uuid4().hex
+        # 会话身份（唯一真相源）：不再有 session 事件日志，id 直接生成。
+        # 它同时是 tool-result 缓存与 /save-/resume 的稳定 key。
+        self._session_id = _new_session_id()
+        self.agent_context.set("_session_id", self._session_id)
+        self.ctx_mgr.session_id = self._session_id
+        # Conversation identity 与会话 id 同源；auto_save 靠它在新会话时
+        # 保留上一段对话，而不是覆盖唯一的 _auto 槽。
+        self._conversation_id = self._session_id
         self._plan_mode_active = self._load_plan_mode()
         # 本地 hooks（用户级 + 项目级 .xenon/hooks.yaml；失败无影响）。
         self._hook_runner: Any = None
@@ -233,9 +231,7 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
             self._hook_runner = HookRunner(
                 user_dir=Path.home() / ".xenon" / "hooks.yaml",
                 project_dir=self._workspace_root() / ".xenon" / "hooks.yaml",
-                session_id=self._session_events.session_id
-                if self._session_events is not None
-                else "",
+                session_id=self._session_id,
             )
             set_default_runner(self._hook_runner)
         except Exception:  # noqa: BLE001
@@ -261,11 +257,6 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
         from xenon.kernel.session_grants import GrantBook
 
         self._grant_book = GrantBook(workspace=str(self._workspace_root()))
-        # 结构层：会话树（回合节点=状态单一来源），可从事件日志重建。
-        from xenon.session.tree import TurnTree
-
-        self._turn_tree: TurnTree = TurnTree()
-        self._turn_tree_rebuilt = False
         self.agent_context.set_escalation_callback(self._confirm_tool_escalation)
         # 工具边界审批：工作区内写免问；越界写与命令要问（可 y/n/a，a 带 TTL）。
         self.agent_context.set_approval_callback(self._confirm_tool_approval)
@@ -339,10 +330,12 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
             context_store = self.agent_context.to_dict()
             model_config = self.model_pool.to_config()
             extra = {
-                "paradigm": self.registry.current_mode,
                 "working_memory": self.ctx_mgr.get_working_memory(),
                 "cwd": str(Path.cwd()),
                 "conversation_id": getattr(self, "_conversation_id", ""),
+                # 计划模式是 REPL 会话状态，其家是会话快照（extra），不再靠
+                # session 事件日志的 plan_mode/set 影子（A4：会话级状态归位）。
+                "plan_mode": bool(getattr(self, "_plan_mode_active", False)),
             }
             from xenon.repl.kernel_evidence import snapshot_for_session
 
@@ -418,13 +411,14 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
 
     def _handle_shift_tab(self) -> None:
         """Shift+Tab: explain the single loop instead of cycling modes."""
-        mode = self.registry.get_current_mode()
+        from xenon.modes import describe_loop
+
         console.print(
-            f"\n[dim]┌─ 当前循环: [bold]{mode.name}[/bold] — {mode.description}"
+            f"\n[dim]┌─ 当前循环: [bold]{describe_loop()}[/bold]"
             "（计划/执行/校验是同一循环内的固定阶段，无需切换）[/dim]"
         )
         try:
-            self.status_bar.set_mode_notification(mode.name)
+            self.status_bar.set_mode_notification(describe_loop())
         except Exception:  # noqa: BLE001 — a status-bar miss is not fatal
             pass
 
@@ -978,7 +972,9 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
             except Exception:
                 pass  # Logo 加载失败不影响启动
 
-        mode = self.registry.get_current_mode()
+        from xenon.modes import describe_loop
+
+        loop_label = describe_loop()
         models = self.registry.list_models()
 
         # ── 模型状态 ──
@@ -993,7 +989,7 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
 
         # ── 随机提示 ──
         tips = [
-            "[bold cyan]/help[/bold cyan] 查看命令  [dim]·[/dim]  [bold cyan]/mode[/bold cyan] 切换模式",
+            "[bold cyan]/help[/bold cyan] 查看命令  [dim]·[/dim]  [bold cyan]/mode[/bold cyan] 查看循环",
             "Shift+Enter / Alt+Enter 多行输入  [dim]·[/dim]  Enter 发送  [dim]·[/dim]  Ctrl+C 退出",
             "[bold cyan]/setup[/bold cyan] 配置向导  [dim]·[/dim]  [bold cyan]/tools[/bold cyan] 查看工具  [dim]·[/dim]  [bold cyan]/mcp[/bold cyan] 扩展",
         ]
@@ -1008,8 +1004,8 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
         details.add_column(style="dim #94a3b8", justify="right")
         details.add_column()
         details.add_row(
-            "MODE",
-            f"[bold #c4b5fd]{mode.name}[/bold #c4b5fd]  [dim]{mode.description}[/dim]",
+            "LOOP",
+            f"[bold #c4b5fd]{loop_label}[/bold #c4b5fd]",
         )
         details.add_row("MODEL", model_display)
 
@@ -1149,44 +1145,34 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
             )
         return False
 
-    def _record_event(self, event_type: str, **data: object) -> str | None:
-        """Best-effort append to the additive session fact log."""
-
-        log = getattr(self, "_session_events", None)
-        if log is None:
-            return None
-        try:
-            return log.append(event_type, **data)
-        except Exception:  # noqa: BLE001 — 事实层失败不能影响回合
-            logger.debug("会话事件记录失败（已忽略）", exc_info=True)
-            return None
-
     def _recall_block(self, text: str) -> str:
-        """Bounded read-only recall over past fact events (never authority)."""
+        """Bounded read-only recall over past turns (never authority)."""
 
         try:
-            from xenon.session.query import recall
+            ledger = getattr(self, "_last_kernel_ledger", None)
+            if ledger is None:
+                return ""
+            from xenon.kernel.recall import recall
+            from xenon.repl.runtime_adapter import _session_id_of
 
-            directory = getattr(self._session_events, "directory", None)
-            return recall(text, directory=directory)
+            return recall(
+                text,
+                ledger_path=ledger,
+                workspace=str(self._workspace_root()),
+                session_id=_session_id_of(self, None),
+            )
         except Exception:  # noqa: BLE001 — 检索失败不能阻断回合
             logger.debug("历史检索失败（已忽略）", exc_info=True)
             return ""
 
     def _load_plan_mode(self) -> bool:
-        """Last logged plan-mode state for this session (fail-safe: off)."""
+        """Plan mode defaults off; a saved session restores it via /load-/resume.
 
-        log = getattr(self, "_session_events", None)
-        if log is None:
-            return False
-        try:
-            active = False
-            for event in log.read():
-                if event.get("type") == "plan_mode/set":
-                    active = bool(event.get("active"))
-            return active
-        except Exception:  # noqa: BLE001
-            return False
+        Plan-mode state lives in the session snapshot (``extra["plan_mode"]``),
+        not in a per-session event log (that log is retired).
+        """
+
+        return False
 
     @staticmethod
     def _plan_mode_contract(contract: TurnContract) -> TurnContract:
@@ -1206,16 +1192,6 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
             deferred_write=True,
             reason=f"{contract.reason}；计划模式：写/执行需用户确认",
         )
-
-    @staticmethod
-    def _goal_related(text: str, objective: str) -> bool:
-        from xenon.session.query import extract_anchors
-
-        tokens, grams = extract_anchors(text)
-        _, objective_grams = extract_anchors(objective)
-        if any(len(token) >= 3 and token in objective.lower() for token in tokens):
-            return True
-        return len(grams & objective_grams) >= 2
 
     def _get_intent_classifier(self) -> Any:
         """惰性获取 LLM 意图分类器；未启用/不可用时返回 None（正则兜底）。"""
@@ -1650,11 +1626,7 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
         try:
             service = self._get_memory_service()
             context_window = getattr(self.ctx_mgr, "max_tokens", None)
-            retrieval_budget = service.policy.max_context_tokens
-            if context_window:
-                retrieval_budget = min(
-                    retrieval_budget, max(1, int(context_window * 0.08))
-                )
+            retrieval_budget = service.context_budget(context_window)
             relevant = service.retrieve(
                 user_input,
                 limit=5,
@@ -1946,7 +1918,6 @@ REPL._read_input_unix = _read_input_unix
 def start_repl(
     *,
     models: list[str] | None = None,
-    mode: str | None = None,
     system_prompt: str | None = None,
     config_path: str | None = None,
     optimize: bool = True,
@@ -1958,7 +1929,6 @@ def start_repl(
 
     Args:
         models: 初始模型列表。
-        mode: 初始模式。
         system_prompt: 自定义系统提示词。
         config_path: 配置文件路径。
         optimize: 是否启用 prompt 自动优化。
@@ -1990,12 +1960,6 @@ def start_repl(
                 registry.role_priority["planner"] = []
             registry.role_priority["planner"].append(alias)
 
-    if mode:
-        try:
-            registry.set_mode(mode)
-        except ValueError as e:
-            console.print(f"[yellow]⚠️  {e}[/yellow]")
-
     repl = REPL(
         registry=registry,
         system_prompt=system_prompt,
@@ -2017,10 +1981,10 @@ def start_repl(
     if models:
         repl._preferred_model_ids = list(models)
 
-    # The legacy session log is still the live store behind /resume, /evidence
-    # and /rewind, so importing it here would copy data that is still being
-    # written -- one new ledger per session, on every start.  The import is an
-    # explicit one-shot (`xenon import-legacy`) for when that store retires.
+    # The legacy session log (`~/.xenon/sessions/events/*.jsonl`) is retired:
+    # /resume, /evidence and /rewind now read the kernel ledger.  Old installs
+    # may still hold those files on disk, so the import stays an explicit
+    # one-shot (`xenon import-legacy`) rather than a startup sweep.
     #
     # Retention is opt-in and archives (moves) old child ledgers; task ledgers
     # are never touched and a sealed/open branch is never moved.

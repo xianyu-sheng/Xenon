@@ -46,6 +46,10 @@ class EventKind(str, Enum):
     PLAN_ACCEPTED = "plan_accepted"
     PLAN_UPDATED = "plan_updated"
     PLAN_APPROVED = "plan_approved"
+    #: The REPL's plan decision when it was *not* approved: the plan-only ledger
+    #: stays in PLANNED and execution is refused.  Symmetric with PLAN_APPROVED,
+    #: which resume_planned appends for an approved resume.
+    PLAN_REJECTED = "plan_rejected"
     STEP_STARTED = "step_started"
     STEP_VERDICT = "step_verdict"
     STEP_VERIFIED = "step_verified"

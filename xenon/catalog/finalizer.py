@@ -24,6 +24,12 @@ _IGNORED_PARTS = frozenset(
         ".venv",
         "venv",
         "node_modules",
+        # Xenon's own project-local metadata (memory auto-writes, hooks config,
+        # skills, config, clone cache).  ``worktree._filtered`` already treats
+        # ``.xenon/`` as "not a stray source change"; the finalizer must agree,
+        # or a long session's memory init (.xenon/memory/local/*) blocks delivery
+        # as "unverified paths".
+        ".xenon",
     }
 )
 _IGNORED_SUFFIXES = (".pyc", ".pyo")

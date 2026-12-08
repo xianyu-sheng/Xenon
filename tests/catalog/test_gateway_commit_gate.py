@@ -7,10 +7,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from tests.platform_utils import require_git
 from xenon.catalog.gateway import LegacyToolGateway
 from xenon.catalog.specs import CORE_SPECS
 from xenon.kernel.contracts import Capability, ReceiptStatus, ToolCall
 from xenon.nodes.tool_executor import ToolExecuteResult
+
+
+@pytest.fixture(autouse=True)
+def _require_git():
+    require_git()
 
 
 class FakeExecutor:

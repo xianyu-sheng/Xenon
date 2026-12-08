@@ -5,7 +5,7 @@
 与单测的区别：这里不调用内核 API，也不让测试直接构造契约。每个场景都启动
 **真实发布入口**——`node frontend/dist/cli.js`（TypeScript/Ink 前端）在
 ConPTY 里跑起来，像用户一样键入任务、按审批面板的按键，然后只从
-**账本 + 工作区**判断结果。模型是真实的 `deepseek/deepseek-v4-flash`。
+**账本 + 工作区**判断结果。模型是真实的 `deepseek/deepseek-flash`。
 
 ## 运行
 
@@ -36,14 +36,26 @@ PYTHONIOENCODING=utf-8 python docs/evidence/component-matrix/run_matrix.py --onl
 | `mcp` | `/mcp add` 本地 stdio server → 调用 → 重启 | MCP 注册/发现/注入/调用/持久化 |
 | `cancel` | 批准慢命令 → Ctrl+C → 继续用 REPL | 取消语义、审批阻塞、REPL 可用性 |
 | `dashboard` | `--dashboard` → URL/token → 401/state/query | 本地面板服务、token 校验、只读查询帧 |
+| `refactor` | 跨模块重命名 `format_item`→`bracket`、同步所有调用点、pytest 全绿 | 多文件重构、跨文件一致性、受保护测试文件 |
+| `realbug` | 定位 `inventory.total()` 算错的根因并修复（不动测试） | 真实跨模块 bug、根因定位、`test` 回执 |
+| `longsession` | 一个进程内三回合增量建库 → 末回合跑通并复述 | 多回合长会话、上下文累积、跨回合记忆 |
 
 ## 最近一次结果
 
 见 `report.md`（表头带时间、模型、入口与通过数）。最近一次
-（2026-11-16 14:17，`deepseek/deepseek-v4-flash`）为 **54/54 PASS**，
-9 个场景合计墙钟 **213.8s**、真实计费 **88,695 tokens**。用时/token 是真实
+（2026-12-07 10:48，`deepseek/deepseek-flash`）为 **74/75 PASS**，
+12 个场景合计墙钟 **485.0s**、真实计费 **232,858 tokens**。用时/token 是真实
 墙钟与真实计费，不是模拟值；`dashboard` 场景不产生内核轮次，因此不出现在
 token 表中。
+
+`refactor` 场景已回到 **7/7 PASS**（`refactor: no unmet debt` 通过），证实
+「已知限制」第 4 条的修复在完整矩阵上生效。本轮的 1 个 FAIL 是
+`write: no unmet debt`（模型抖动，非代码回归）：工作区正确写出 `hello.py`
+（`verified_paths: ["hello.py"]`）、shell 回执正确输出 `246 246 …`（对应断言
+PASS），但模型这轮用 `bash` 直接运行脚本、多次 `test` 回执「ran zero tests」，
+最后 `Finish` 里的 `requirement_met` 声明（`c2`）没有可绑定的 passing-test 事实，
+按「已知限制」第 1 条（claims 与 objective 的执行要求不是同一集合）落为 unmet
+debt，`evidence=contradicted`。重跑该场景即可消解。
 
 ## 已知限制（如实记录）
 
@@ -56,6 +68,18 @@ token 表中。
   不再把“计划回合里出现写审批”当作成功。
 - **命令场景的期望文本**以当前前端措辞为准（如 `/mode` 的 `当前循环`）；
   文案改动需要同步更新脚本。
+- **重规划后旧计划债务未退役**（`refactor: no unmet debt` 的历史根因，**已修复**）：
+  模型的第一个计划声明了 `file_changed` 义务（e6a/e6b/e6c），执行时只读不写就
+  重新 `SubmitPlan` 提出第二个计划（新义务 e1/e2/e3）。第二个计划完成编辑后，
+  第一个计划的 `file_changed` 债务（"no changed file fact"）仍留在 `_debt`——
+  `_sync_debt` 只按 `obligation_id` 关闭债务，而新计划用了新 id，旧债务成了孤儿，
+  持续阻塞交付。修复：kernel `LoopRuntime._retire_superseded_plan_state()` 在计划
+  被替换（新计划或新一轮）时，退役 `source=PLAN` 且义务已不在新计划中的债务，
+  并以 `debt_closed`（reason=`superseded by a later plan`）落账；用户/策略（spec）
+  义务不受影响，因此重规划无法抹掉用户自己的要求。回归测试
+  `test_a_replan_with_new_ids_retires_stale_plan_debt`。（此前误判为 `test_passed`
+  目标归一化缺口——实际 `_test_matches` 的空 target 回退已正确绑定 `test` 回执，
+  真正的断裂点是计划债务的跨计划生命周期未对齐。）
 
 ## Dashboard 截图（真实页面，不是设计稿）
 

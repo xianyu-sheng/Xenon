@@ -1114,36 +1114,10 @@ def run_child_tasks(
         return tuple(future.result() for future in futures)
 
 
-def child_evidence(outcome: ChildOutcome) -> dict[str, Any]:
-    """Session-event payload for one child run (pointer, never a copy)."""
-
-    return {
-        "child_id": outcome.child_id,
-        "objective": outcome.objective[:200],
-        "profile": outcome.profile,
-        "accepted": outcome.accepted,
-        "phase": outcome.phase,
-        "delivered": outcome.delivered,
-        "ledger": outcome.ledger_path,
-        "debt": list(outcome.debt),
-        "tool_calls": outcome.tool_calls,
-        "elapsed_seconds": outcome.elapsed_seconds,
-        "error": outcome.error,
-        "pid": outcome.pid,
-        "killed": outcome.killed,
-        "batch_id": outcome.batch_id,
-        "isolated": outcome.isolated,
-        "isolation_note": outcome.isolation_note,
-        "patch": outcome.patch_path,
-        "patch_bytes": outcome.patch_bytes,
-    }
-
-
 __all__ = [
     "CHILD_PROFILES",
     "MAX_CHILD_DEPTH",
     "ChildOutcome",
-    "child_evidence",
     "child_permission_for",
     "parent_ledger_path",
     "record_child_outcome",

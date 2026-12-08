@@ -36,6 +36,10 @@ class MemoryPolicy:
     max_active_tokens: int = 10_000
     max_context_tokens: int = 4000
     default_retrieval_limit: int = 8
+    #: Fraction of the model's context window memory may occupy.  Kept here as
+    #: the single source so ``MemoryService.context_budget`` and its callers do
+    #: not each hardcode ``0.08``.
+    context_window_fraction: float = 0.08
 
 
 class MemoryService:
@@ -184,16 +188,31 @@ class MemoryService:
             used += cost
         return selected
 
+    def context_budget(self, context_window: int | None) -> int:
+        """Memory's token budget for one context injection.
+
+        The policy cap, shrunk to ``context_window_fraction`` of the model's
+        window when one is known.  Single source for the 8%-of-window rule:
+        ``retrieve`` and ``format_for_context`` both size from this, so no
+        caller re-derives the fraction or the ``max(1, …)`` floor.
+        """
+        budget = self.policy.max_context_tokens
+        if context_window:
+            budget = min(
+                budget,
+                max(1, int(context_window * self.policy.context_window_fraction)),
+            )
+        return budget
+
     def format_for_context(
         self,
         records: list[MemoryRecord],
         *,
         context_window: int | None = None,
     ) -> str:
-        budget = self.policy.max_context_tokens
-        if context_window:
-            budget = min(budget, max(1, int(context_window * 0.08)))
-        return self.compiler.compile(records, token_budget=budget)
+        return self.compiler.compile(
+            records, token_budget=self.context_budget(context_window)
+        )
 
     def list_records(
         self,

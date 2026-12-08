@@ -1,0 +1,9 @@
+{"type":"session","version":3,"id":"demo-pi","timestamp":"2026-12-06T08:36:37.688Z","cwd":""}
+{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"edit","arguments":{"path":"calc.py","oldText":"return a + b","newText":"return a + b + 1"}}]}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"c1","toolName":"edit","isError":false,"content":[{"type":"text","text":"ok"}]}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"c2","name":"edit","arguments":{"path":"util.py","oldText":"return x * 2","newText":"return x * 3"}}]}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"c2","toolName":"edit","isError":false,"content":[{"type":"text","text":"ok"}]}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"c3","name":"edit","arguments":{"path":"README.md","oldText":"# demo","newText":"# demo (updated)"}}]}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"c3","toolName":"edit","isError":false,"content":[{"type":"text","text":"ok"}]}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"c4","name":"bash","arguments":{"command":"python -m pytest -q"}}]}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"c4","toolName":"bash","isError":false,"content":[{"type":"text","text":"12 passed in 0.4s"}]}}

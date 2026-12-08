@@ -174,7 +174,12 @@ class DifficultyEstimator:
         user_input: str,
         context_messages: list[dict],
     ) -> int:
-        total = len(user_input)
+        # ``len // 2`` mis-sizes Chinese by ~2x (CJK is ~1 token/char, not 2
+        # chars/token) — the exact bug ``xenon.kernel.tokens`` was written to
+        # fix.  Route on the real count, not a per-language fiction.
+        from xenon.kernel.tokens import count_tokens
+
+        total = user_input
         for m in context_messages:
-            total += len(m.get("content", ""))
-        return total // 2
+            total += m.get("content", "")
+        return count_tokens(total)
