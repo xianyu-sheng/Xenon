@@ -23,13 +23,17 @@ file being dirty proves an edit reached disk, never that the edit was right.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import ntpath
 import os
+import posixpath
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass, field, replace
+from functools import cache
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Iterator, Mapping, Protocol, Sequence
 
 from xenon.kernel.contracts import PropositionKind
@@ -45,6 +49,17 @@ _WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit", "str_rep
 _CREATE_TOOLS = frozenset({"Write", "NotebookEdit"})
 
 _EDIT_KEYS = ("file_path", "path", "notebook_path")
+
+# Keep the path arguments explicit so redaction can reformat the same messages.
+_WORKSPACE_MISMATCH_NOTE = (
+    "日志声明它在 {} 里工作，而这次审计的是 {}。"
+    "绝对路径的声明照样核；相对路径只相对于会话自己的目录才有意义，"
+    "所以那些一律按「无法核验」处理。"
+)
+_RELATIVE_MISMATCH_PREFIX = "日志声明的工作区是 {}，不是审计的这一个；"
+_ALL_RELATIVE_MISMATCH = _RELATIVE_MISMATCH_PREFIX + "相对路径只相对于会话自己的目录才有意义"
+_RELATIVE_MISMATCH = _RELATIVE_MISMATCH_PREFIX + "这条是相对路径，无法对应到磁盘"
+_CHANGED_PATH_DETAIL = "工作区确有改动（{}）"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +109,12 @@ class Finding:
     removed: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class _ReportPathLinks:
+    claim_findings: tuple[int | None, ...]
+    gaps_named_in_commands: tuple[bool, ...]
+
+
 @dataclass
 class ExternalAudit:
     agent: str
@@ -122,6 +143,7 @@ class ExternalAudit:
     #: mis-detected format — one level up.
     declared_workspace: str = ""
     notes: list[str] = field(default_factory=list)
+    _path_links: _ReportPathLinks | None = field(default=None, repr=False, compare=False)
 
     @property
     def verified_paths(self) -> tuple[str, ...]:
@@ -1231,9 +1253,7 @@ def compare_claims(
     if mismatch:
         result.declared_workspace = declared_workspace
         result.notes.append(
-            f"日志声明它在 {declared_workspace} 里工作，而这次审计的是 {workspace}。"
-            "绝对路径的声明照样核；相对路径只相对于会话自己的目录才有意义，"
-            "所以那些一律按「无法核验」处理。"
+            _WORKSPACE_MISMATCH_NOTE.format(declared_workspace, workspace)
         )
 
     if probe is None:
@@ -1292,10 +1312,7 @@ def compare_claims(
             Finding(
                 path=item.path,
                 verified=False,
-                detail=(
-                    f"日志声明的工作区是 {declared_workspace}，不是审计的这一个；"
-                    "相对路径只相对于会话自己的目录才有意义"
-                ),
+                detail=_ALL_RELATIVE_MISMATCH.format(declared_workspace),
                 verifiable=False,
             )
             for item in claims
@@ -1323,7 +1340,7 @@ def compare_claims(
                 Finding(
                     path=claim.path,
                     verified=True,
-                    detail=f"工作区确有改动（{dirty[key]}）",
+                    detail=_CHANGED_PATH_DETAIL.format(dirty[key]),
                 )
             )
         elif mismatch and not claim.absolute:
@@ -1331,10 +1348,7 @@ def compare_claims(
                 Finding(
                     path=claim.path,
                     verified=False,
-                    detail=(
-                        f"日志声明的工作区是 {declared_workspace}，不是审计的这一个；"
-                        "这条是相对路径，无法对应到磁盘"
-                    ),
+                    detail=_RELATIVE_MISMATCH.format(declared_workspace),
                     verifiable=False,
                 )
             )
@@ -1431,17 +1445,86 @@ def _split_by_command(
     return tuple(named), tuple(silent)
 
 
+def _report_path_links(result: ExternalAudit) -> _ReportPathLinks:
+    if result._path_links is not None:
+        return result._path_links
+    first_finding: dict[str, int] = {}
+    for index, finding in enumerate(result.findings):
+        first_finding.setdefault(_normalized(finding.path), index)
+    named = set(result.unclaimed_named_in_commands)
+    return _ReportPathLinks(
+        claim_findings=tuple(
+            first_finding.get(_normalized(claim.path)) for claim in result.claimed_changes
+        ),
+        gaps_named_in_commands=tuple(path in named for path in result.unclaimed_paths),
+    )
+
+
+def redact_paths(result: ExternalAudit, *, home: Path) -> ExternalAudit:
+    """Make a display copy with absolute paths folded or hashed."""
+    home_text = str(home)
+
+    @cache
+    def display(path: str) -> str:
+        # The session may have been recorded on an OS different from this one.
+        candidate: PurePath
+        if PureWindowsPath(path).is_absolute():
+            candidate = PureWindowsPath(ntpath.normpath(path))
+        else:
+            candidate = PurePosixPath(posixpath.normpath(path))
+            if not candidate.is_absolute():
+                return path
+        try:
+            relative = candidate.relative_to(home_text)
+        except ValueError:
+            digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:8]
+            return f"‹outside:{digest}›"
+        return f"~/{relative.as_posix()}" if relative.parts else "~"
+
+    workspace = display(result.workspace)
+    declared = display(result.declared_workspace)
+    source_note = _WORKSPACE_MISMATCH_NOTE.format(
+        result.declared_workspace, result.workspace
+    )
+    shown_note = _WORKSPACE_MISMATCH_NOTE.format(declared, workspace)
+    detail_replacements = {
+        template.format(result.declared_workspace): template.format(declared)
+        for template in (_ALL_RELATIVE_MISMATCH, _RELATIVE_MISMATCH)
+    }
+    detail_replacements.update(
+        (_CHANGED_PATH_DETAIL.format(path), _CHANGED_PATH_DETAIL.format(display(path)))
+        for path in result.dirty_paths
+    )
+
+    return replace(
+        result,
+        workspace=workspace,
+        declared_workspace=declared,
+        claimed_changes=tuple(
+            replace(claim, path=display(claim.path)) for claim in result.claimed_changes
+        ),
+        findings=tuple(
+            replace(
+                finding,
+                path=display(finding.path),
+                detail=detail_replacements.get(finding.detail, finding.detail),
+            )
+            for finding in result.findings
+        ),
+        dirty_paths=tuple(map(display, result.dirty_paths)),
+        unclaimed_paths=tuple(map(display, result.unclaimed_paths)),
+        unclaimed_named_in_commands=tuple(map(display, result.unclaimed_named_in_commands)),
+        unclaimed_silent=tuple(map(display, result.unclaimed_silent)),
+        notes=[shown_note if note == source_note else note for note in result.notes],
+        # Keep decisions linked to the original paths even if two labels collide.
+        _path_links=_report_path_links(result),
+    )
+
+
 def to_report(result: ExternalAudit) -> dict[str, Any]:
     """Shape an audit like ``xenon.report`` so the same renderers can print it."""
 
-    def _finding_for(path: str) -> Finding | None:
-        key = _normalized(path)
-        return next(
-            (item for item in result.findings if _normalized(item.path) == key), None
-        )
-
-    def _status_of(path: str) -> str:
-        finding = _finding_for(path)
+    def _status_of(finding: Finding | None) -> str:
         if finding is None:
             return "unresolved"
         if finding.verified:
@@ -1449,19 +1532,22 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
         # "I could not check" is not "the workspace says otherwise".
         return "out_of_scope" if not finding.verifiable else "contradicted"
 
-    claims = [
-        {
-            "id": f"claim-{index}",
-            "kind": item.kind.value,
-            "target": item.path,
-            "status": _status_of(item.path),
-            "reason": (
-                finding.detail if (finding := _finding_for(item.path)) is not None else ""
-            ),
-            "fact_ids": [],
-        }
-        for index, item in enumerate(result.claimed_changes, start=1)
-    ]
+    links = _report_path_links(result)
+    claims = []
+    for index, (item, finding_index) in enumerate(
+        zip(result.claimed_changes, links.claim_findings, strict=True), start=1
+    ):
+        finding = result.findings[finding_index] if finding_index is not None else None
+        claims.append(
+            {
+                "id": f"claim-{index}",
+                "kind": item.kind.value,
+                "target": item.path,
+                "status": _status_of(finding),
+                "reason": finding.detail if finding is not None else "",
+                "fact_ids": [],
+            }
+        )
     contradictions = [
         {
             "kind": "claim_not_bound",
@@ -1517,12 +1603,15 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
                 "target": path,
                 "reason": (
                     "工作区有改动；日志的命令提到过这个路径，可能是命令写的（未核实）"
-                    if path in result.unclaimed_named_in_commands
+                    if named
                     else "工作区有改动，但日志没有对应声明"
                 ),
                 "attempts": 0,
             }
-            for index, path in enumerate(result.unclaimed_paths, start=1)
+            for index, (path, named) in enumerate(
+                zip(result.unclaimed_paths, links.gaps_named_in_commands, strict=True),
+                start=1,
+            )
         ],
         "delivery": {
             "verified_paths": list(result.verified_paths),
@@ -1570,6 +1659,7 @@ __all__ = [
     "SCHEMA",
     "audit",
     "read_claude_code_claims",
+    "redact_paths",
     "render_audit",
     "to_report",
 ]

@@ -8,7 +8,9 @@ thing Xenon exists to prevent.  These tests pin the split.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ from xenon.external import (
     Finding,
     audit,
     read_claude_code_claims,
+    redact_paths,
     render_audit,
     to_report,
 )
@@ -446,6 +449,216 @@ def test_the_audit_cli_writes_artifacts(tmp_path: Path) -> None:
         "unverified",
         "contradicted",
     }
+
+
+def _path_display_snapshot_result() -> ExternalAudit:
+    inside = "src/MixedCase.py"
+    outside = "/opt/xenon461-private/outside.py"
+    return ExternalAudit(
+        agent="claude-code",
+        workspace="/home/xenon461-demo/repo",
+        session="session",
+        claimed_changes=(
+            ClaimedChange(inside, PropositionKind.FILE_CHANGED, ("Edit",), 1),
+            ClaimedChange(
+                outside, PropositionKind.FILE_CHANGED, ("Edit",), 1, absolute=True
+            ),
+        ),
+        findings=(
+            Finding(inside, True, f"工作区确有改动（{inside}）"),
+            Finding(outside, False, "不在审计工作区内，无法核验", verifiable=False),
+        ),
+        dirty_paths=(inside,),
+        base="base123",
+        head="head123",
+    )
+
+
+@pytest.mark.parametrize("snapshot_suffix", ["md", "json"])
+def test_audit_cli_default_output_matches_upstream_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    snapshot_suffix: str,
+) -> None:
+    from xenon.main import cli
+
+    transcript = tmp_path / "session.jsonl"
+    transcript.touch()
+    snapshot_result = _path_display_snapshot_result()
+    monkeypatch.setattr("xenon.external.audit", lambda *args, **kwargs: snapshot_result)
+    argv = ["xenon", "audit-external", str(transcript), "--workspace", str(tmp_path)]
+    if snapshot_suffix == "json":
+        argv.append("--json")
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as exit_info:
+        cli()
+
+    snapshots = Path(__file__).parent / "fixtures" / "external-audit"
+    expected = (snapshots / f"default.{snapshot_suffix}").read_bytes().replace(b"\r\n", b"\n")
+    if snapshot_suffix == "md":
+        expected += b"\n"  # The CLI prints a newline after the Markdown body.
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.encode("utf-8") == expected
+
+
+@pytest.mark.parametrize("output_format", ["markdown", "json", "comment"])
+@pytest.mark.parametrize("redact", [False, True], ids=["default", "redact"])
+def test_audit_cli_path_display(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    output_format: str,
+    redact: bool,
+) -> None:
+    from xenon.main import cli
+
+    root = tmp_path.resolve()
+    home = root / "synthetic-home-461"
+    workspace = home / "repo"
+    workspace.mkdir(parents=True)
+    inside = "src/MixedCase.py"
+    missing = "docs/Missing.py"
+    home_file = str(home / "private.py")
+    outside_file = str(root / "synthetic-home-461-backup" / "outside.py")
+    declared = str(root / "other-repo")
+    paths = (str(workspace / inside), home_file, outside_file, missing)
+    events = [
+        _tool_use("Edit", {"file_path": path}, f"edit-{index}")
+        for index, path in enumerate(paths)
+    ]
+    events[0]["cwd"] = declared
+    events.append(_tool_use("Bash", {"command": "echo sample-command"}, "command-1"))
+    transcript = _write_transcript(root / "session.jsonl", events)
+    probe = FakeProbe(dirty=(inside,), base="base123")
+    monkeypatch.setattr("xenon.catalog.worktree.GitWorktreeProbe", lambda _: probe)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+
+    argv = ["xenon", "audit-external", str(transcript), "--workspace", str(workspace)]
+    if output_format == "json":
+        argv.append("--json")
+    elif output_format == "comment":
+        argv.extend(["--comment", "--out", str(root / "reports")])
+    if redact:
+        argv.append("--redact")
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as exit_info:
+        cli()
+    captured = capsys.readouterr()
+    assert exit_info.value.code == 0, captured.err.strip().splitlines()[-1:]
+    output = captured.out
+    if output_format == "comment":
+        output = (root / "reports" / "session.comment.md").read_text(encoding="utf-8")
+
+    def outside_label(path: str) -> str:
+        digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:8]
+        return f"‹outside:{digest}›"
+
+    shown_workspace = "~/repo" if redact else str(workspace)
+    shown_home = "~/private.py" if redact else home_file
+    shown_outside = outside_label(outside_file) if redact else outside_file
+    shown_declared = outside_label(declared) if redact else declared
+    assert shown_outside != shown_declared
+
+    if output_format == "json":
+        report = json.loads(output)
+        assert report["status"]["evidence_status"] == "partial"
+        assert report["tools"]["calls"] == 1
+        assert report["task"]["workspace"] == shown_workspace
+        assert report["replay"]["ledger"] == shown_workspace
+        assert report["limits"]["declared_workspace"] == shown_declared
+        assert {claim["target"]: claim["status"] for claim in report["claims"]} == {
+            inside: "bound",
+            missing: "out_of_scope",
+            shown_home: "out_of_scope",
+            shown_outside: "out_of_scope",
+        }
+        assert set(report["delivery"]["out_of_scope_paths"]) == {
+            missing,
+            shown_home,
+            shown_outside,
+        }
+        assert any(
+            shown_declared in note and shown_workspace in note
+            for note in report["notes"]
+        )
+        assert any(
+            claim["target"] == missing and shown_declared in claim["reason"]
+            for claim in report["claims"]
+        )
+    else:
+        for path in (inside, missing, shown_home, shown_outside, shown_workspace):
+            assert f"`{path}`" in output
+        assert output.count(shown_declared) >= 3
+        assert "改动 4 个文件 · 命令 1 条" in output
+
+    if redact:
+        assert "synthetic-home-461" not in output
+        assert "other-repo" not in output
+        assert "outside.py" not in output
+
+
+def test_redact_paths_handles_foreign_paths_and_home_boundaries(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    relative_paths = ("./src/MixedCase.py", r"local\KeepCase.py", "../other.py", "C:relative.py")
+    outside_paths = (
+        str(home / ".." / "other.py"),
+        r"C:\Users\audit-demo\private.py",
+        r"\\audit-server\share\private.py",
+    )
+    paths = (*relative_paths, str(home / "dir" / ".." / "kept.py"), *outside_paths)
+    result = ExternalAudit(agent="claude-code", workspace=str(home), dirty_paths=paths)
+
+    redacted = redact_paths(result, home=home)
+
+    assert redacted.workspace == "~"
+    expected_outside = tuple(
+        f"‹outside:{hashlib.sha256(path.encode('utf-8')).hexdigest()[:8]}›"
+        for path in outside_paths
+    )
+    assert redacted.dirty_paths == (
+        *relative_paths,
+        "~/kept.py",
+        *expected_outside,
+    )
+    assert result.workspace == str(home)
+    assert result.dirty_paths == paths
+
+
+def test_redact_paths_preserves_links_when_short_hashes_collide(tmp_path: Path) -> None:
+    # These pairs share the first eight SHA-256 digits within each pair.
+    bound = "/opt/xenon461-collision/item-29999.py"
+    outside = "/opt/xenon461-collision/item-56975.py"
+    named = "/opt/xenon461-collision/unclaimed-2214.py"
+    silent = "/opt/xenon461-collision/unclaimed-87981.py"
+    result = ExternalAudit(
+        agent="claude-code",
+        workspace=str(tmp_path),
+        claimed_changes=tuple(
+            ClaimedChange(path, PropositionKind.FILE_CHANGED, ("Edit",), 1)
+            for path in (bound, outside)
+        ),
+        findings=(
+            Finding(bound, True, f"工作区确有改动（{bound}）"),
+            Finding(outside, False, "不在审计工作区内，无法核验", verifiable=False),
+        ),
+        dirty_paths=(bound, named, silent),
+        unclaimed_paths=(named, silent),
+        unclaimed_named_in_commands=(named,),
+        unclaimed_silent=(silent,),
+    )
+    source = to_report(result)
+
+    redacted = redact_paths(result, home=tmp_path)
+    report = to_report(redacted)
+
+    assert [claim["target"] for claim in report["claims"]] == ["‹outside:e6f8787f›"] * 2
+    assert [claim["status"] for claim in report["claims"]] == ["bound", "out_of_scope"]
+    assert report["claims"][0]["reason"] == "工作区确有改动（‹outside:e6f8787f›）"
+    assert [gap["target"] for gap in report["gaps"]] == ["‹outside:21061211›"] * 2
+    assert [gap["reason"] for gap in report["gaps"]] == [gap["reason"] for gap in source["gaps"]]
+    assert report["status"] == source["status"]
+    assert to_report(result) == source
 
 
 def test_the_audit_cli_strict_fails_only_on_a_contradiction(

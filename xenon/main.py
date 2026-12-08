@@ -330,6 +330,11 @@ def cli() -> None:
         "(default: newest commit at or before its first event)",
     )
     parser.add_argument(
+        "--redact",
+        action="store_true",
+        help="audit-external: redact absolute paths in the report",
+    )
+    parser.add_argument(
         "--session",
         default=None,
         help="record/closure: harness session id (the trace ledger's name)",
@@ -618,7 +623,7 @@ def cli() -> None:
         if not target:
             console.print(
                 "[red]用法: xenon audit-external <transcript.jsonl> "
-                "[--workspace DIR] [--json][/red]"
+                "[--workspace DIR] [--json] [--redact][/red]"
             )
             sys.exit(2)
         raise SystemExit(_cmd_audit_external(str(target), args))
@@ -856,7 +861,7 @@ def _cmd_audit_external(target: str, args: argparse.Namespace) -> int:
 
     import json as _json
 
-    from xenon.external import audit, render_audit, to_report
+    from xenon.external import audit, redact_paths, render_audit, to_report
 
     transcript = Path(target).expanduser()
     if not transcript.is_file():
@@ -873,6 +878,8 @@ def _cmd_audit_external(target: str, args: argparse.Namespace) -> int:
         base=getattr(args, "base", None) or None,
         agent=getattr(args, "agent", None) or "",
     )
+    if getattr(args, "redact", False):
+        result = redact_paths(result, home=Path.home())
     report = to_report(result)
 
     if getattr(args, "json", False):

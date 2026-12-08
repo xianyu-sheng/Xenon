@@ -1,0 +1,94 @@
+{
+  "answer": "",
+  "claims": [
+    {
+      "fact_ids": [],
+      "id": "claim-1",
+      "kind": "file_changed",
+      "reason": "工作区确有改动（src/MixedCase.py）",
+      "status": "bound",
+      "target": "src/MixedCase.py"
+    },
+    {
+      "fact_ids": [],
+      "id": "claim-2",
+      "kind": "file_changed",
+      "reason": "不在审计工作区内，无法核验",
+      "status": "out_of_scope",
+      "target": "/opt/xenon461-private/outside.py"
+    }
+  ],
+  "contradictions": [],
+  "delivery": {
+    "hash_mismatches": [],
+    "out_of_scope_paths": [
+      "/opt/xenon461-private/outside.py"
+    ],
+    "receipt_paths": [
+      "src/MixedCase.py"
+    ],
+    "unverified_paths": [],
+    "verified_paths": [
+      "src/MixedCase.py"
+    ]
+  },
+  "gaps": [],
+  "integrity": {
+    "events": 0,
+    "last_hash": "",
+    "last_seq": 0,
+    "reason": "",
+    "valid": true
+  },
+  "limits": {
+    "declared_workspace": null,
+    "note": "外部 agent 的日志只提供声明；事实来自 Xenon 自己观测的工作区。「工作区确有改动」证明改动落到了磁盘，不证明改动是否正确。",
+    "workspace_mismatch": false
+  },
+  "notes": [],
+  "out_of_scope": [
+    {
+      "claim": {
+        "fact_ids": [],
+        "id": "claim-2",
+        "kind": "file_changed",
+        "reason": "不在审计工作区内，无法核验",
+        "status": "out_of_scope",
+        "target": "/opt/xenon461-private/outside.py"
+      },
+      "detail": "不在审计工作区内，无法核验",
+      "kind": "claim_out_of_scope"
+    }
+  ],
+  "replay": {
+    "command": "xenon audit-external session --base base123",
+    "ledger": "/home/xenon461-demo/repo"
+  },
+  "schema": "xenon.external_audit/v0",
+  "status": {
+    "accepted": true,
+    "answer_verified": false,
+    "commit": "head123",
+    "delivered": true,
+    "evidence_status": "partial",
+    "phase": "audited"
+  },
+  "task": {
+    "constraints": [],
+    "id": "session",
+    "mode": "external",
+    "model": "",
+    "objective": "",
+    "obligations": [],
+    "workspace": "/home/xenon461-demo/repo"
+  },
+  "tools": {
+    "by_tool": {
+      "Bash": 0
+    },
+    "calls": 0,
+    "failures": 0,
+    "tests": []
+  },
+  "verdicts": []
+}
