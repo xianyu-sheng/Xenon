@@ -29,6 +29,17 @@
 的延迟授权——由执行步骤的 actor 再补）与「显式空负载 + 变更承诺」（幽灵义务，
 会留下永久的 no-changed-file 缺口，见 #520 阻塞降级）。
 
+### fix(audit)：Codex 只读沙箱拒绝的补丁不再被算作「变更声明」
+
+issue #520 的复现日志里，`apply_patch` 被只读沙箱拒绝（`patch rejected: writing is
+blocked by read-only sandbox; ...`）时，外部审计仍把补丁内的路径当作 claimed change，
+凭空制造「声明了却没落地」的矛盾。`_CODEX_PATCH_FAILURE` 现把 `patch rejected:` /
+`blocked by read-only sandbox` / `rejected by user approval settings` /
+`writes are blocked` 纳入**锚定**匹配（`re.match`，只在输出起始处判定）：只读拒绝
+与审批超时（既有 `_CODEX_NOT_EXECUTED`）都归零声明，而成功输出里仅「引用」这些
+字样的仍保留为声明。回归测试 `tests/test_issue_520_codex_patch_outcome.py` 覆盖
+custom / function 两种结果形状 + 成功补丁反例。
+
 ### fix(coordination)：编辑反馈链 + 错误分类 + 债务理由三处「协调」缝补
 
 - **apply_patch 编辑反馈链**：core 主编辑路径 `apply_patch`→`_batch_edit` 与

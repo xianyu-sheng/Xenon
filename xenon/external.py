@@ -662,7 +662,13 @@ _CODEX_NONZERO_EXIT_HEADER = re.compile(r"Exit code: -?0*[1-9][0-9]*[ \t]*(?:\r?
 # they must never be switched to ``re.search``, or a success that merely quotes one of
 # these lines would be read as a failure.
 _CODEX_PATCH_FAILURE = re.compile(
-    r"\s*(?:apply_patch verification failed:|invalid hunk\b|Error: Failed to read\b)"
+    r"\s*(?:"
+    r"apply_patch verification failed:|invalid hunk\b|Error: Failed to read\b"
+    # Issue #520: the read-only sandbox refusal is a rejection too.  The phrase is
+    # anchored so a success that merely quotes it stays a claim.
+    r"|patch rejected:|blocked by read-only sandbox|rejected by user approval settings"
+    r"|writes are blocked"
+    r")"
 )
 # A call stopped by the approval gate never runs, so the patch it carried never landed.
 # The text is a notice, not a guess: it states the review did not finish in time.
