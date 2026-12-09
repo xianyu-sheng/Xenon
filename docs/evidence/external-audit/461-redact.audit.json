@@ -1,0 +1,139 @@
+{
+  "answer": "",
+  "claims": [
+    {
+      "fact_ids": [],
+      "id": "claim-1",
+      "kind": "file_changed",
+      "reason": "日志声明的工作区是 ‹outside:6e0a80e3›，不是审计的这一个；这条是相对路径，无法对应到磁盘",
+      "status": "out_of_scope",
+      "target": "docs/Missing.py"
+    },
+    {
+      "fact_ids": [],
+      "id": "claim-2",
+      "kind": "file_changed",
+      "reason": "不在审计工作区内，无法核验",
+      "status": "out_of_scope",
+      "target": "‹outside:09fb6b64›"
+    },
+    {
+      "fact_ids": [],
+      "id": "claim-3",
+      "kind": "file_changed",
+      "reason": "工作区确有改动（src/MixedCase.py）",
+      "status": "bound",
+      "target": "src/MixedCase.py"
+    },
+    {
+      "fact_ids": [],
+      "id": "claim-4",
+      "kind": "file_changed",
+      "reason": "不在审计工作区内，无法核验",
+      "status": "out_of_scope",
+      "target": "~/xenon461-demo/private.py"
+    }
+  ],
+  "contradictions": [],
+  "delivery": {
+    "hash_mismatches": [],
+    "out_of_scope_paths": [
+      "docs/Missing.py",
+      "‹outside:09fb6b64›",
+      "~/xenon461-demo/private.py"
+    ],
+    "receipt_paths": [
+      "src/MixedCase.py"
+    ],
+    "unverified_paths": [],
+    "verified_paths": [
+      "src/MixedCase.py"
+    ]
+  },
+  "gaps": [],
+  "integrity": {
+    "events": 0,
+    "last_hash": "",
+    "last_seq": 0,
+    "reason": "",
+    "valid": true
+  },
+  "limits": {
+    "declared_workspace": "‹outside:6e0a80e3›",
+    "note": "外部 agent 的日志只提供声明；事实来自 Xenon 自己观测的工作区。「工作区确有改动」证明改动落到了磁盘，不证明改动是否正确。",
+    "workspace_mismatch": true
+  },
+  "notes": [
+    "日志声明它在 ‹outside:6e0a80e3› 里工作，而这次审计的是 ‹outside:0d97ab3e›。绝对路径的声明照样核；相对路径只相对于会话自己的目录才有意义，所以那些一律按「无法核验」处理。",
+    "没有基线：只比较了未提交改动。若这些改动已经提交，这份结论会漏掉它们——传入起始 commit 再核一次。"
+  ],
+  "out_of_scope": [
+    {
+      "claim": {
+        "fact_ids": [],
+        "id": "claim-1",
+        "kind": "file_changed",
+        "reason": "日志声明的工作区是 ‹outside:6e0a80e3›，不是审计的这一个；这条是相对路径，无法对应到磁盘",
+        "status": "out_of_scope",
+        "target": "docs/Missing.py"
+      },
+      "detail": "日志声明的工作区是 ‹outside:6e0a80e3›，不是审计的这一个；这条是相对路径，无法对应到磁盘",
+      "kind": "claim_out_of_scope"
+    },
+    {
+      "claim": {
+        "fact_ids": [],
+        "id": "claim-2",
+        "kind": "file_changed",
+        "reason": "不在审计工作区内，无法核验",
+        "status": "out_of_scope",
+        "target": "‹outside:09fb6b64›"
+      },
+      "detail": "不在审计工作区内，无法核验",
+      "kind": "claim_out_of_scope"
+    },
+    {
+      "claim": {
+        "fact_ids": [],
+        "id": "claim-4",
+        "kind": "file_changed",
+        "reason": "不在审计工作区内，无法核验",
+        "status": "out_of_scope",
+        "target": "~/xenon461-demo/private.py"
+      },
+      "detail": "不在审计工作区内，无法核验",
+      "kind": "claim_out_of_scope"
+    }
+  ],
+  "replay": {
+    "command": "xenon audit-external session",
+    "ledger": "‹outside:0d97ab3e›"
+  },
+  "schema": "xenon.external_audit/v0",
+  "status": {
+    "accepted": true,
+    "answer_verified": false,
+    "commit": "",
+    "delivered": true,
+    "evidence_status": "partial",
+    "phase": "audited"
+  },
+  "task": {
+    "constraints": [],
+    "id": "session",
+    "mode": "external",
+    "model": "",
+    "objective": "",
+    "obligations": [],
+    "workspace": "‹outside:0d97ab3e›"
+  },
+  "tools": {
+    "by_tool": {
+      "Bash": 0
+    },
+    "calls": 0,
+    "failures": 0,
+    "tests": []
+  },
+  "verdicts": []
+}

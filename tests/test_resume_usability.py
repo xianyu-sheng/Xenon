@@ -39,6 +39,11 @@ def test_cli_resume_positional_list_prints_and_exits(monkeypatch):
     assert captured == {"list": True}
 
 
+def test_cli_resume_short_prefix_still_lists_and_restores_sessions(monkeypatch):
+    assert _run_cli(["--re", "list"], monkeypatch) == {"list": True}
+    assert _run_cli(["--re", "3"], monkeypatch)["args"].resume == "3"
+
+
 def test_flat_credentials_derive_builtin_models(tmp_path, monkeypatch):
     """credentials.yaml 只写 ``deepseek: sk-...``（无 providers 段）→ 仍派生模型。"""
 

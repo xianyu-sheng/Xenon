@@ -23,13 +23,18 @@ file being dirty proves an edit reached disk, never that the edit was right.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import ntpath
 import os
+import posixpath
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass, field, replace
+from enum import IntEnum
+from functools import cache
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Iterator, Mapping, Protocol, Sequence
 
 from xenon.kernel.contracts import PropositionKind
@@ -46,6 +51,26 @@ _CREATE_TOOLS = frozenset({"Write", "NotebookEdit"})
 
 _EDIT_KEYS = ("file_path", "path", "notebook_path")
 
+# Keep the path arguments explicit so redaction can reformat the same messages.
+_WORKSPACE_MISMATCH_NOTE = (
+    "日志声明它在 {} 里工作，而这次审计的是 {}。"
+    "绝对路径的声明照样核；相对路径只相对于会话自己的目录才有意义，"
+    "所以那些一律按「无法核验」处理。"
+)
+_RELATIVE_MISMATCH_PREFIX = "日志声明的工作区是 {}，不是审计的这一个；"
+_ALL_RELATIVE_MISMATCH = _RELATIVE_MISMATCH_PREFIX + "相对路径只相对于会话自己的目录才有意义"
+_RELATIVE_MISMATCH = _RELATIVE_MISMATCH_PREFIX + "这条是相对路径，无法对应到磁盘"
+_CHANGED_PATH_DETAIL = "工作区确有改动（{}）"
+
+
+class _ClaimPathScope(IntEnum):
+    """Evidence in the original spelling that a claim is workspace-relative."""
+
+    UNKNOWN = 0
+    POSSIBLY_POSIX_RELATIVE = 1
+    LOCAL_POSIX_CANDIDATE = 2
+    WORKSPACE_RELATIVE = 3
+
 
 @dataclass(frozen=True, slots=True)
 class ClaimedChange:
@@ -59,6 +84,9 @@ class ClaimedChange:
     #: that location no matter which directory the session ran in — a relative
     #: path is only meaningful beside the session's own `cwd`.
     absolute: bool = False
+    _path_scope: _ClaimPathScope = field(
+        default=_ClaimPathScope.UNKNOWN, repr=False, compare=False, kw_only=True
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +120,16 @@ class Finding:
     #: tidies up after itself (observed: 10 of 10 "contradictions" in one real
     #: audit were exactly that).
     removed: bool = False
+    _worktree_change_path: str | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ReportPathLinks:
+    claim_findings: tuple[int | None, ...]
+    gaps_named_in_commands: tuple[bool, ...]
+    claim_reasons: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -122,6 +160,8 @@ class ExternalAudit:
     #: mis-detected format — one level up.
     declared_workspace: str = ""
     notes: list[str] = field(default_factory=list)
+    _path_links: _ReportPathLinks | None = field(default=None, repr=False, compare=False)
+    _worktree_paths_are_relative: bool = field(default=False, repr=False, compare=False)
 
     @property
     def verified_paths(self) -> tuple[str, ...]:
@@ -329,10 +369,17 @@ def _iter_records(path: Path) -> Iterator[Mapping[str, Any]]:
             yield record
 
 
+def _recorded_cwd(record: Mapping[str, Any]) -> str | None:
+    if "cwd" not in record:
+        return None
+    cwd = record["cwd"]
+    return cwd.strip() if isinstance(cwd, str) else ""
+
+
 def _claude_tool_blocks(
     path: Path, role: str, block_type: str
-) -> Iterator[Mapping[str, Any]]:
-    """Select a block kind from the Claude Code event role that emits it."""
+) -> Iterator[tuple[Mapping[str, Any], str | None]]:
+    """Select blocks and their working directories from Claude Code events."""
     for event in _iter_records(path):
         if event.get("type") != role:
             continue
@@ -340,12 +387,13 @@ def _claude_tool_blocks(
         content = message.get("content") if isinstance(message, Mapping) else None
         if not isinstance(content, list):
             continue
+        cwd = _recorded_cwd(event)
         for block in content:
             if isinstance(block, Mapping) and block.get("type") == block_type:
-                yield block
+                yield block, cwd
 
 
-def _iter_tool_uses(path: Path) -> Iterable[Mapping[str, Any]]:
+def _iter_tool_uses(path: Path) -> Iterable[tuple[Mapping[str, Any], str | None]]:
     """Yield assistant tool calls from a Claude Code transcript."""
     return _claude_tool_blocks(path, "assistant", "tool_use")
 
@@ -380,10 +428,17 @@ class ClaimBuilder:
         self._workspace = workspace.resolve()
         self._changes: dict[str, dict[str, Any]] = {}
         self._commands: list[ClaimedCommand] = []
+        self._cwd_scopes: dict[str, _ClaimPathScope] = {}
         self.dropped_failed = 0
 
     def change(
-        self, path: str, *, created: bool, tool: str, failed: bool = False
+        self,
+        path: str,
+        *,
+        created: bool,
+        tool: str,
+        failed: bool = False,
+        cwd: str | None = None,
     ) -> None:
         if failed:
             self.dropped_failed += 1
@@ -393,10 +448,17 @@ class ClaimBuilder:
             return
         relative = _relative_to(raw, self._workspace)
         anchored = _is_absolute(raw)
+        if relative != raw and Path(raw).is_absolute():
+            scope = _ClaimPathScope.WORKSPACE_RELATIVE
+        elif not raw.startswith("/") and "\\" not in raw:
+            scope = self._scope_for_cwd(cwd)
+        else:
+            scope = _ClaimPathScope.UNKNOWN
         entry = self._changes.get(_normalized(relative))
         if entry is None:
             entry = {
                 "path": relative,
+                "path_scope": scope,
                 "absolute": anchored,
                 "kind": (
                     PropositionKind.FILE_CREATED
@@ -410,8 +472,21 @@ class ClaimBuilder:
         entry["tools"].add(tool)
         entry["calls"] += 1
         entry["absolute"] = entry.get("absolute", False) or anchored
+        # A weaker source can share the normalized key with a mapped path.
+        entry["path_scope"] = min(entry["path_scope"], scope)
         if not created:
             entry["kind"] = PropositionKind.FILE_CHANGED
+
+    def _scope_for_cwd(self, cwd: str | None) -> _ClaimPathScope:
+        if cwd is None:
+            return _ClaimPathScope.POSSIBLY_POSIX_RELATIVE
+        if cwd not in self._cwd_scopes:
+            self._cwd_scopes[cwd] = (
+                _ClaimPathScope.LOCAL_POSIX_CANDIDATE
+                if _is_posix_cwd(cwd) and _same_dir(cwd, self._workspace)
+                else _ClaimPathScope.UNKNOWN
+            )
+        return self._cwd_scopes[cwd]
 
     def command(self, command: str, *, tool: str, failed: bool = False) -> None:
         if failed:
@@ -429,6 +504,7 @@ class ClaimBuilder:
                 tools=tuple(sorted(entry["tools"])),
                 calls=entry["calls"],
                 absolute=entry.get("absolute", False),
+                _path_scope=entry["path_scope"],
             )
             for entry in sorted(
                 self._changes.values(), key=lambda item: _normalized(item["path"])
@@ -442,6 +518,7 @@ def claims_from_invocations(
     *,
     workspace: Path,
     semantics: ToolSemantics,
+    cwd: str | None = None,
 ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
     """Turn ``(tool, arguments, failed)`` triples into claims.
 
@@ -462,6 +539,7 @@ def claims_from_invocations(
                     created=tool in semantics.create_tools,
                     tool=tool,
                     failed=failed,
+                    cwd=cwd,
                 )
             continue
         key = semantics.command_tools.get(tool)
@@ -479,13 +557,13 @@ def read_claude_code_claims(
 
     failed_ids = {
         call_id
-        for result in _claude_tool_blocks(transcript, "user", "tool_result")
+        for result, _ in _claude_tool_blocks(transcript, "user", "tool_result")
         if result.get("is_error") is True
         and isinstance(call_id := result.get("tool_use_id"), str)
         and call_id.strip()
     }
     builder = ClaimBuilder(workspace)
-    for block in _iter_tool_uses(transcript):
+    for block, cwd in _iter_tool_uses(transcript):
         name = str(block.get("name") or "")
         payload = block.get("input")
         if not isinstance(payload, Mapping):
@@ -501,6 +579,7 @@ def read_claude_code_claims(
                     created=name in _CREATE_TOOLS,
                     tool=name,
                     failed=isinstance(call_id, str) and call_id in failed_ids,
+                    cwd=cwd,
                 )
             continue
         if name == "Bash":
@@ -530,7 +609,7 @@ class ClaimAdapter(Protocol):
 
 
 def _codex_records(transcript: Path) -> Iterator[tuple[str, Mapping[str, Any]]]:
-    """Yield the envelope type and payload for Codex responses and events.
+    """Yield envelope types and payloads for Codex claims, results and context.
 
     Only ``response_item`` records declare calls. A ``patch_apply_end`` event
     can supply the outcome for a declared call. Skip incomplete final records
@@ -550,7 +629,10 @@ def _codex_records(transcript: Path) -> Iterator[tuple[str, Mapping[str, Any]]]:
                 continue
             envelope = event.get("type")
             payload = event.get("payload")
-            if envelope in ("response_item", "event_msg") and isinstance(payload, Mapping):
+            if (
+                envelope in ("response_item", "event_msg", "session_meta", "turn_context")
+                and isinstance(payload, Mapping)
+            ):
                 yield envelope, payload
 
 
@@ -693,12 +775,18 @@ def read_codex_claims(
     failed_ids = {
         call_id
         for envelope, result in _codex_records(transcript)
-        if isinstance(call_id := result.get("call_id"), str)
+        if envelope in ("response_item", "event_msg")
+        and isinstance(call_id := result.get("call_id"), str)
         and call_id.strip()
         and _codex_result_failed(envelope, result)
     }
     builder = ClaimBuilder(workspace)
+    cwd = None
     for envelope, payload in _codex_records(transcript):
+        if envelope in ("session_meta", "turn_context"):
+            recorded_cwd = _recorded_cwd(payload)
+            if recorded_cwd is not None:
+                cwd = recorded_cwd
         if envelope != "response_item":
             continue
         kind = str(payload.get("type") or "")
@@ -709,7 +797,7 @@ def read_codex_claims(
             failed = isinstance(call_id, str) and call_id in failed_ids
             for raw, verb in _patch_paths(_patch_text(payload)):
                 builder.change(
-                    raw, created=verb == "add", tool="apply_patch", failed=failed
+                    raw, created=verb == "add", tool="apply_patch", failed=failed, cwd=cwd
                 )
             continue
 
@@ -854,6 +942,10 @@ def read_deepseek_harness_claims(
     """
 
     records = list(_iter_records(transcript))
+    cwd = next(
+        (_recorded_cwd(record) for record in records if record.get("type") == "session"),
+        None,
+    )
     failed = _deepseek_failed_calls(records)
     invocations: list[tuple[str, Mapping[str, Any], bool]] = []
     for record in records:
@@ -873,7 +965,7 @@ def read_deepseek_harness_claims(
             arguments = {}
         invocations.append((name, arguments, str(data.get("callId") or "") in failed))
     return claims_from_invocations(
-        invocations, workspace=workspace, semantics=_DEEPSEEK_SEMANTICS
+        invocations, workspace=workspace, semantics=_DEEPSEEK_SEMANTICS, cwd=cwd
     )
 
 
@@ -1076,6 +1168,7 @@ def audit(
     probe: Any | None = None,
     base: str | None = None,
     agent: str = "",
+    confirm_path_scope: bool = False,
 ) -> ExternalAudit:
     """Compare what the transcript claims against what the worktree shows.
 
@@ -1087,6 +1180,9 @@ def audit(
 
     ``probe`` is any object with the :class:`GitWorktreeProbe` shape.  It is
     injected so the kernel-side code stays VCS-agnostic and tests need no git.
+
+    ``confirm_path_scope`` gathers repository name evidence for ambiguous
+    paths before producing a redacted display copy.
 
     ``agent`` names an adapter explicitly; otherwise the transcript format
     decides.  A log in a format no adapter recognises yields no claims at all
@@ -1118,6 +1214,7 @@ def audit(
         unrecognised=adapter is None,
         blind_calls=sum(blind.values()),
         declared_workspace=declared,
+        confirm_path_scope=confirm_path_scope,
     )
     if adapter is None:
         result.notes.append(
@@ -1194,6 +1291,31 @@ def _same_dir(declared: str, workspace: Path) -> bool:
     return left == right
 
 
+def _is_posix_cwd(cwd: str) -> bool:
+    return os.name == "posix" and PurePosixPath(cwd).anchor == "/"
+
+
+def _confirm_relative_claim_paths(
+    claims: tuple[ClaimedChange, ...], probe: Any, *, base: str
+) -> tuple[ClaimedChange, ...]:
+    candidates = {
+        claim.path
+        for claim in claims
+        if claim._path_scope == _ClaimPathScope.LOCAL_POSIX_CANDIDATE
+        and _WIN_ABSOLUTE.match(claim.path)
+    }
+    read_known_paths = getattr(probe, "known_paths", None)
+    if not candidates or not callable(read_known_paths):
+        return claims
+    confirmed = read_known_paths(candidates, base=base)
+    return tuple(
+        replace(claim, _path_scope=_ClaimPathScope.WORKSPACE_RELATIVE)
+        if claim._path_scope == _ClaimPathScope.LOCAL_POSIX_CANDIDATE and claim.path in confirmed
+        else claim
+        for claim in claims
+    )
+
+
 def compare_claims(
     claims: Sequence[ClaimedChange],
     *,
@@ -1207,6 +1329,7 @@ def compare_claims(
     unrecognised: bool = False,
     blind_calls: int = 0,
     declared_workspace: str = "",
+    confirm_path_scope: bool = False,
 ) -> ExternalAudit:
     """Compare claims against the worktree — the one implementation of it.
 
@@ -1217,6 +1340,15 @@ def compare_claims(
     """
 
     workspace = workspace.resolve()
+    # Use the transcript's own directory to interpret ambiguous POSIX names.
+    mismatch = bool(declared_workspace) and not _same_dir(declared_workspace, workspace)
+    if not mismatch and _is_posix_cwd(declared_workspace):
+        claims = tuple(
+            replace(claim, _path_scope=_ClaimPathScope.LOCAL_POSIX_CANDIDATE)
+            if claim._path_scope == _ClaimPathScope.POSSIBLY_POSIX_RELATIVE
+            else claim
+            for claim in claims
+        )
     result = ExternalAudit(
         agent=agent,
         workspace=str(workspace),
@@ -1227,13 +1359,10 @@ def compare_claims(
     # The transcript names the directory it ran in.  When that is not the
     # directory we are about to probe, a *relative* claim in it points at
     # another tree — but an absolute one still points where it says.
-    mismatch = bool(declared_workspace) and not _same_dir(declared_workspace, workspace)
     if mismatch:
         result.declared_workspace = declared_workspace
         result.notes.append(
-            f"日志声明它在 {declared_workspace} 里工作，而这次审计的是 {workspace}。"
-            "绝对路径的声明照样核；相对路径只相对于会话自己的目录才有意义，"
-            "所以那些一律按「无法核验」处理。"
+            _WORKSPACE_MISMATCH_NOTE.format(declared_workspace, workspace)
         )
 
     if probe is None:
@@ -1250,6 +1379,10 @@ def compare_claims(
         result.notes.append(
             "没有基线：只比较了未提交改动。若这些改动已经提交，这份结论会漏掉它们——"
             "传入起始 commit 再核一次。"
+        )
+    if confirm_path_scope:
+        result.claimed_changes = _confirm_relative_claim_paths(
+            result.claimed_changes, probe, base=result.base
         )
     # Did the comparison cover everything the caller might have done, or only
     # what is still uncommitted?  "Not in the set I looked at" is a weaker
@@ -1276,6 +1409,8 @@ def compare_claims(
     changed = tuple(getattr(changed, "dirty_paths", changed))
     dirty = {_normalized(path): path for path in changed}
     result.dirty_paths = tuple(changed)
+    # Git status and diff report paths within the repository.
+    result._worktree_paths_are_relative = True
     result.head = _head_of(probe)
     if unrecognised:
         # The worktree facts are real, but nothing can be compared against
@@ -1292,10 +1427,7 @@ def compare_claims(
             Finding(
                 path=item.path,
                 verified=False,
-                detail=(
-                    f"日志声明的工作区是 {declared_workspace}，不是审计的这一个；"
-                    "相对路径只相对于会话自己的目录才有意义"
-                ),
+                detail=_ALL_RELATIVE_MISMATCH.format(declared_workspace),
                 verifiable=False,
             )
             for item in claims
@@ -1323,7 +1455,8 @@ def compare_claims(
                 Finding(
                     path=claim.path,
                     verified=True,
-                    detail=f"工作区确有改动（{dirty[key]}）",
+                    detail=_CHANGED_PATH_DETAIL.format(dirty[key]),
+                    _worktree_change_path=dirty[key],
                 )
             )
         elif mismatch and not claim.absolute:
@@ -1331,10 +1464,7 @@ def compare_claims(
                 Finding(
                     path=claim.path,
                     verified=False,
-                    detail=(
-                        f"日志声明的工作区是 {declared_workspace}，不是审计的这一个；"
-                        "这条是相对路径，无法对应到磁盘"
-                    ),
+                    detail=_RELATIVE_MISMATCH.format(declared_workspace),
                     verifiable=False,
                 )
             )
@@ -1431,17 +1561,135 @@ def _split_by_command(
     return tuple(named), tuple(silent)
 
 
+def _report_path_links(result: ExternalAudit) -> _ReportPathLinks:
+    if result._path_links is not None:
+        return result._path_links
+    first_finding: dict[str, int] = {}
+    for index, finding in enumerate(result.findings):
+        first_finding.setdefault(_normalized(finding.path), index)
+    named = set(result.unclaimed_named_in_commands)
+    return _ReportPathLinks(
+        claim_findings=tuple(
+            first_finding.get(_normalized(claim.path)) for claim in result.claimed_changes
+        ),
+        gaps_named_in_commands=tuple(path in named for path in result.unclaimed_paths),
+    )
+
+
+def redact_paths(
+    result: ExternalAudit, *, home: Path, resolved_home: Path | None = None
+) -> ExternalAudit:
+    """Make a display copy with absolute paths folded or hashed."""
+    links = _report_path_links(result)
+    if links.claim_reasons is not None:
+        return replace(result, notes=list(result.notes))
+
+    home_roots = (str(home),)
+    if resolved_home is not None and resolved_home != home:
+        home_roots += (str(resolved_home),)
+
+    @cache
+    def display(path: str) -> str:
+        # The session may have been recorded on an OS different from this one.
+        candidate: PurePath
+        if PureWindowsPath(path).is_absolute():
+            candidate = PureWindowsPath(ntpath.normpath(path))
+        else:
+            candidate = PurePosixPath(posixpath.normpath(path))
+            if not candidate.is_absolute():
+                return path
+        for home_root in home_roots:
+            try:
+                relative = candidate.relative_to(home_root)
+            except ValueError:
+                continue
+            return f"~/{relative.as_posix()}" if relative.parts else "~"
+        digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:8]
+        return f"‹outside:{digest}›"
+
+    def display_worktree_path(path: str) -> str:
+        if result._worktree_paths_are_relative and not Path(path).is_absolute():
+            return path
+        return display(path)
+
+    claims: list[ClaimedChange] = []
+    relative_findings: dict[int, bool] = {}
+    for claim, finding_index in zip(result.claimed_changes, links.claim_findings, strict=True):
+        relative = claim._path_scope == _ClaimPathScope.WORKSPACE_RELATIVE
+        claims.append(replace(claim, path=claim.path if relative else display(claim.path)))
+        if finding_index is not None:
+            # A finding follows its claim's scope for the same path spelling.
+            relative_findings[finding_index] = (
+                relative_findings.get(finding_index, True)
+                and relative
+                and result.findings[finding_index].path == claim.path
+            )
+
+    workspace = display(result.workspace)
+    declared = display(result.declared_workspace)
+    source_note = _WORKSPACE_MISMATCH_NOTE.format(
+        result.declared_workspace, result.workspace
+    )
+    shown_note = _WORKSPACE_MISMATCH_NOTE.format(declared, workspace)
+    detail_replacements = {
+        template.format(result.declared_workspace): template.format(declared)
+        for template in (_ALL_RELATIVE_MISMATCH, _RELATIVE_MISMATCH)
+    }
+    # Also recognise the original detail in audit results created by callers.
+    worktree_change_details = {
+        _CHANGED_PATH_DETAIL.format(path): path for path in result.dirty_paths
+    }
+
+    def display_detail(finding: Finding, source: str, target: str) -> str:
+        observed = finding._worktree_change_path
+        if observed is None and finding.verified:
+            observed = worktree_change_details.get(finding.detail)
+        if observed is not None:
+            # Masked targets keep their label in the reason.
+            path = display_worktree_path(observed) if source == target else target
+            return _CHANGED_PATH_DETAIL.format(path)
+        return detail_replacements.get(finding.detail, finding.detail)
+
+    claim_reasons = tuple(
+        display_detail(result.findings[index], source.path, claim.path) if index is not None else ""
+        for source, claim, index in zip(
+            result.claimed_changes, claims, links.claim_findings, strict=True
+        )
+    )
+    findings = []
+    for index, finding in enumerate(result.findings):
+        path = finding.path if relative_findings.get(index) else display(finding.path)
+        findings.append(
+            replace(
+                finding,
+                path=path,
+                detail=display_detail(finding, finding.path, path),
+                _worktree_change_path=None,
+            )
+        )
+
+    return replace(
+        result,
+        workspace=workspace,
+        declared_workspace=declared,
+        claimed_changes=tuple(claims),
+        findings=tuple(findings),
+        dirty_paths=tuple(map(display_worktree_path, result.dirty_paths)),
+        unclaimed_paths=tuple(map(display_worktree_path, result.unclaimed_paths)),
+        unclaimed_named_in_commands=tuple(
+            map(display_worktree_path, result.unclaimed_named_in_commands)
+        ),
+        unclaimed_silent=tuple(map(display_worktree_path, result.unclaimed_silent)),
+        notes=[shown_note if note == source_note else note for note in result.notes],
+        # Keep decisions linked to the original paths even if two labels collide.
+        _path_links=replace(links, claim_reasons=claim_reasons),
+    )
+
+
 def to_report(result: ExternalAudit) -> dict[str, Any]:
     """Shape an audit like ``xenon.report`` so the same renderers can print it."""
 
-    def _finding_for(path: str) -> Finding | None:
-        key = _normalized(path)
-        return next(
-            (item for item in result.findings if _normalized(item.path) == key), None
-        )
-
-    def _status_of(path: str) -> str:
-        finding = _finding_for(path)
+    def _status_of(finding: Finding | None) -> str:
         if finding is None:
             return "unresolved"
         if finding.verified:
@@ -1449,19 +1697,26 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
         # "I could not check" is not "the workspace says otherwise".
         return "out_of_scope" if not finding.verifiable else "contradicted"
 
-    claims = [
-        {
-            "id": f"claim-{index}",
-            "kind": item.kind.value,
-            "target": item.path,
-            "status": _status_of(item.path),
-            "reason": (
-                finding.detail if (finding := _finding_for(item.path)) is not None else ""
-            ),
-            "fact_ids": [],
-        }
-        for index, item in enumerate(result.claimed_changes, start=1)
-    ]
+    links = _report_path_links(result)
+    reasons = links.claim_reasons or (
+        result.findings[index].detail if index is not None else ""
+        for index in links.claim_findings
+    )
+    claims = []
+    for index, (item, finding_index, reason) in enumerate(
+        zip(result.claimed_changes, links.claim_findings, reasons, strict=True), start=1
+    ):
+        finding = result.findings[finding_index] if finding_index is not None else None
+        claims.append(
+            {
+                "id": f"claim-{index}",
+                "kind": item.kind.value,
+                "target": item.path,
+                "status": _status_of(finding),
+                "reason": reason,
+                "fact_ids": [],
+            }
+        )
     contradictions = [
         {
             "kind": "claim_not_bound",
@@ -1517,12 +1772,15 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
                 "target": path,
                 "reason": (
                     "工作区有改动；日志的命令提到过这个路径，可能是命令写的（未核实）"
-                    if path in result.unclaimed_named_in_commands
+                    if named
                     else "工作区有改动，但日志没有对应声明"
                 ),
                 "attempts": 0,
             }
-            for index, path in enumerate(result.unclaimed_paths, start=1)
+            for index, (path, named) in enumerate(
+                zip(result.unclaimed_paths, links.gaps_named_in_commands, strict=True),
+                start=1,
+            )
         ],
         "delivery": {
             "verified_paths": list(result.verified_paths),
@@ -1570,6 +1828,7 @@ __all__ = [
     "SCHEMA",
     "audit",
     "read_claude_code_claims",
+    "redact_paths",
     "render_audit",
     "to_report",
 ]

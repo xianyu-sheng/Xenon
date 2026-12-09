@@ -28,6 +28,14 @@ xenon audit-external <session>.jsonl --workspace . --base HEAD~3
 xenon audit-external <session>.jsonl --workspace . --json
 ```
 
+公开分享报告时，可用 `--redact` 把 home 下的路径折叠成 `~/…`，把其他绝对路径显示为
+稳定的 `‹outside:xxxxxxxx›` 摘要。工作区相对路径保持原样。该开关也适用于 `--json`
+和 `--comment`。
+
+```bash
+xenon audit-external <session>.jsonl --workspace . --redact
+```
+
 ## 它判什么、不判什么
 
 **判**：日志声称写过的文件，工作区里是否真的变了。
