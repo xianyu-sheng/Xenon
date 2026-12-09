@@ -44,7 +44,9 @@ STRUCTURED_WRITERS = frozenset(
 
 
 def default_ledger_dir() -> Path:
-    return Path.home() / ".xenon" / "ledger"
+    from xenon.ledger.paths import ledger_root
+
+    return ledger_root()
 
 
 def trace_path(session: str, directory: Path | str | None = None) -> Path:

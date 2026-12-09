@@ -35,6 +35,7 @@ from xenon.kernel.protocols import ApprovalProvider, Strategy
 from xenon.kernel.runtime import LoopRuntime
 from xenon.kernel.strategies import LoopProfile
 from xenon.ledger.events import EventKind, EventSource, canonical_json
+from xenon.ledger.paths import ledger_root
 from xenon.ledger.store import Ledger, open_shared
 
 # Steps are the last-resort brake, not the primary one: the deterministic loop
@@ -172,7 +173,7 @@ def ledger_path_for(task_id: str, ledger_dir: str | Path | None = None) -> Path:
     directory = (
         Path(ledger_dir).expanduser()
         if ledger_dir is not None
-        else Path.home() / ".xenon" / "ledger"
+        else ledger_root()
     )
     return directory / f"{task_id}.jsonl"
 
@@ -204,7 +205,7 @@ def _runtime_bundle(
     directory = (
         Path(ledger_dir).expanduser()
         if ledger_dir is not None
-        else Path.home() / ".xenon" / "ledger"
+        else ledger_root()
     )
     directory.mkdir(parents=True, exist_ok=True)
     ledger_path = ledger_path_for(task_id, ledger_dir)

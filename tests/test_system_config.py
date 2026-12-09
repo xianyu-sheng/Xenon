@@ -78,6 +78,7 @@ def test_load_config_from_file(mock_config_path: Path, monkeypatch):
     # 清除 conftest.py 设置的环境变量，测试纯文件加载
     monkeypatch.delenv("XENON_CACHE_DIR", raising=False)
     monkeypatch.delenv("XENON_ASSUME_YES", raising=False)
+    monkeypatch.delenv("XENON_LEDGER_DIR", raising=False)
 
     config_data = {
         "validation": {"strict": True},
@@ -88,6 +89,7 @@ def test_load_config_from_file(mock_config_path: Path, monkeypatch):
             "credentials": "~/.custom/creds.yaml",
             "cache": "/tmp/cache",
             "project_root": "/home/user/project",
+            "ledger_dir": "/mnt/ledger",
         },
         "interaction": {
             "assume_yes": True,
@@ -111,6 +113,7 @@ def test_load_config_from_file(mock_config_path: Path, monkeypatch):
     assert config.paths.credentials == "~/.custom/creds.yaml"
     assert config.paths.cache == "/tmp/cache"
     assert config.paths.project_root == "/home/user/project"
+    assert config.paths.ledger_dir == "/mnt/ledger"
     assert config.interaction.assume_yes is True
     assert config.interaction.terminal_ascii is True
     assert config.development.register_module_allow == "mymodule,another"

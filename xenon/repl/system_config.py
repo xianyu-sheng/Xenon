@@ -91,6 +91,8 @@ class PathsConfig:
     cache: str = ""
     # XENON_PROJECT_ROOT: 项目根目录
     project_root: str = ""
+    # XENON_LEDGER_DIR: 账本存储根目录（空 = 默认 ~/.xenon/ledger）
+    ledger_dir: str = ""
 
 
 @dataclass
@@ -571,6 +573,10 @@ def _merge_config(file_data: dict[str, Any]) -> SystemConfig:
             "XENON_PROJECT_ROOT",
             _coerce_str(paths_data.get("project_root"), "", "paths.project_root"),
         ),
+        ledger_dir=_get_str_env(
+            "XENON_LEDGER_DIR",
+            _coerce_str(paths_data.get("ledger_dir"), "", "paths.ledger_dir"),
+        ),
     )
 
     interaction = InteractionConfig(
@@ -804,6 +810,10 @@ paths:
   # 项目根目录（留空自动检测）
   # 环境变量: XENON_PROJECT_ROOT
   project_root: ""
+
+  # 账本存储根目录（留空使用 ~/.xenon/ledger）
+  # 环境变量: XENON_LEDGER_DIR
+  ledger_dir: ""
 
 # ========================================
 # 交互行为配置

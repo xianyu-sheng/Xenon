@@ -74,7 +74,9 @@ _TIMELINE_KINDS = frozenset(
 
 
 def default_ledger_dir() -> Path:
-    return Path.home() / ".xenon" / "ledger"
+    from xenon.ledger.paths import ledger_root
+
+    return ledger_root()
 
 
 def resolve_ledger(target: str | Path, *, root: Path | None = None) -> Path:

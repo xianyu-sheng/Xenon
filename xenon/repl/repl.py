@@ -1989,10 +1989,11 @@ def start_repl(
     # Retention is opt-in and archives (moves) old child ledgers; task ledgers
     # are never touched and a sealed/open branch is never moved.
     try:
+        from xenon.ledger.paths import ledger_root
         from xenon.ledger.retention import enforce, policy_from_config
 
         archived = enforce(
-            Path.home() / ".xenon" / "ledger", policy_from_config(get_config().retention)
+            ledger_root(), policy_from_config(get_config().retention)
         )
         if archived:
             console.print(f"[dim]· 已归档 {len(archived)} 个过期子任务账本[/dim]")

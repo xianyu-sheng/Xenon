@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from xenon.ledger.paths import ledger_root
 from xenon.repl.command_groups.common import (
     confirm_action,
 )
@@ -453,7 +454,7 @@ def _cmd_sub_agent(*, args: str, session_state: dict, repl=None, **kwargs: Any) 
         getattr(getattr(repl, "project_ctx", None), "root", None) or Path.cwd()
     )
     parent_task_id = getattr(repl, "_last_kernel_task_id", "") or "repl"
-    ledger_dir = Path.home() / ".xenon" / "ledger" / "children"
+    ledger_dir = ledger_root() / "children"
     # The parent's ledger lives wherever the kernel turn actually wrote it
     # (the adapter's ledger dir, not this children/ directory); without the
     # explicit path every child lifecycle record lands nowhere.

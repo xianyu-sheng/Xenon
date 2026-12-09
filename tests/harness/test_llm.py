@@ -1316,7 +1316,7 @@ def _plan_proposal():
                     "id": 1,
                     "kind": "edit",
                     "capability": "edit",
-                    "params": {"files": []},
+                    "params": {"files": [{"path": "a.py", "content": "x = 1\n"}]},
                     "targets": ["a.py"],
                     "expects": [
                         {"id": "e1", "kind": "file_changed", "target": "a.py"}
@@ -1337,7 +1337,7 @@ def test_plan_reviewer_returns_the_corrected_plan() -> None:
                 "id": 1,
                 "kind": "edit",
                 "capability": "edit",
-                "params": {"files": []},
+                "params": {"files": [{"path": "a.py", "content": "x = 1\n"}]},
                 "targets": ["a.py"],
                 "expects": [{"id": "e1", "kind": "file_changed", "target": "a.py"}],
                 "depends_on": [],

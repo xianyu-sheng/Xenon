@@ -4,6 +4,31 @@
 
 ## [Unreleased]
 
+### feat(ledger)：账本目录单一真相源 + `xenon ledger-dir` 命令
+
+账本存放路径以前散落在 `~/.xenon/ledger` 的各处硬编码里（exec / REPL /
+子任务 / trace / replay），想换个盘只能四处改。现在收敛到
+`xenon/ledger/paths.py` 的一个 `ledger_root()`，优先级：`XENON_LEDGER_DIR`
+环境变量 > `~/.xenon/config.yaml` 的 `paths.ledger_dir` > `~/.xenon/ledger`。
+
+- 新增 `xenon ledger-dir`：无参打印当前解析出的根目录及来源；带绝对路径参数
+  则把 `paths.ledger_dir` 写回 `~/.xenon/config.yaml`（保留其余键，坏配置拒绝
+  覆盖）。
+- 所有生产者/读者（`main.py`、`repl.py`、`runtime_adapter.py`、`agent.py`、
+  `harness/runner.py`、`harness/child.py`、`trace.py`、`replay.py`、
+  `conversation.py`、`kernel_evidence.py`）改走 `ledger_root()` /
+  `repl_ledger_dir()`。
+- 默认路径不变（`~/.xenon/ledger`），升级无感；REPL 会话记在 `<root>/repl`
+  下，与 headless `<task-id>.jsonl` 不碰撞。
+
+### fix(plan)：编辑步骤承诺变更却带空负载，在解析期拒绝
+
+`parse_plan` 现在校验：EDIT 步骤的 `expects` 声明了 `FILE_CHANGED` /
+`FILE_CREATED`，而 `params.files` / `params.edits` 被**显式**写为空列表
+（`files: []` / `edits: []`）时，抛 `PlanError`。区分「负载缺省 `{}`」（合法
+的延迟授权——由执行步骤的 actor 再补）与「显式空负载 + 变更承诺」（幽灵义务，
+会留下永久的 no-changed-file 缺口，见 #520 阻塞降级）。
+
 ### fix(coordination)：编辑反馈链 + 错误分类 + 债务理由三处「协调」缝补
 
 - **apply_patch 编辑反馈链**：core 主编辑路径 `apply_patch`→`_batch_edit` 与

@@ -159,4 +159,5 @@ def test_the_default_directory_honours_the_isolation_override(
 
     monkeypatch.setenv("XENON_LEDGER_DIR", str(tmp_path))
 
-    assert default_ledger_dir() == tmp_path
+    # The override names the ledger *root*; REPL turns live one level below it.
+    assert default_ledger_dir() == tmp_path / "repl"

@@ -18,7 +18,6 @@ breaks the reply -- the answer is the product; the record is the evidence.
 from __future__ import annotations
 
 import logging
-import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,16 +51,17 @@ class ChatTurn:
 
 
 def default_ledger_dir() -> Path:
-    """The REPL's ledger directory, matching ``RuntimeAdapter``'s default.
+    """The REPL's ledger directory (``<root>/repl``).
 
-    ``XENON_LEDGER_DIR`` exists so tests and sandboxed hosts never write chat
-    records into the user's real ``~/.xenon``.
+    ``XENON_LEDGER_DIR`` / ``paths.ledger_dir`` name the *root*; the REPL's
+    turns live one level below it so interactive records never collide with a
+    headless ``<task-id>.jsonl``.  The override exists so tests and sandboxed
+    hosts never write chat records into the user's real ``~/.xenon``.
     """
 
-    override = os.environ.get("XENON_LEDGER_DIR", "").strip()
-    if override:
-        return Path(override).expanduser()
-    return Path.home() / ".xenon" / "ledger" / "repl"
+    from xenon.ledger.paths import repl_ledger_dir
+
+    return repl_ledger_dir()
 
 
 def open_conversation_turn(

@@ -42,6 +42,7 @@ from xenon.kernel.contracts import PropositionKind
 from xenon.kernel.policies import PermissionMode
 from xenon.kernel.strategies import LoopProfile
 from xenon.ledger.events import EventKind, EventSource
+from xenon.ledger.paths import ledger_root
 
 logger = logging.getLogger(__name__)
 
@@ -371,7 +372,7 @@ def parent_ledger_path(
     directory = (
         Path(ledger_dir).expanduser()
         if ledger_dir is not None
-        else Path.home() / ".xenon" / "ledger"
+        else ledger_root()
     )
     return directory / f"{parent_task_id}.jsonl"
 
@@ -602,7 +603,7 @@ def _child_ledger_path(
     directory = (
         Path(ledger_dir)
         if ledger_dir is not None
-        else Path.home() / ".xenon" / "ledger" / "children"
+        else ledger_root() / "children"
     )
     return directory / f"{child_id}.jsonl"
 
@@ -842,7 +843,7 @@ def run_child_task(
     directory = (
         Path(ledger_dir)
         if ledger_dir is not None
-        else Path.home() / ".xenon" / "ledger" / "children"
+        else ledger_root() / "children"
     )
     started = time.time()
     in_process = client is not None or gateway_context is not None

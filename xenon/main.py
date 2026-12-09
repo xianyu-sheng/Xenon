@@ -184,7 +184,7 @@ def cli() -> None:
         "command_or_workflow",
         nargs="?",
         default=None,
-        help="子命令 (chat/run/exec/report/replay/models/import-legacy/integrations/skill/mcp/mcp-serve) 或 YAML 工作流文件路径",
+        help="子命令 (chat/run/exec/report/replay/models/import-legacy/ledger-dir/integrations/skill/mcp/mcp-serve) 或 YAML 工作流文件路径",
     )
     parser.add_argument(
         "workflow_path",
@@ -555,6 +555,9 @@ def cli() -> None:
     elif cmd == "stats":
         raise SystemExit(_cmd_stats(args))
 
+    elif cmd == "ledger-dir":
+        raise SystemExit(_cmd_ledger_dir(args))
+
     elif cmd in ("replay", "metrics"):
         parent = getattr(args, "children", None)
         if parent:
@@ -583,6 +586,7 @@ def cli() -> None:
         # disk.  Importing on every start would re-copy that archive forever;
         # this command exists to migrate it once.
         from xenon.ledger.migrate import migrate_legacy_sessions
+        from xenon.ledger.paths import ledger_root
 
         root = Path.home() / ".xenon"
         logs = root / "sessions" / "events"
@@ -591,13 +595,14 @@ def cli() -> None:
             # The sweep opens one ledger per legacy log; on a real install this
             # is minutes, so say so before it starts rather than after.
             console.print(f"[dim]扫描 {pending} 个 legacy 会话日志（可能需要几分钟）…[/dim]")
-        summary = migrate_legacy_sessions(root / "sessions", root / "ledger")
+        destination = ledger_root()
+        summary = migrate_legacy_sessions(root / "sessions", destination)
         if not summary.logs:
             console.print("[dim]没有找到 legacy 会话日志[/dim]")
             raise SystemExit(0)
         console.print(
             f"导入 {summary.logs} 个 legacy 会话日志：新增 {summary.imported} 条，"
-            f"跳过 {summary.skipped} 条 → {root / 'ledger' / 'legacy'}"
+            f"跳过 {summary.skipped} 条 → {destination / 'legacy'}"
         )
         for error in summary.errors[:5]:
             console.print(f"[yellow]· {error}[/yellow]")
@@ -1092,6 +1097,7 @@ def _cmd_stats(args: argparse.Namespace) -> int:
     Same contract as the other projections: no model, no network, no writes.
     """
 
+    from xenon.ledger.paths import ledger_root
     from xenon.observability import (
         aggregate,
         collect,
@@ -1106,9 +1112,7 @@ def _cmd_stats(args: argparse.Namespace) -> int:
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")
         return 2
-    directory = getattr(args, "stats_ledger_dir", None) or (
-        Path.home() / ".xenon" / "ledger"
-    )
+    directory = getattr(args, "stats_ledger_dir", None) or ledger_root()
     try:
         window = collect(directory, since=since)
     except FileNotFoundError as exc:
@@ -1125,6 +1129,75 @@ def _cmd_stats(args: argparse.Namespace) -> int:
         print(to_json(data))
     else:
         console.print(render_stats(data))
+    return 0
+
+
+def _cmd_ledger_dir(args: argparse.Namespace) -> int:
+    """查看/设置账本存储根目录（零模型、零网络、只写 config.yaml）。
+
+    ``xenon ledger-dir``         打印当前解析出的根目录及其来源
+    ``xenon ledger-dir <路径>``   把 ``paths.ledger_dir`` 写入 ~/.xenon/config.yaml
+    """
+
+    from xenon.ledger.paths import ledger_root
+    from xenon.repl.system_config import CONFIG_PATH
+
+    target = getattr(args, "workflow_path", None)
+
+    if target is None:
+        root = ledger_root()
+        source = "默认 (~/.xenon/ledger)"
+        env = os.environ.get("XENON_LEDGER_DIR", "").strip()
+        if env:
+            source = "环境变量 XENON_LEDGER_DIR"
+        else:
+            from xenon.repl.system_config import get_config
+
+            configured = (get_config().paths.ledger_dir or "").strip()
+            if configured:
+                source = "config.yaml (paths.ledger_dir)"
+        console.print(f"[bold]账本根目录[/bold]  {root}")
+        console.print(f"[dim]来源: {source}[/dim]")
+        return 0
+
+    # Setting the path: persist ``paths.ledger_dir`` while leaving every other
+    # key in the user's config intact.  A malformed config is read as empty
+    # (never a crash), but writing over it would still destroy the user's file,
+    # so refuse to save when the file exists yet does not parse as a mapping.
+    import yaml
+
+    path = Path(str(target)).expanduser()
+    if not path.is_absolute():
+        console.print(f"[red]路径必须是绝对路径: {target}[/red]")
+        return 2
+
+    data: dict = {}
+    if CONFIG_PATH.exists():
+        try:
+            loaded = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8")) or {}
+        except (yaml.YAMLError, OSError) as exc:
+            console.print(f"[red]无法解析现有配置 {CONFIG_PATH}: {exc}[/red]")
+            console.print("[yellow]为避免覆盖，未写入任何内容。[/yellow]")
+            return 1
+        if not isinstance(loaded, dict):
+            console.print(f"[red]现有配置不是映射，拒绝覆盖: {CONFIG_PATH}[/red]")
+            return 1
+        data = loaded
+
+    paths = data.setdefault("paths", {})
+    if not isinstance(paths, dict):
+        console.print("[red]配置中的 `paths` 段不是映射，拒绝覆盖。[/red]")
+        return 1
+    paths["ledger_dir"] = str(path)
+
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    console.print(f"[green]账本根目录已设为[/green] {path}")
+    console.print(f"[dim]写入 {CONFIG_PATH}[/dim]")
+    console.print("[dim]（环境变量 XENON_LEDGER_DIR 的优先级仍高于此配置）[/dim]")
     return 0
 
 

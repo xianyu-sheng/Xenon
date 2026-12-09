@@ -290,8 +290,12 @@ def test_the_card_states_when_the_record_is_unreadable(tmp_path: Path) -> None:
     assert "读不出" in card
 
 
-def test_the_default_ledger_dir_is_under_the_users_home() -> None:
+def test_the_default_ledger_dir_is_under_the_users_home(monkeypatch) -> None:
     from xenon.trace import default_ledger_dir, trace_path
+
+    # The autouse isolation fixture points XENON_LEDGER_DIR at a temp dir; clear
+    # it so this test observes the true fallback (home/.xenon/ledger).
+    monkeypatch.delenv("XENON_LEDGER_DIR", raising=False)
 
     assert default_ledger_dir().name == "ledger"
     assert trace_path("weird/session id").name == "trace-weird-session-id.jsonl"

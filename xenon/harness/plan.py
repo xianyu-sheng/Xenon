@@ -193,6 +193,53 @@ _TERMINAL_ACTION_NAMES = frozenset(
 )
 
 
+#: The edit capability's payload keys.  ``apply_patch`` (the core EDIT tool)
+#: writes whole files via ``files`` and exact replacements via ``edits``.
+_EDIT_PAYLOAD_KEYS = ("files", "edits")
+
+
+def _edit_payload_explicitly_empty(params: Mapping[str, Any]) -> bool:
+    """True when the edit payload is *present but empty* (``files: []`` etc.).
+
+    This is deliberately narrower than "no payload": a plan-only phase may omit
+    the payload entirely (``params={}``) to defer authoring the content to the
+    execution step actor -- that is a legitimate "demoted edit" and must keep
+    parsing.  ``files: []`` / ``edits: []`` is different: the planner *claims*
+    to have produced the edit but it is empty, so a ``file_changed`` promise on
+    that step can never be satisfied by the step itself.
+    """
+
+    for key in _EDIT_PAYLOAD_KEYS:
+        if key in params and not params.get(key):
+            return True
+    return False
+
+
+def _validate_edit_step(step: StepContract) -> None:
+    """Reject a ghost edit: an explicitly-empty payload behind a change promise.
+
+    A measured #520 run planned an ``edit`` step whose ``edits`` list was empty
+    but which still declared a ``file_changed`` expectation.  The verifier then
+    correctly reported "no changed file fact" forever -- nothing was ever
+    written under that obligation -- and the run degraded to PARTIAL with a gap
+    the model could never close.  The step is self-contradictory: it promises a
+    file change while asserting its edit payload is empty.
+    """
+
+    intent = step.intent
+    if intent is None or intent.capability is not Capability.EDIT:
+        return
+    promises_change = any(
+        obligation.kind in (PropositionKind.FILE_CHANGED, PropositionKind.FILE_CREATED)
+        for obligation in step.expects
+    )
+    if promises_change and _edit_payload_explicitly_empty(intent.params):
+        raise PlanError(
+            f"steps[{step.id}] promises a file change but its edit payload is "
+            "empty (params.files / params.edits)"
+        )
+
+
 def _terminal_action_in(intent: Any) -> str:
     params = getattr(intent, "params", None)
     params = params if isinstance(params, Mapping) else {}
@@ -221,6 +268,7 @@ def parse_plan(value: Mapping[str, Any]) -> HarnessPlan:
                 f"{name} is not a plan step; call it directly and plan only "
                 "the work"
             )
+        _validate_edit_step(step)
     analysis = str(data.get("analysis") or "")
     return HarnessPlan(
         objective=objective,

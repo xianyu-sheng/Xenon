@@ -29,7 +29,9 @@ from xenon.ledger.store import IntegrityReport, Ledger
 
 
 def kernel_ledger_dir() -> Path:
-    return Path.home() / ".xenon" / "ledger" / "repl"
+    from xenon.ledger.paths import repl_ledger_dir
+
+    return repl_ledger_dir()
 
 
 def _safe_ledger_path(value: str | Path) -> Path | None:

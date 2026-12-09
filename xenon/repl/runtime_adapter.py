@@ -33,6 +33,7 @@ from xenon.kernel.contracts import (
 )
 from xenon.kernel.policies import PermissionMode
 from xenon.kernel.strategies import DEFAULT_PROFILE, LoopProfile
+from xenon.ledger.paths import repl_ledger_dir
 from xenon.repl.execution_policy import ExecutionLevel
 from xenon.repl.session_tools import SessionToolContract
 
@@ -833,7 +834,7 @@ class RuntimeAdapter:
         self.ledger_dir = (
             Path(ledger_dir).expanduser()
             if ledger_dir is not None
-            else Path.home() / ".xenon" / "ledger" / "repl"
+            else repl_ledger_dir()
         )
         self.finalize = (
             (self.workspace / ".git").exists()
@@ -1136,7 +1137,7 @@ class RuntimeAdapter:
             ledger_dir=(
                 Path(ledger_dir)
                 if ledger_dir is not None
-                else Path.home() / ".xenon" / "ledger" / "repl"
+                else repl_ledger_dir()
             ),
             client=client,
             # #392: the bridge is wired whenever the front-end *can* ask — it
