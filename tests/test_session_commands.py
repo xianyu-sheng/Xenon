@@ -163,6 +163,45 @@ def test_resume_no_repl():
     assert "REPL 实例不可用" in result or "没有已保存的会话" in result
 
 
+def test_resume_order_is_stable_against_access_heat():
+    """M7: the numbered /resume list must not reorder between listing and index.
+
+    ``list_sessions`` ranks by access heat; a load bumps ``access_count``, so a
+    heat-ranked index could point at a different session than the user saw.
+    The resume order keys on immutable save-time instead.
+    """
+    from xenon.repl.command_groups.session import _resume_order
+
+    hot_old = {
+        "name": "old-but-hot",
+        "saved_at_ts": 100,
+        "access_count": 999,
+        "accessed_at_ts": 100,
+    }
+    newest = {
+        "name": "newest",
+        "saved_at_ts": 300,
+        "access_count": 0,
+        "accessed_at_ts": 300,
+    }
+    middle = {
+        "name": "middle",
+        "saved_at_ts": 200,
+        "access_count": 0,
+        "accessed_at_ts": 200,
+    }
+
+    assert [s["name"] for s in _resume_order([hot_old, newest, middle])] == [
+        "newest",
+        "middle",
+        "old-but-hot",
+    ]
+    # A tie on save-time falls back to name, not to heat.
+    twin_a = {"name": "a", "saved_at_ts": 150, "access_count": 0}
+    twin_b = {"name": "b", "saved_at_ts": 150, "access_count": 999}
+    assert [s["name"] for s in _resume_order([twin_b, twin_a])] == ["a", "b"]
+
+
 def test_compact_no_args():
     from xenon.repl.context_manager import ContextManager
     from xenon.repl.model_registry import ModelRegistry

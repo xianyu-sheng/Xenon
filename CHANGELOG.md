@@ -4,6 +4,215 @@
 
 ## [Unreleased]
 
+### fix：全链路审查 3 条 LOW 收口（死代码 / 失败声明计数 / 空会话可见性）
+
+上一轮 6 链审查的 3 条 LOW 一次性修掉，同属「写端改了读端没跟上」：
+
+- **L1（死代码）**：`repl.py` 的 `_ensure_mcp_ready()` 全仓库无人调用，删除。
+  MCP 懒发现由 `runtime_adapter.py` / `resources.py` / `mcp_tools.py` /
+  `mcp_management.py` 承担。
+- **L2（计数算了就丢）**：`ClaimBuilder` 的 `dropped_failed` 之前只累计不出口，
+  审计报告讲不出「另有 M 条失败声明被丢弃」。现把该计数沿
+  `adapter.read → audit → compare_claims → ExternalAudit → to_report` 全链路
+  传递，报告新增 `tools.failures` 字段与「另有 M 条调用被日志自身标记为失败，已从
+  声明中丢弃」note。`ClaimBuilder.result()` 及各适配器 `read()` 返回值由 2 元组
+  升级为 3 元组（claims, commands, dropped_failed），`mcp/server.py` 同步解包。
+- **L3（空历史会话不可见）**：`list_sessions()` 过去跳过空历史会话，导致「/save
+  成功却反查不到、--resume 报『会话不存在』」。现空历史也是合法会话，正常列出
+  （`messages=0`）；同时 `DashboardQueries.sessions()` 补上 `path`，前端能反查
+  会话文件。
+
+- 回归：`test_list_sessions_includes_empty_history_sessions`、
+  `test_sessions_query_carries_path_and_empty_sessions`；全量 `pytest tests/ -q`
+  **4772 passed, 113 skipped**。真实端到端复验：合成「含失败 Write 的 Claude Code
+  日志」走 `audit() → to_report()` 确认 `tools.failures == 1` 且 note 出现；空历史
+  会话经 `save_session → list_sessions → DashboardQueries.sessions()` 确认列表可见
+  且 payload 带 `path`。
+
+### fix(host)：`IntPrompt.ask` 的编号选择不再被协议桥丢弃
+
+`/model` 列表的 `choices` 丢失是「内核已上报、UI 没渲染」的两段式根因：前端
+`promptCard` 只画文本框（已修）之外，协议桥的 `int_ask` 补丁把 `IntPrompt.ask` 的
+`choices` 硬编码成空列表——凡走 `rich.prompt.IntPrompt.ask(choices=...)` 的命令
+（`/set_model` 交互选择、`/model` 的 repl 缺省回退分支、setup 向导、`/mode` 等）
+在浏览器里都只剩提问没有选项，而 `Prompt.ask`/`Confirm.ask`/`ask_choice` 三条补丁
+一直正确转发。现 `int_ask` 与 `ask` 一致地 `choices=[str(item) for item in
+(kwargs.get("choices") or [])]`。
+
+- 回归 `tests/test_protocol_host.py::test_int_prompt_choices_reach_the_ui`：真实
+  `rich.prompt.IntPrompt.ask(choices=["1","2","3"])` 经 `_protocol_prompts()` 后
+  `prompt.request` 帧携带 `["1","2","3"]`。
+- 端到端实测（真实 `python -m xenon.frontend.host` + 真实浏览器点击「发送」）：
+  `/model` 的 `prompt.request` 帧携带模型编号选项，仪表盘渲染出可点击按钮，输入框
+  提交后被清空。
+
+### fix(frontend)：仪表盘空会话不再空白——补上欢迎卡与启动摘要
+
+终端 TUI 在空会话时打印欢迎卡（XENON 品牌、LOOP/MODEL 事实、版本）和启动摘要
+（未配置 API Key 提示、模型数量指引、provider 失败行）；仪表盘此前把 `ready` 帧的
+`setup_needed`/`model_count`/`failures` 全部丢弃，新面板打开只有空白的对话区。
+这与上一处 `choices` 丢失同属一类：内核已上报的事实，UI 层没有渲染。
+
+- 新增 `welcomeCard()` / `startupSummary()`，镜像终端 `WelcomeCard` +
+  `StartupSummary` 的字段与文案（含「尚未配置 API Key，输入 /setup」、
+  「已准备 N 个模型 · auto 按任务难度选择」、「provider 模型列表不可用…已跳过」）。
+- 渲染条件与终端 `showWelcomeCard` 一致：只要 transcript 里没有非 notice 块
+  （空会话）就显示，出现真实回合后自动消失。
+- 新增 `.welcome` 样式与 3 条回归（`frontend/src/dashboard/page.test.ts`）。
+
+### fix(frontend)：仪表盘状态栏补上上下文/花费/compact 等实时事实
+
+终端 `StatusBar` 渲染 `status` 帧的上下文窗口占用（`context_used_pct`/`max_tokens`）、
+缓存命中、实时花费/节省（`cache_hit_pct`/`cost_cny`/`savings_pct`）、消息数、
+会话时长、`needs_compact` 警告与 streaming 指示；仪表盘顶栏此前只显示目录/循环/
+模型/版本，这些实时事实整段丢弃——尤其 `⚠ /compact` 与上下文占用是用户该主动
+行动的信号。同属「内核已上报、UI 没渲染」一类。
+
+- `renderMeta()` 增补：`level`、上下文占用（百分比 + 窗口）、缓存/花费/节省、
+  消息数、会话时长、streaming，以及 `needs_compact` 时的 `⚠ /compact` 琥珀色警告。
+- 新增 `formatWindow`/`formatDuration` 两个展示辅助，与终端一致（1.2M / 128K / mm:ss）。
+- 回归 `frontend/src/dashboard/page.test.ts` 1 条（`test_the meta bar shows the
+  live context, cost and compact facts`）。
+
+### refactor(frontend)：把单文件仪表盘页拆为三个模块
+
+`frontend/src/dashboard/page.ts` 原是一个 1400 行的 `String.raw` 模板字面量，
+CSS 与内联脚本全部埋在同一个文件里。现拆为：
+
+- `style.ts`（`DASHBOARD_CSS`）— 样式表
+- `script.ts`（`DASHBOARD_SCRIPT`）— 内联浏览器脚本
+- `page.ts` — HTML 外壳 + 组合三者
+
+三个模块的边界以 `String.raw` 起始标记切分，重建后的 HTML 与拆分前逐字符一致
+（`<script>` 内嵌脚本与 `<style>` 内嵌样式都经 `String.raw` 原样拼接，正则反斜杠
+与 CSS 转义不受影响）。前端 109 条测试全绿。
+
+### fix(frontend)：仪表盘不渲染命令选择列表（/model、/permissions 等）
+
+`/model` 在浏览器里不显示模型列表、而终端 TUI 正确显示。根因是协议帧
+`prompt.request` 的 `choices`（编号选择列表）被终端 `PromptPanel` 渲染成静态行，
+但仪表盘 `page.ts` 的 prompt 卡片只画了文本框 + 提交按钮，`choices` 被整段丢弃
+——凡是走 `ask_choice` / `Prompt.ask(choices=...)` 的命令（`/model`、`/permissions`、
+`/mode`、`/skill`、`/set_model`、setup 向导等）在浏览器里都只有提问没有选项。
+
+- 新增 `promptCard()`：把 prompt 的 `choices` 渲染成可点击按钮——编号行取行首
+  序号作答（映射回内核 `ask_choice` 的 value），普通选项原样作答；文本框保留给
+  自由输入 / 敏感输入。
+- 主视图 `renderCards` 与审批面板两处 prompt 渲染统一走 `promptCard`，消除重复。
+- 回归 `frontend/src/dashboard/page.test.ts`：编号选项生成 `data-prompt="1"`、
+  普通选项生成 `data-prompt="y"`。
+
+### fix(dashboard)：面板读取口径三处漂移（M2/M3/M4）
+
+dashboard 是只读视图，之前三处读取口径漂移让面板在聊天回合后报「链条损坏」、
+交付后漏报产物路径、`/mcp` 永远显示 0 台服务器。
+
+- **账本打开不再猜 task_id（M2）**：`_open_ledger` 曾用 `last_run.task_id`
+  （内核 run 的 `repl-*`/`task-*`）去开上一轮写的会话账本（`chat-*`），触发
+  `Ledger.verify()` 的 "task_id mismatch"，聊天回合后 `plan()`/`evidence.chain`
+  全报链条损坏。现 `Ledger.open(path)` 让 task_id 从事件本身推断。回归
+  `tests/frontend/test_dashboard_queries.py::test_open_ledger_infers_task_id_from_events_not_last_run`。
+- **交付事件补全路径三分（M3）**：`DELIVERED.finalize` 以前只写
+  `{commit, verified_paths}`；`unverified_paths` 只存在于 `FINALIZE_STARTED`、
+  `attributed_paths` 只存在于 `DELIVERY_ATTEMPTED`，交付层都读不到。现在两条
+  交付路径（接受 + 带缺口）都写 `verified/unverified/attributed_paths`，工作区
+  面板能把「本轮产出的文件」标为 attributed 而非 unverified。回归
+  `tests/kernel/test_finalize.py::test_delivered_event_carries_attributed_and_unverified_paths`。
+- **`/mcp` 读真实服务器表（M4）**：`MCPRegistry` 从不曾有 `list_servers`/`servers`
+  属性，旧代码探测它们所以 `servers` 恒为空。现读 `registry.clients`
+  （name→MCPClient）+ `get_pending_server_names()`，工具清单仍来自 `tool_map`。回归
+  `tests/frontend/test_dashboard_queries.py::test_mcp_reads_servers_from_registry_clients`。
+
+### fix(audit)：Codex 输出对象 status 拒绝不再被算作变更声明（M1）
+
+外部审计 `_codex_result_failed` 的 JSON 分支只看 `success`/`exit_code`，从不看
+`status`；一个 `custom_tool_call_output` 带 `output={"status": "failed"}`
+的失败调用因此被当成成功，补丁内路径被凭空计为 claimed change。现把
+`status ∈ {"failed", "declined"}` 也判为失败并丢补丁。回归
+`tests/test_external_audit.py::test_codex_output_object_rejection_via_status_drops_the_patch`。
+
+### fix(session)：resume 会话身份重聚 + 稳定序号 + 工具结果持久化（M5/M7/M8）
+
+- **自动保存持久化工具结果清单（M5）**：`_auto_save_session` 漏写 `/save` 已写的
+  `tool_results`，于是最常见的恢复目标（`_auto`/`auto-*`）静默丢掉工具结果清单，
+  恢复后的模型忘记自己跑过什么。现与 `/save` 同口径。回归
+  `tests/test_resume.py::test_auto_save_persists_tool_results`。
+- **`/resume` 序号稳定（M7）**：列表按访问热度排序，而 `touch_session` 每次加载都
+  改热度，「列出」与「按序号恢复」是两次独立命令，热度序号会指向另一个会话。
+  现按不可变的保存时间倒序（同名再按名称）编号。回归
+  `tests/test_session_commands.py::test_resume_order_is_stable_against_access_heat`。
+- **resume 后会话身份重聚（M8）**：恢复时 `agent_context["_session_id"]` 从
+  context_store 还原成旧 id，而 `repl._session_id`/`ctx_mgr.session_id` 仍是本进程
+  新生成的——`_session_id_of` 读旧、工具结果缓存键用新，MCP 工具契约缓存键随之分叉。
+  现恢复会话身份回唯一真相源，三者一致。回归
+  `tests/test_resume.py::test_resume_reunifies_the_session_identity`。
+
+### fix(approval)：协议宿主 "turn" 与交互面板同口径
+
+协议宿主 `_remember_turn` 曾把 `turn` 答案按「本次展示的具体目标」授权、并用宿主
+帧 id（`t-N`）盖章；交互面板的 `t` 是「本轮整个能力」且用内核 turn id
+（`repl-<uuid>`）。两条入口口径不一致，同一答案会在同类下一个目标再次追问。现统一为
+整能力 + 内核 turn id（`_current_kernel_turn`，回退帧 id）。回归
+`tests/test_protocol_host.py::test_a_turn_approval_grants_the_whole_capability_on_the_kernel_turn_id`。
+
+### fix(dashboard)：退役的会话树面板 + 成本面板空态语义
+
+- **会话树死面板移除（TS 侧）**：双轨收口后 fork/rewind 事件日志已删，但
+  `xenon-ui.js` 仍渲染「会话树 · fork / rewind」标题并每次打开「会话」页都发
+  一次 `sessions.tree` 查询——而 Python 侧 `sessions_tree()` 永远返回空。现从
+  前端 `QUERY_KINDS`、`loadSessions` 与 `renderSessionTree` 一并移除；Python 侧
+  `sessions_tree()` 保留（协议兼容，旧 bundle 发来仍回空而非报错），测试
+  `test_sessions_tree_is_retired` 继续钉住该行为。
+- **成本面板空态不再是错误**：`report()` 无模型调用时返回 `{"models":[],
+  "totals":None}`（去掉 `error` 键），前端 `loadCost` 对空态渲染中性
+  「本会话还没有模型调用」而非红色报错。`error` 与 `empty` 两种语义从此分离。
+
+### fix(session)：会话 model_config 双形状归一，/resume 不再静默丢模型
+
+会话落盘时 `model_config` 有两种历史形状——`/save` 写注册表形状
+`{"models": {alias: cfg}, "roles": [...]}`，而 `_auto_save_session` 写模型池
+形状 `{alias: cfg}`。`/resume` 曾把整份 `model_config` 直接塞给
+`ModelPool.from_config`，于是 `"models"` / `"roles"` 两个包装键被当成模型别名，
+注册出两条 `model_id` 为空的垃圾条目，真正配置的模型被静默丢弃；`/load` 则只
+读 `model_config.get("models")`，对旧自动保存（池形状）永远读到空，且只恢复
+`model_id` + alias、丢掉 weight/temperature/max_tokens 等字段。
+
+- 新增 `xenon/repl/session.py:model_config_models()`，把两种形状统一归一成
+  `{alias: cfg}`，`/load` 与 `/resume` 两个读者都改走它，不再各自猜形状。
+- `_auto_save_session` 改为写 `registry.export_config()`，与 `/save` 同形状；
+  凭证字段仍由 `_sanitize_session_data` 在落盘前统一剔除，不受影响。
+- `/load` 恢复时把 `add_model` 认识的完整字段（api_key/base_url/max_tokens/
+  temperature/reasoning_effort/context_window/weight）一并传回，不再丢字段。
+- 回归测试 `tests/test_resume.py::TestModelConfigShapeRoundtrip`：注册表形状
+  喂回池后只有真实模型、无 "models"/"roles" 垃圾条目；双形状归一；自动保存
+  落盘形状与 `/save` 一致。
+
+### fix(coordination)：写入范围约束沿续接链路补全（两处断点）
+
+用户的「不要修改 X / 不要修改其他文件」是范围约束，必须沿链路到达工具边界，
+不得在续接或提取环节丢失。
+
+- **相对禁令白名单不再混入读目标（MH1）**：`no_write_others` 的可写白名单以前
+  用整份 `path_refs`（请求里出现的所有路径）减去保护路径——于是「读 config.json；
+  创建 result.py；不要修改其他文件」把只读的 config.json 也放进了可写范围。
+  现用 `_write_target_paths()` 只取「写结构（写/创建/修改…）真正指向的路径」，
+  读目标与仅被提及的路径不再授权为可写。回归
+  `tests/test_execution_policy.py::test_relative_negation_allowlist_excludes_read_targets`。
+- **续接承诺继承上一轮写入范围（H3）**：`PendingAction` 新增
+  `protected_write_paths` / `protect_other_write_paths` / `allowed_write_paths`，
+  由 `_update_pending_action` 从本轮契约带出；`_continuation_contract` 在裸确认语
+  （“继续”）上把它们并入 signals。此前「创建 X；不要修改其他文件」在用户回
+  「继续」的下一轮，相对守卫与点名保护会静默消失，模型可写任意路径。回归
+  `tests/test_pending_action.py::test_continuation_inherits_the_write_scope`。
+
+### refactor(kernel)：`_FINALIZE_OBLIGATION` 具名，与 finalizer 义务显式区分
+
+`_run_finalize` 落盘的拒绝义务 `"finalize"`（fail-closed 交付守卫：提交只含已
+验证路径）与交付层的 `_FINALIZER_OBLIGATION="finalizer"`（交付尝试自身的义务，
+由尝试本身结算）是两条刻意不同的义务，此前前者以裸字符串出现，易被读成笔误。
+现提炼 `_FINALIZE_OBLIGATION` 常量并注明二者区别（钉于
+`tests/kernel/test_finalize.py`），行为不变。
+
 ### feat(ledger)：账本目录单一真相源 + `xenon ledger-dir` 命令
 
 账本存放路径以前散落在 `~/.xenon/ledger` 的各处硬编码里（exec / REPL /

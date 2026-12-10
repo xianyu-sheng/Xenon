@@ -694,7 +694,7 @@ class McpServer:
                 created=kind == "file_created",
                 tool=f"mcp:{kind}",
             )
-        claims, _ = builder.result()
+        claims, _, _ = builder.result()
         raw_commands = arguments.get("commands")
         commands = (
             tuple(

@@ -899,6 +899,11 @@ class TurnFlowMixin:
                     promise="（待确认的写盘提案）",
                     kind="approval",
                     gate_id=uuid.uuid4().hex[:12],
+                    protected_write_paths=tuple(contract.protected_write_paths),
+                    protect_other_write_paths=bool(
+                        contract.protect_other_write_paths
+                    ),
+                    allowed_write_paths=tuple(contract.allowed_write_paths),
                 )
                 return
 
@@ -928,6 +933,11 @@ class TurnFlowMixin:
                 promise=detected.promise,
                 kind=detected.kind,
                 gate_id=detected.gate_id or uuid.uuid4().hex[:12],
+                protected_write_paths=tuple(contract.protected_write_paths),
+                protect_other_write_paths=bool(
+                    contract.protect_other_write_paths
+                ),
+                allowed_write_paths=tuple(contract.allowed_write_paths),
             )
         self._pending_action = detected
 

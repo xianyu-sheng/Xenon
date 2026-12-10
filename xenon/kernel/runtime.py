@@ -149,6 +149,14 @@ _MAX_POLICY_REFUSALS = 3
 #: Obligation id the delivery layer owns.  Nobody but the finalizer can settle
 #: it, so it must not gate the attempt to settle it.
 _FINALIZER_OBLIGATION = "finalizer"
+
+#: Obligation id the fail-closed *finalize guard* owns.  Deliberately distinct
+#: from ``_FINALIZER_OBLIGATION``: the guard checks that a delivered commit
+#: contains only verified workspace facts and blocks delivery when it does not,
+#: whereas the finalizer *is* the delivery attempt (its debt is settled by the
+#: attempt itself and is excluded from the preflight gate).  Pinned by
+#: ``tests/kernel/test_finalize.py``.
+_FINALIZE_OBLIGATION = "finalize"
 """Policy said no to *this action*; the loop must continue without it.
 
 ``None`` still means "allowed" (the historical contract), so a refusal needs a
@@ -2322,6 +2330,8 @@ class LoopRuntime:
                     "finalize": {
                         "commit": finalize.commit_sha,
                         "verified_paths": list(finalize.verified_paths),
+                        "unverified_paths": list(finalize.unverified_paths),
+                        "attributed_paths": list(self._attributed_paths()),
                     },
                 },
             )
@@ -2385,7 +2395,14 @@ class LoopRuntime:
                 "answer": action.answer,
                 "claims": [_claim_payload(item) for item in claims],
                 "verdicts": [_verdict_payload(item) for item in checks],
-                "finalize": {"commit": None, "verified_paths": []},
+                "finalize": {
+                    "commit": None,
+                    "verified_paths": [],
+                    # A gaps delivery still produced files this turn; the
+                    # worktree panel should mark them "attributed", not
+                    # "unverified", exactly like an accepted delivery.
+                    "attributed_paths": list(self._attributed_paths()),
+                },
                 "gaps": list(decision.obligation_ids),
                 "reason": reason,
             },
@@ -2720,7 +2737,7 @@ class LoopRuntime:
         )
         if not finalize.accepted:
             verdict = Verdict(
-                obligation_id="finalize",
+                obligation_id=_FINALIZE_OBLIGATION,
                 stage=VerificationStage.V2,
                 status=VerdictStatus.VIOLATED,
                 reason=finalize.reason or "finalize rejected",

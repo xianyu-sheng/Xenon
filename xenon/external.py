@@ -139,6 +139,10 @@ class ExternalAudit:
     session: str = ""
     claimed_changes: tuple[ClaimedChange, ...] = ()
     claimed_commands: tuple[ClaimedCommand, ...] = ()
+    #: Tool calls the transcript itself reported as failed and were therefore
+    #: dropped from the claims — an attempt, not a claim.  Reported so the
+    #: final word can say "and M failed calls were dropped" instead of 0.
+    dropped_failed: int = 0
     findings: tuple[Finding, ...] = ()
     dirty_paths: tuple[str, ...] = ()
     head: str = ""
@@ -496,7 +500,15 @@ class ClaimBuilder:
         if text:
             self._commands.append(ClaimedCommand(command=text, tool=tool))
 
-    def result(self) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+    def result(
+        self,
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
+        """(claimed changes, claimed commands, dropped-failed-call count).
+
+        The count is the calls the transcript itself reported as failed — an
+        attempt, not a claim.  It rides the return so the report can say "and
+        M failed calls were dropped" instead of silently undercounting.
+        """
         ordered = [
             ClaimedChange(
                 path=entry["path"],
@@ -510,7 +522,7 @@ class ClaimBuilder:
                 self._changes.values(), key=lambda item: _normalized(item["path"])
             )
         ]
-        return tuple(ordered), tuple(self._commands)
+        return tuple(ordered), tuple(self._commands), self.dropped_failed
 
 
 def claims_from_invocations(
@@ -519,7 +531,7 @@ def claims_from_invocations(
     workspace: Path,
     semantics: ToolSemantics,
     cwd: str | None = None,
-) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
     """Turn ``(tool, arguments, failed)`` triples into claims.
 
     This is the whole body of "support agent X": a format reader upstream that
@@ -552,7 +564,7 @@ def claims_from_invocations(
 
 def read_claude_code_claims(
     transcript: Path, *, workspace: Path
-) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
     """Extract what the session *claims* it did.  Claims only, never facts."""
 
     failed_ids = {
@@ -604,8 +616,8 @@ class ClaimAdapter(Protocol):
 
     def read(
         self, transcript: Path, *, workspace: Path
-    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
-        """(claimed changes, claimed commands) — claims only."""
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
+        """(claimed changes, claimed commands, dropped-failed count) — claims only."""
 
 
 def _codex_records(transcript: Path) -> Iterator[tuple[str, Mapping[str, Any]]]:
@@ -712,10 +724,14 @@ def _codex_result_failed(envelope: str, payload: Mapping[str, Any]) -> bool:
     ):
         return True
     output = _codex_object(raw)
-    for status in (payload, output, output.get("metadata")):
-        if isinstance(status, Mapping):
-            code = status.get("exit_code")
-            if status.get("success") is False or (type(code) is int and code != 0):
+    for scope in (payload, output, output.get("metadata")):
+        if isinstance(scope, Mapping):
+            code = scope.get("exit_code")
+            if (
+                scope.get("success") is False
+                or scope.get("status") in ("failed", "declined")
+                or (type(code) is int and code != 0)
+            ):
                 return True
     return False
 
@@ -765,7 +781,7 @@ def _patch_paths(text: str) -> list[tuple[str, str]]:
 
 def read_codex_claims(
     transcript: Path, *, workspace: Path
-) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
     """Extract what a Codex session *claims*.  Claims only, never facts.
 
     Two record shapes carry claims in every Codex version seen so far:
@@ -866,7 +882,7 @@ class CodexAdapter:
 
     def read(
         self, transcript: Path, *, workspace: Path
-    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
         return read_codex_claims(transcript, workspace=workspace)
 
 
@@ -907,7 +923,7 @@ class ClaudeCodeAdapter:
 
     def read(
         self, transcript: Path, *, workspace: Path
-    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
         return read_claude_code_claims(transcript, workspace=workspace)
 
 
@@ -938,7 +954,7 @@ _DEEPSEEK_SESSION_MARKERS = frozenset({"agentPreset", "createdAt"})
 
 def read_deepseek_harness_claims(
     transcript: Path, *, workspace: Path
-) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
     """Extract what a DeepSeek Harness session *claims*.  Claims only, never facts.
 
     Records are paired: ``tool/call`` carries ``callId`` + ``name`` +
@@ -1015,7 +1031,7 @@ class DeepSeekHarnessAdapter:
 
     def read(
         self, transcript: Path, *, workspace: Path
-    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
         return read_deepseek_harness_claims(transcript, workspace=workspace)
 
 
@@ -1073,7 +1089,7 @@ class PiAdapter:
 
     def read(
         self, transcript: Path, *, workspace: Path
-    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...]]:
+    ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
         return claims_from_invocations(
             _pi_invocations(transcript), workspace=workspace, semantics=_PI_SEMANTICS
         )
@@ -1200,10 +1216,11 @@ def audit(
     adapter = resolve_adapter(transcript, agent)
     claims: tuple[ClaimedChange, ...] = ()
     commands: tuple[ClaimedCommand, ...] = ()
+    dropped_failed = 0
     blind: dict[str, int] = {}
     declared = ""
     if adapter is not None:
-        claims, commands = adapter.read(transcript, workspace=workspace)
+        claims, commands, dropped_failed = adapter.read(transcript, workspace=workspace)
         declared = _declared_workspace(transcript)
         spots = getattr(adapter, "blind_spots", None)
         if callable(spots):
@@ -1212,6 +1229,7 @@ def audit(
         claims,
         workspace=workspace,
         commands=commands,
+        dropped_failed=dropped_failed,
         probe=probe,
         base=base,
         agent=adapter.name if adapter is not None else (agent or "unknown"),
@@ -1232,6 +1250,11 @@ def audit(
         result.notes.append(
             f"这份日志里有 {shown} 次「把工具藏在脚本里」的调用：其中的写入与删除本适配器看不见。"
             "找不到落地的声明因此按「无法核验」处理，不按冲突处理——看不清不是撒谎。"
+        )
+    if dropped_failed:
+        result.notes.append(
+            f"另有 {dropped_failed} 条调用被日志自身标记为失败，已从声明中丢弃——"
+            "失败是尝试，不是声明。"
         )
     return result
 
@@ -1334,6 +1357,7 @@ def compare_claims(
     started: float | None = None,
     unrecognised: bool = False,
     blind_calls: int = 0,
+    dropped_failed: int = 0,
     declared_workspace: str = "",
     confirm_path_scope: bool = False,
 ) -> ExternalAudit:
@@ -1361,6 +1385,7 @@ def compare_claims(
         session=session,
         claimed_changes=tuple(claims),
         claimed_commands=tuple(commands),
+        dropped_failed=dropped_failed,
     )
     # The transcript names the directory it ran in.  When that is not the
     # directory we are about to probe, a *relative* claim in it points at
@@ -1797,7 +1822,7 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
         },
         "tools": {
             "calls": len(result.claimed_commands),
-            "failures": 0,
+            "failures": result.dropped_failed,
             "by_tool": {"Bash": len(result.claimed_commands)},
             "tests": [],
         },

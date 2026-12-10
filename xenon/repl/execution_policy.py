@@ -689,6 +689,27 @@ def _strip_negated_mutations(text: str) -> str:
     return "".join(out)
 
 
+def _write_target_paths(source: str) -> tuple[str, ...]:
+    """Paths a *write* structure actually targets (a write verb governs the path).
+
+    The relative guard ("不要修改其他文件") leaves only the write targets
+    writable.  Using every named path (``path_refs``) let a read target
+    ("读 config.json；创建 result.py") sneak into the allow-list and authorise
+    writes to a file the user only asked to read.  Only paths inside a matched
+    write structure count.
+    """
+
+    write_source = _strip_negated_mutations(_split_request_clause(source))
+    targets: list[str] = []
+    for pattern in (_WRITE, _WRITE_TARGETED, _IMPLICIT_WRITE):
+        for match in pattern.finditer(write_source):
+            for path in _PATH_REFERENCE.finditer(match.group(0)):
+                value = path.group(0).strip().rstrip("，。；,.!?;")
+                if value and value not in targets:
+                    targets.append(value)
+    return tuple(targets)
+
+
 def extract_execution_signals(text: str) -> ExecutionSignals:
     """Extract primitives/constraints/evidence from *text* (no final decision)."""
 
@@ -745,7 +766,7 @@ def extract_execution_signals(text: str) -> ExecutionSignals:
     )
     protected = set(no_write_targets)
     allow_paths = (
-        tuple(path for path in path_refs if path not in protected)
+        tuple(path for path in _write_target_paths(source) if path not in protected)
         if no_write_others
         else ()
     )

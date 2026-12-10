@@ -158,7 +158,7 @@ def test_pi_claims_fold_create_then_edit_into_one_change(tmp_path: Path) -> None
         ],
     )
 
-    changes, commands = PiAdapter().read(transcript, workspace=workspace)
+    changes, commands, _ = PiAdapter().read(transcript, workspace=workspace)
 
     assert [(item.path, item.kind.value) for item in changes] == [("a.py", "file_changed")]
     assert changes[0].calls == 2
@@ -178,7 +178,7 @@ def test_a_call_the_harness_reported_as_failed_is_not_a_claim(tmp_path: Path) ->
         ],
     )
 
-    changes, _commands = PiAdapter().read(transcript, workspace=workspace)
+    changes, _, _ = PiAdapter().read(transcript, workspace=workspace)
 
     assert changes == ()
 
@@ -230,7 +230,7 @@ def test_a_claim_with_no_delete_and_no_change_is_still_a_contradiction(
     workspace.mkdir()
     builder = ClaimBuilder(workspace)
     builder.change("never_touched.py", created=True, tool="write")
-    claims, commands = builder.result()
+    claims, commands, _ = builder.result()
 
     result = compare_claims(
         claims, workspace=workspace, commands=commands, probe=_RecordedProbe(())
@@ -337,7 +337,7 @@ def test_malformed_tool_calls_are_skipped_not_counted(tmp_path: Path) -> None:
         ],
     )
 
-    changes, commands = PiAdapter().read(transcript, workspace=workspace)
+    changes, commands, _ = PiAdapter().read(transcript, workspace=workspace)
 
     assert changes == ()
     assert [item.command for item in commands] == ["echo hi"]

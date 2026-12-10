@@ -97,7 +97,7 @@ def test_a_session_yields_files_and_commands(tmp_path: Path) -> None:
         ],
     )
 
-    changes, commands = read_deepseek_harness_claims(transcript, workspace=workspace)
+    changes, commands, _ = read_deepseek_harness_claims(transcript, workspace=workspace)
 
     assert [(change.path, change.kind) for change in changes] == [
         ("a.py", PropositionKind.FILE_CHANGED)
@@ -122,7 +122,7 @@ def test_a_call_the_session_reports_as_errored_is_an_attempt(
         ],
     )
 
-    changes, commands = read_deepseek_harness_claims(transcript, workspace=workspace)
+    changes, commands, _ = read_deepseek_harness_claims(transcript, workspace=workspace)
 
     assert changes == ()
     assert commands == ()
@@ -140,7 +140,7 @@ def test_paths_outside_the_workspace_stay_absolute(tmp_path: Path) -> None:
         ],
     )
 
-    changes, _ = read_deepseek_harness_claims(transcript, workspace=workspace)
+    changes, _, _ = read_deepseek_harness_claims(transcript, workspace=workspace)
 
     assert len(changes) == 1
     assert Path(changes[0].path).is_absolute()
@@ -160,7 +160,7 @@ def test_a_truncated_session_does_not_abort_the_read(tmp_path: Path) -> None:
     # A session still running ends mid-record; that line must be skipped.
     good.write_text(text + '{"type":"tool/call","seq":3,"data":{"name":"wr', encoding="utf-8")
 
-    changes, _ = read_deepseek_harness_claims(good, workspace=workspace)
+    changes, _, _ = read_deepseek_harness_claims(good, workspace=workspace)
 
     assert [change.path for change in changes] == ["a.py"]
 
@@ -199,7 +199,7 @@ def test_compressed_sessions_are_read_without_the_adapter_knowing(
         external, "_zstd_decode", lambda body, path: raw, raising=True
     )
 
-    changes, _ = read_deepseek_harness_claims(compressed, workspace=workspace)
+    changes, _, _ = read_deepseek_harness_claims(compressed, workspace=workspace)
 
     assert [change.path for change in changes] == ["a.py"]
 
@@ -322,7 +322,7 @@ def test_a_new_agent_is_a_table_not_a_pipeline(tmp_path: Path) -> None:
         command_tools={"exec": "cmd"},
     )
 
-    changes, commands = claims_from_invocations(
+    changes, commands, _ = claims_from_invocations(
         [
             ("apply", {"target": str(workspace / "x.py")}, False),
             ("exec", {"cmd": "make test"}, False),
@@ -342,7 +342,7 @@ def test_the_builder_reports_what_it_dropped(tmp_path: Path) -> None:
     builder.change("a.py", created=True, tool="write", failed=True)
 
     assert builder.dropped_failed == 1
-    assert builder.result() == ((), ())
+    assert builder.result() == ((), (), 1)
 
 
 @pytest.mark.parametrize("adapter", ADAPTERS, ids=lambda a: a.name)
@@ -442,7 +442,7 @@ def test_odd_records_are_skipped_not_guessed(tmp_path: Path) -> None:
         ],
     )
 
-    changes, commands = read_deepseek_harness_claims(transcript, workspace=workspace)
+    changes, commands, _ = read_deepseek_harness_claims(transcript, workspace=workspace)
 
     assert changes == ()
     assert commands == ()
@@ -473,7 +473,7 @@ def test_blank_lines_and_odd_content_are_skipped(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    changes, commands = read_deepseek_harness_claims(path, workspace=workspace)
+    changes, commands, _ = read_deepseek_harness_claims(path, workspace=workspace)
 
     assert changes == ()
     assert commands == ()
@@ -488,7 +488,7 @@ def test_the_builder_ignores_blank_targets() -> None:
     builder.command("", tool="pwsh")
     builder.command("   ", tool="pwsh", failed=True)
 
-    assert builder.result() == ((), ())
+    assert builder.result() == ((), (), 1)
     assert builder.dropped_failed == 1
 
 

@@ -362,9 +362,16 @@ class DashboardQueries:
             return None
         from xenon.ledger.store import Ledger
 
-        task_id = str(getattr(self.last_run, "task_id", "") or path.stem)
+        # The panel opens whichever ledger the last turn wrote — a chat turn
+        # writes the conversation ledger (``chat-*``) while ``last_run`` may
+        # still point at the previous kernel run (``repl-*``/``task-*``).
+        # Passing that run's ``task_id`` here made ``Ledger.verify()`` fail with
+        # "task_id mismatch" for every panel that projects the chat ledger, so
+        # ``plan()``/``evidence.chain`` reported a corrupt chain after any chat
+        # turn.  The events carry their own task_id; let ``open`` infer it
+        # instead of guessing from a possibly-unrelated run.
         try:
-            return Ledger.open(path, task_id=task_id)
+            return Ledger.open(path)
         except Exception:  # noqa: BLE001 — an unreadable ledger is a panel state
             return None
 
@@ -966,25 +973,45 @@ class DashboardQueries:
         return {"items": items, "count": len(items)}
 
     def mcp(self) -> dict[str, Any]:
+        # The registry exposes its servers as ``clients`` (name -> MCPClient)
+        # plus ``get_pending_server_names()`` for the lazy ones.  The old code
+        # probed for ``list_servers``/``servers``, which this class has never
+        # had, so ``servers`` was always empty and the panel showed "0 servers"
+        # even with several registered.
         servers: list[dict[str, Any]] = []
         tools: list[str] = []
         registry = getattr(self.repl, "_mcp_registry", None)
         if registry is not None:
-            for attr in ("list_servers", "servers"):
-                source = getattr(registry, attr, None)
-                if callable(source):
-                    try:
-                        source = source()
-                    except Exception:  # noqa: BLE001
-                        source = None
-                if source:
-                    try:
-                        for server in source:
-                            servers.append(_jsonable(server))
-                    except TypeError:
-                        for name, server in getattr(source, "items", lambda: [])():
-                            servers.append({"name": str(name), **_jsonable(server)})
-                    break
+            clients = getattr(registry, "clients", None)
+            if isinstance(clients, Mapping):
+                for name, client in clients.items():
+                    info = getattr(client, "server_info", None)
+                    if not isinstance(info, Mapping):
+                        info = {}
+                    status: dict[str, Any] = {}
+                    describe = getattr(client, "transport_status", None)
+                    if callable(describe):
+                        try:
+                            status = dict(describe() or {})
+                        except Exception:  # noqa: BLE001 — status is optional
+                            status = {}
+                    servers.append(
+                        {
+                            "name": str(name),
+                            "server_name": str(info.get("name") or ""),
+                            "version": str(info.get("version") or ""),
+                            "connected": bool(status.get("connected", False)),
+                            "transport": str(status.get("transport") or ""),
+                            "tools": int(len(getattr(client, "tools", None) or [])),
+                        }
+                    )
+            pending = getattr(registry, "get_pending_server_names", None)
+            if callable(pending):
+                try:
+                    for name in pending():
+                        servers.append({"name": str(name), "pending": True})
+                except Exception:  # noqa: BLE001 — a panel fact, never a crash
+                    pass
             tool_map = getattr(registry, "tool_map", None)
             if isinstance(tool_map, Mapping):
                 tools = sorted(str(name) for name in tool_map)
@@ -998,7 +1025,9 @@ class DashboardQueries:
                 payload = builder()
             except Exception:  # noqa: BLE001
                 payload = None
-        return payload or {"models": [], "totals": None, "error": "本会话还没有模型调用"}
+        # "还没有模型调用" is an empty state, not a failure: the panel renders
+        # an empty report, not a red error, so it must not ride on ``error``.
+        return payload or {"models": [], "totals": None}
 
     def sessions(self) -> dict[str, Any]:
         from xenon.repl.session import list_sessions
@@ -1013,6 +1042,9 @@ class DashboardQueries:
                     "name": str(row.get("name") or ""),
                     "saved_at": str(row.get("saved_at") or ""),
                     "messages": int(row.get("messages") or 0),
+                    # 前端反查会话文件靠 path；丢了它，列表就只能显示、
+                    # 不能定位到磁盘上的会话。
+                    "path": str(row.get("path") or ""),
                 }
                 for row in rows
             ]

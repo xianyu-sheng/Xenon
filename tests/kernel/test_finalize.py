@@ -22,6 +22,7 @@ from xenon.kernel.contracts import (
     ToolReceipt,
     VcsCommit,
     VcsPush,
+    WorkspaceProbe,
 )
 from xenon.kernel.controller import VerificationController
 from xenon.kernel.finalize import FinalizeGuard
@@ -182,3 +183,55 @@ def test_non_sha_fake_hash_does_not_trigger_hash_check(tmp_path: Path) -> None:
     _append(ledger, VcsCommit(sha="abc1234", files=("a.py",)))
 
     assert FinalizeGuard().check(ledger, workspace=tmp_path).accepted is True
+
+
+class Probe:
+    """A deterministic worktree probe for the delivery-contract tests."""
+
+    def __init__(self, created: tuple[str, ...]) -> None:
+        self.created = created
+
+    def probe(self, verified_paths: tuple[str, ...]):
+        return WorkspaceProbe(
+            dirty_paths=("calc/add.py", *self.created),
+            verified_paths=("calc/add.py",),
+            head="abc1234",
+            created_paths=self.created,
+        )
+
+
+def test_delivered_event_carries_attributed_and_unverified_paths() -> None:
+    """The DELIVERED ``finalize`` payload carries the full path split (M3).
+
+    Before the fix it only ever wrote ``{commit, verified_paths}``: a file the
+    turn created via a script (no ``FsWrite`` receipt) could not be told apart
+    from stray worktree dirt, and ``unverified_paths`` was silently dropped.
+    """
+    ledger = Ledger.in_memory("task-1")
+    runtime = LoopRuntime(
+        catalog=FakeCatalog(),
+        gateway=FakeGateway(),
+        controller=VerificationController(),
+        ledger=ledger,
+        worktree_probe=Probe(("out.csv",)),
+    )
+    runtime.run(
+        _calc_spec(),
+        ScriptedStrategy(
+            [
+                CallTool(ToolIntent(capability=Capability.READ)),
+                CallTool(ToolIntent(capability=Capability.EDIT)),
+                CallTool(ToolIntent(capability=Capability.VCS)),
+                Finish("done"),
+            ]
+        ),
+    )
+
+    delivered = next(
+        event for event in ledger.read() if event.kind is EventKind.DELIVERED
+    )
+    finalize = delivered.payload["finalize"]
+    assert finalize["commit"] == "abc1234"
+    assert finalize["verified_paths"] == ["calc/add.py"]
+    assert finalize["unverified_paths"] == []
+    assert finalize["attributed_paths"] == ["out.csv"]

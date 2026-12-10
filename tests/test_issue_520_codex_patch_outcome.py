@@ -62,14 +62,14 @@ def test_readonly_sandbox_refusal_is_never_a_claim(
     tmp_path: Path, call_kind: str
 ) -> None:
     transcript = _write_single_patch(tmp_path, call_kind, READONLY_REFUSAL)
-    claims, commands = read_codex_claims(transcript, workspace=tmp_path)
+    claims, commands, _ = read_codex_claims(transcript, workspace=tmp_path)
     assert claims == ()
     assert commands == ()
 
 
 def test_approval_deadline_is_never_a_claim(tmp_path: Path) -> None:
     transcript = _write_single_patch(tmp_path, "function_call", APPROVAL_DEADLINE)
-    claims, commands = read_codex_claims(transcript, workspace=tmp_path)
+    claims, commands, _ = read_codex_claims(transcript, workspace=tmp_path)
     assert claims == ()
     assert commands == ()
 
@@ -158,7 +158,7 @@ def test_issue_520_log_yields_no_claimed_change(tmp_path: Path) -> None:
     """Replaying the issue's log must produce no claims and no commands."""
 
     transcript = _issue_520_transcript(tmp_path)
-    claims, commands = read_codex_claims(transcript, workspace=tmp_path)
+    claims, commands, _ = read_codex_claims(transcript, workspace=tmp_path)
     assert claims == ()
     assert commands == ()
 
@@ -190,6 +190,6 @@ def test_an_applied_patch_is_still_a_claimed_change(tmp_path: Path) -> None:
         "\n".join(json.dumps(record) for record in records) + "\n", encoding="utf-8"
     )
 
-    claims, _commands = read_codex_claims(transcript, workspace=tmp_path)
+    claims, _, _ = read_codex_claims(transcript, workspace=tmp_path)
     assert len(claims) == 1
     assert claims[0].path.replace("\\", "/").endswith("kept.txt")

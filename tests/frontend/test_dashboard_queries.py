@@ -538,6 +538,24 @@ def test_sessions_tree_is_retired(tmp_path: Path) -> None:
     assert payload == {"nodes": [], "roots": []}
 
 
+def test_sessions_query_carries_path_and_empty_sessions(tmp_path: Path, monkeypatch) -> None:
+    """The panel must be able to resolve a row back to its session file."""
+
+    import xenon.repl.session as session_module
+
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", tmp_path)
+    session_module.save_session(
+        "blank", history=[], context_store={}, model_config={}
+    )
+
+    payload = DashboardQueries(_StubHost(tmp_path)).sessions()
+
+    rows = payload["sessions"]
+    assert [row["name"] for row in rows] == ["blank"]
+    assert rows[0]["messages"] == 0
+    assert rows[0]["path"].endswith("blank.json")
+
+
 def test_queries_report_a_missing_ledger_instead_of_raising(tmp_path: Path) -> None:
     queries = DashboardQueries(_StubHost(tmp_path))
     assert "error" in queries.ledger_events()
@@ -806,3 +824,60 @@ def test_a_left_zone_of_reads_is_collapsed_but_counted(tmp_path: Path) -> None:
     ]
     assert sensitive_rows, ".env 的读取必须单独出现"
     assert step["status"] in {"", "satisfied"}
+
+
+# ── M2: the panel must open the ledger the last turn wrote ──────────
+
+
+def test_open_ledger_infers_task_id_from_events_not_last_run(tmp_path: Path) -> None:
+    """#M2: a chat turn writes the ``chat-*`` ledger while ``last_run`` still
+    points at the previous kernel run (``repl-*``/``task-*``).  Passing that
+    run's ``task_id`` made ``verify()`` report a corrupt chain; the events carry
+    their own task_id, so ``open`` must infer it."""
+    path = tmp_path / "chat-abc.jsonl"
+    Ledger.open(path, task_id="chat-abc").append(
+        EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "hi"}
+    )
+    host = _StubHost(tmp_path, run=_Run(path, task_id="task-xyz"), ledger=path)
+
+    ledger = DashboardQueries(host)._open_ledger()
+
+    assert ledger is not None
+    assert ledger.task_id == "chat-abc"
+    assert ledger.verify().valid is True
+
+
+# ── M4: /mcp panel reads the registry's real server list ────────────
+
+
+def test_mcp_reads_servers_from_registry_clients(tmp_path: Path) -> None:
+    class _FakeClient:
+        server_info = {"name": "fs", "version": "1.0"}
+        tools = ["read_file", "write_file"]
+
+        def transport_status(self) -> dict:
+            return {"connected": True, "transport": "stdio"}
+
+    class _FakeRegistry:
+        clients = {"fs": _FakeClient()}
+        tool_map = {"read_file": ("fs", {}), "write_file": ("fs", {})}
+
+        def get_pending_server_names(self) -> list[str]:
+            return ["lazy-server"]
+
+    repl = _Repl()
+    repl._mcp_registry = _FakeRegistry()  # type: ignore[attr-defined]
+    payload = DashboardQueries(_StubHost(tmp_path, repl=repl)).mcp()
+
+    assert payload["servers"] == [
+        {
+            "name": "fs",
+            "server_name": "fs",
+            "version": "1.0",
+            "connected": True,
+            "transport": "stdio",
+            "tools": 2,
+        },
+        {"name": "lazy-server", "pending": True},
+    ]
+    assert payload["tools"] == ["read_file", "write_file"]

@@ -307,6 +307,22 @@ def test_relative_negation_keeps_the_named_write(text):
     assert "plan_out.txt" in contract.allowed_write_paths
 
 
+def test_relative_negation_allowlist_excludes_read_targets():
+    """“读 X；创建 Y；不要修改其他文件”只授权 Y 可写，X 是读目标。
+
+    旧实现用整份 path_refs 当白名单，把只读的 X 也放进可写范围，等于把
+    用户明确「只读」的文件授权成可写。
+    """
+
+    contract = build_turn_contract(
+        "读取 config.json 作为参考；创建 result.py；不要修改其他文件。"
+    )
+
+    assert contract.protect_other_write_paths is True
+    assert contract.allowed_write_paths == ("result.py",)
+    assert "config.json" not in contract.allowed_write_paths
+
+
 def test_relative_negation_denies_unnamed_targets_only():
     context = AgentContext(
         {

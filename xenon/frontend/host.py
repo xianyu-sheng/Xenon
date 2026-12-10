@@ -434,7 +434,7 @@ class ProtocolHost:
                 # The runtime only knows "session"/"scoped"; a turn-scoped
                 # answer is recorded here, against this turn's id, and pushed
                 # to the running policy so it applies immediately.
-                self._remember_turn(capability, targets)
+                self._remember_turn(capability)
             elif choice == "allow":
                 # The durable half (§9: tool + path, 30 min) lives in the
                 # session GrantBook.  Only the interactive bridge used to
@@ -460,19 +460,35 @@ class ProtocolHost:
             return False, "用户取消任务"
         return False, "用户拒绝"
 
-    def _remember_turn(self, capability: Any, targets: list[str]) -> None:
+    def _remember_turn(self, capability: Any) -> None:
         from xenon.kernel.session_grants import TURN_ALLOW, grant_from_choice
 
         book = getattr(self.repl, "_grant_book", None)
-        if book is None or capability is None or not self.turn:
+        # "t" in the panel means "don't ask about this class again this turn",
+        # i.e. the whole capability — the same as the interactive path, which
+        # grants ``targets=("*",)``.  Scoping to the concrete targets shown here
+        # would ask again on the next different target of the same capability,
+        # so the two entries disagreed on what "turn" means.
+        #
+        # The turn id that scopes "this turn" is the kernel's
+        # (``_current_kernel_turn``, ``repl-<uuid>``), not the host's frame id
+        # (``t-N``): the book's ``consume`` matches grants on the kernel id, and
+        # a grant stamped ``t-N`` would be dropped as "a different turn" the
+        # next time the book is read.  Fall back to the frame id only when the
+        # kernel turn has not started.
+        turn = (
+            str(getattr(self.repl, "_current_kernel_turn", "") or "")
+            or self.turn
+        )
+        if book is None or capability is None or not turn:
             return
         grant = grant_from_choice(
             TURN_ALLOW,
             capability=capability,
-            targets=targets or ["*"],
+            targets=("*",),
             workspace=str(getattr(book, "workspace", "") or self.cwd),
             reason=f"this turn: {capability.value}",
-            turn=self.turn,
+            turn=turn,
         )
         if grant is None:
             return
@@ -562,8 +578,11 @@ class ProtocolHost:
 
         def int_ask(prompt: str = "", **kwargs: Any) -> int:
             default = kwargs.get("default", 0)
+            choices = kwargs.get("choices") or []
             value = self._protocol_prompt(
-                str(prompt), default=str(default or ""), choices=[]
+                str(prompt),
+                default=str(default or ""),
+                choices=[str(item) for item in choices],
             )
             try:
                 return int(str(value).strip())

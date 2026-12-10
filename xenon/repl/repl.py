@@ -328,9 +328,17 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
 
             history = self.ctx_mgr.export_history()
             context_store = self.agent_context.to_dict()
-            model_config = self.model_pool.to_config()
+            # 统一用注册表形状持久化（{"models": {...}, "roles": [...]}）：
+            # 模型池的 to_config() 是运行时形状（{alias: cfg}），与 /save 写盘
+            # 的注册表形状不一致，/resume 读回时会把 "roles" 当成别名导致崩溃。
+            # 凭证字段由 session._sanitize_session_data 统一在落盘前剔除。
+            model_config = self.registry.export_config()
             extra = {
                 "working_memory": self.ctx_mgr.get_working_memory(),
+                # ``/save`` persists the tool-result manifest; auto-save must
+                # match, or the most common resume target (``_auto``/``auto-*``)
+                # silently loses it and the model forgets what it already ran.
+                "tool_results": self.ctx_mgr.export_tool_manifest(),
                 "cwd": str(Path.cwd()),
                 "conversation_id": getattr(self, "_conversation_id", ""),
                 # 计划模式是 REPL 会话状态，其家是会话快照（extra），不再靠
@@ -1423,26 +1431,6 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
             console.print(
                 f"[dim]· {pending_count} 个 MCP 服务器已登记（按需连接）[/dim]"
             )
-
-    def _ensure_mcp_ready(self) -> None:
-        """确保所有惰性 MCP 服务器已连接并发现工具。
-
-        在 LLM 决定使用 mcp_call 时调用，或用户执行 /mcp tools 时调用。
-        工具进入模型视角的通道是 catalog（``core+mcp``），不再另生成提示词列表。
-        """
-        registry = getattr(self, "_mcp_registry", None)
-        if not registry or not registry.has_pending_servers():
-            return
-
-        console.print("[dim]· 正在连接 MCP 服务器...[/dim]", end="")
-        try:
-            registry.discover_tools()
-            total = sum(len(c.tools) for c in registry.clients.values())
-            console.print(
-                f"[dim] 就绪（{len(registry.clients)} 个服务器，{total} 个工具）[/dim]"
-            )
-        except Exception as e:
-            console.print(f"[dim] 部分失败: {e}[/dim]")
 
     _FILE_CLAIM_KEYWORDS: list[str] = [
         "已创建",

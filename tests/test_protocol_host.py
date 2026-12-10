@@ -645,6 +645,34 @@ def test_denying_an_approval_only_refuses_that_call() -> None:
     assert cancelled == []
 
 
+def test_a_turn_approval_grants_the_whole_capability_on_the_kernel_turn_id() -> None:
+    """`turn` means "this class, this turn" — identical to the interactive panel.
+
+    The host used to scope the grant to the concrete targets shown and stamp it
+    with the host frame id (``t-N``); the interactive "t" grants the whole
+    capability on the kernel turn id (``repl-<uuid>``).  The two entries must
+    agree, or the same answer asks again on the next target of that class.
+    """
+    from xenon.kernel.contracts import Capability
+    from xenon.kernel.session_grants import GrantBook
+
+    book = GrantBook("/repo")
+    host, _frames = _host()
+    host.turn = "t-5"  # the frame id — must NOT be what scopes the grant
+    host.repl = types.SimpleNamespace(
+        _grant_book=book,
+        _current_kernel_turn="repl-abc123",
+        _active_runtime=None,
+    )
+
+    host._remember_turn(Capability.SHELL)
+
+    grants = list(book)
+    assert len(grants) == 1
+    assert grants[0].targets == ("*",), "turn must cover the whole capability"
+    assert grants[0].turn == "repl-abc123", "the grant must bind to the kernel turn id"
+
+
 def test_an_approval_carries_kernel_advisories() -> None:
     host, frames = _host()
     host.repl = types.SimpleNamespace(
@@ -1060,6 +1088,32 @@ def test_output_printed_before_a_question_is_flushed_first(monkeypatch) -> None:
     assert "anthropic" in flushed["output"]
     host.resolve_prompt(request["id"], "1")
     worker.join(timeout=2)
+
+
+def test_int_prompt_choices_reach_the_ui() -> None:
+    """``/model`` (``rich.prompt.IntPrompt.ask``) used to drop its numbered
+    choices, so the dashboard showed "输入模型编号" with no model list.  The
+    ``int_ask`` protocol patch must forward ``choices`` like ``Prompt.ask``."""
+    import rich.prompt as rich_prompt
+
+    host, frames = _host()
+    picked: dict = {}
+
+    def choose() -> None:
+        with host._protocol_prompts():
+            picked["value"] = rich_prompt.IntPrompt.ask(
+                "输入模型编号", choices=["1", "2", "3"], default="1"
+            )
+
+    worker = threading.Thread(target=choose)
+    worker.start()
+    request = _wait_for(frames, "prompt.request")
+    assert request["choices"] == ["1", "2", "3"]
+    assert request["default"] == "1"
+    host.resolve_prompt(request["id"], "2")
+    worker.join(timeout=2)
+
+    assert picked == {"value": 2}
 
 
 def test_a_model_switch_applies_to_the_next_turn() -> None:

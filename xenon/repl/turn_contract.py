@@ -155,6 +155,13 @@ class PendingAction:
     promise: str
     kind: str = "continuation"  # continuation | approval
     gate_id: str = ""
+    # Write scope the promising turn was running under.  Carried forward so a
+    # bare continuation ("继续") does not silently drop "不要修改其他文件" or a
+    # named protected path: the continuation utterance has no scope signals of
+    # its own, so the scope must travel on the promise, not be re-derived.
+    protected_write_paths: tuple[str, ...] = ()
+    protect_other_write_paths: bool = False
+    allowed_write_paths: tuple[str, ...] = ()
 
 
 def _normalize_utterance(text: str) -> str:
@@ -313,6 +320,15 @@ def _continuation_contract(
         f"延续上一轮未完成的行动（{pending.reason}）"
         if pending.kind != "approval"
         else f"用户确认上一轮搁置的动作（{pending.reason}）"
+    )
+    # A bare confirmation carries no scope signals of its own; inherit the
+    # promising turn's write scope so "不要修改其他文件" and named protected
+    # paths survive the continuation instead of silently vanishing.
+    signals = replace(
+        signals,
+        no_write_targets=pending.protected_write_paths,
+        no_write_others=pending.protect_other_write_paths,
+        no_write_allowed_paths=pending.allowed_write_paths,
     )
     return TurnContract(
         level=level,

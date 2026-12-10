@@ -131,6 +131,28 @@ def test_continuation_never_exceeds_pending_level():
     assert contract.level is ExecutionLevel.READ_ONLY
 
 
+def test_continuation_inherits_the_write_scope():
+    """H3: a bare "继续" must not silently drop the promised write scope.
+
+    "不要修改其他文件" and a named protected path live on the *promise*
+    (PendingAction), not on the continuation utterance, which has no scope
+    signals of its own.  Without carrying them, the relative guard and named
+    protections vanish the moment the user says "继续".
+    """
+
+    pending = _pending(
+        protect_other_write_paths=True,
+        allowed_write_paths=("plan_out.txt",),
+        protected_write_paths=("calc.py",),
+    )
+    contract = build_turn_contract("继续", pending=pending)
+
+    assert contract.continuation
+    assert contract.protect_other_write_paths is True
+    assert contract.allowed_write_paths == ("plan_out.txt",)
+    assert contract.protected_write_paths == ("calc.py",)
+
+
 def test_continuation_without_pending_stays_answer_only():
     contract = build_turn_contract("继续")
     assert not contract.continuation

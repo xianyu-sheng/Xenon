@@ -221,7 +221,7 @@ def _cmd_load(
     **kwargs: Any,
 ) -> str:
     from xenon.engine.context import AgentContext
-    from xenon.repl.session import load_session
+    from xenon.repl.session import load_session, model_config_models
 
     name = args.strip()
     if not name:
@@ -303,13 +303,24 @@ def _cmd_load(
     model_config = data.get("model_config", {})
     if not isinstance(model_config, dict):
         model_config = {}
-    if "model_config" in data:
-        models = model_config.get("models", {})
-        if not isinstance(models, dict):
-            models = {}
-        for alias, mcfg in models.items():
-            if isinstance(mcfg, dict) and mcfg.get("model_id"):
-                registry.add_model(mcfg["model_id"], alias)
+    # Restore every field the registry knows, not just model_id + alias: the
+    # earlier read dropped api_key/base_url/max_tokens/temperature/weight, so a
+    # /load silently returned a differently-configured model than the one saved.
+    _ADD_MODEL_FIELDS = (
+        "api_key",
+        "base_url",
+        "max_tokens",
+        "temperature",
+        "reasoning_effort",
+        "context_window",
+        "weight",
+    )
+    for alias, mcfg in model_config_models(model_config).items():
+        model_id = mcfg.get("model_id")
+        if not model_id:
+            continue
+        kwargs = {k: mcfg[k] for k in _ADD_MODEL_FIELDS if mcfg.get(k) is not None}
+        registry.add_model(model_id, alias, **kwargs)
 
     from xenon.repl.session import cwd_change_notice
 
@@ -354,6 +365,21 @@ def _cmd_sessions(**kwargs: Any) -> str:
 register_command("/resume", "列出 / 恢复保存的会话", "/resume [序号或名称]")
 
 
+def _resume_order(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stable order for the numbered /resume list (M7).
+
+    ``list_sessions`` ranks by access heat (``access_count * 10 - age``), which
+    ``touch_session`` changes on every load.  Listing and "resume by index" are
+    two separate commands, so a heat-ranked index can point at a different
+    session than the one the user saw.  Save-time is immutable across loads:
+    newest save first, name as the tiebreak.
+    """
+    return sorted(
+        sessions,
+        key=lambda s: (-int(s.get("saved_at_ts") or 0), str(s.get("name") or "")),
+    )
+
+
 @command_handler("/resume")
 def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
     """断点恢复：列出所有会话，或按序号/名称加载指定会话。"""
@@ -373,7 +399,7 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
     arg = args.strip()
 
     if not arg:
-        sessions = list_sessions()
+        sessions = _resume_order(list_sessions())
         if not sessions:
             return "没有已保存的会话。使用 /save <名称> 手动保存，或退出时自动保存。"
 
@@ -410,7 +436,7 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
         console_out.print(table)
         return ""
 
-    sessions = list_sessions()
+    sessions = _resume_order(list_sessions())
     if arg.isdigit():
         idx = int(arg)
         if idx < 1 or idx > len(sessions):
@@ -490,15 +516,29 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
         restored_context = AgentContext(initial=context_store)
         repl.agent_context = restored_context
         repl._session_state["agent_context"] = restored_context
+        # M8：会话身份要回到唯一真相源。context_store 存的是保存那一刻的
+        # ``_session_id``；不写回会让 agent_context 拿着旧 id，而
+        # ``repl._session_id``/``ctx_mgr.session_id`` 仍是本进程新生成的，
+        # ``_session_id_of`` 读旧、tool-result 缓存键用新，MCP 工具契约缓存键
+        # 与工具结果缓存键就此分叉。resume 是续接同一会话，身份必须一致。
+        saved_session_id = str(
+            restored_context.get("_session_id")
+            or getattr(repl, "_conversation_id", "")
+            or getattr(repl, "_session_id", "")
+        )
+        repl._session_id = saved_session_id
+        repl.ctx_mgr.session_id = saved_session_id
         from xenon.repl.kernel_evidence import restore_session_pointer
 
         restore_session_pointer(repl, extra)
         restored_context.set_tool_checkpoint_callback(repl._persist_tool_checkpoint)
         recovery_notice = recover_tool_execution_checkpoint(restored_context)
 
-        mc = model_config
-        if mc and repl.model_pool.is_empty():
-            repl.model_pool.from_config(mc)
+        from xenon.repl.session import model_config_models
+
+        models = model_config_models(model_config)
+        if models and repl.model_pool.is_empty():
+            repl.model_pool.from_config(models)
 
         from xenon.repl.session import cwd_change_notice
 

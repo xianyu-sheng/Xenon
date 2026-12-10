@@ -50,3 +50,22 @@ def test_auto_display_name_distinguishes_current_and_archived(tmp_path, monkeypa
     labels = {session_mod.session_display_name(s) for s in sessions}
     assert "[上次自动保存]" in labels
     assert any(label.startswith("[自动保存]") for label in labels)
+
+
+def test_list_sessions_includes_empty_history_sessions(tmp_path, monkeypatch):
+    """空历史会话「存了却反查不到」——列表必须可见，否则 --resume 报不存在。"""
+
+    monkeypatch.setattr(session_mod, "SESSIONS_DIR", tmp_path)
+    session_mod.save_session(
+        "empty",
+        history=[],
+        context_store={},
+        model_config={},
+        extra={"paradigm": "plan"},
+    )
+
+    sessions = session_mod.list_sessions()
+
+    assert [s["name"] for s in sessions] == ["empty"]
+    assert sessions[0]["messages"] == 0
+    assert sessions[0]["path"].endswith("empty.json")

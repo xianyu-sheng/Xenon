@@ -254,7 +254,7 @@ def test_multiple_edits_to_one_file_are_one_claim(tmp_path: Path) -> None:
         ],
     )
 
-    claims, _ = read_claude_code_claims(transcript, workspace=tmp_path)
+    claims, _, _ = read_claude_code_claims(transcript, workspace=tmp_path)
 
     assert len(claims) == 1
     assert claims[0].calls == 2
@@ -270,7 +270,7 @@ def test_a_write_then_edit_is_a_changed_file_not_a_created_one(tmp_path: Path) -
         ],
     )
 
-    claims, _ = read_claude_code_claims(transcript, workspace=tmp_path)
+    claims, _, _ = read_claude_code_claims(transcript, workspace=tmp_path)
 
     assert claims[0].kind is PropositionKind.FILE_CHANGED
 
@@ -283,7 +283,7 @@ def test_a_truncated_transcript_does_not_abort_the_audit(tmp_path: Path) -> None
         encoding="utf-8",
     )
 
-    claims, _ = read_claude_code_claims(path, workspace=tmp_path)
+    claims, _, _ = read_claude_code_claims(path, workspace=tmp_path)
 
     assert [item.path for item in claims] == ["calc.py"]
 
@@ -1271,12 +1271,49 @@ def test_codex_pairs_patch_end_with_its_call(tmp_path: Path, failure: dict) -> N
     assert result.evidence_status == "verified"
 
 
+@pytest.mark.parametrize("status", ["failed", "declined"])
+def test_codex_output_object_rejection_via_status_drops_the_patch(
+    tmp_path: Path, status: str
+) -> None:
+    """A ``*_call_output`` that reports ``"status": "failed"/"declined"`` drops it.
+
+    The structured-output branch once only honoured ``success is False`` and a
+    non-zero ``exit_code``, never the ``status`` field this format family uses
+    (a call record carries ``"status": "completed"``).  A rejection surfaced as
+    ``{"status": "declined"}`` was therefore read as "not failed", its patch kept
+    as a claim, and then contradicted — the false accusation this module exists
+    to prevent.
+    """
+
+    items = [
+        {
+            "type": "custom_tool_call",
+            "name": "apply_patch",
+            "call_id": "bad",
+            "input": "*** Begin Patch\n*** Add File: absent.py\n+x\n*** End Patch",
+        },
+        {
+            "type": "custom_tool_call_output",
+            "call_id": "bad",
+            "output": {"status": status},
+        },
+    ]
+    transcript = _write_transcript(
+        tmp_path / "rollout.jsonl",
+        [{"type": "response_item", "payload": item} for item in items],
+    )
+
+    result = audit(transcript, workspace=tmp_path, probe=FakeProbe(dirty=()))
+
+    assert result.claimed_changes == ()
+
+
 def test_codex_adapter_reads_files_and_commands(tmp_path: Path) -> None:
     from xenon.external import CodexAdapter
 
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    changes, commands = CodexAdapter().read(CODEX_FIXTURE, workspace=workspace)
+    changes, commands, _ = CodexAdapter().read(CODEX_FIXTURE, workspace=workspace)
 
     paths = {item.path: item for item in changes}
     assert set(paths) == {"outputs/summary.md", "outputs/plan.md"}
@@ -1465,7 +1502,7 @@ def test_codex_parser_tolerates_a_noisy_and_truncated_rollout(
 
     adapter = CodexAdapter()
     assert adapter.sniff(transcript) is True
-    changes, commands = adapter.read(transcript, workspace=tmp_path)
+    changes, commands, _ = adapter.read(transcript, workspace=tmp_path)
 
     assert [(item.path, item.kind) for item in changes] == [
         ("added.py", PropositionKind.FILE_CREATED),

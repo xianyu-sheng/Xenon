@@ -500,3 +500,145 @@ test('the composer says when the kernel is waiting for an answer', async () => {
   assert.match(element('input').placeholder, /回答上方的问题/);
   assert.match(element('cards').innerHTML, /选择模型/);
 });
+
+test('the prompt card lists pickable choices as answerable buttons', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  context.render({
+    ...SNAPSHOT,
+    state: {
+      ...SNAPSHOT.state,
+      prompt: {
+        id: 'p-1',
+        message: '选择模型',
+        default: '',
+        secret: false,
+        choices: ['1. pro — vendor/pro', '2. mini — vendor/mini'],
+      },
+    },
+  });
+  const cards = element('cards').innerHTML;
+  assert.match(cards, /1\. pro — vendor\/pro/);
+  assert.match(cards, /2\. mini — vendor\/mini/);
+  // Numbered picker rows answer with the leading index, which the kernel's
+  // `ask_choice` maps back to the value; plain choices answer verbatim.
+  assert.match(cards, /data-prompt="1"/);
+  assert.match(cards, /data-prompt="2"/);
+});
+
+test('plain choice buttons answer with the choice verbatim', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  context.render({
+    ...SNAPSHOT,
+    state: {
+      ...SNAPSHOT.state,
+      prompt: { id: 'p-2', message: '继续？', default: 'y', secret: false, choices: ['y', 'n'] },
+    },
+  });
+  const cards = element('cards').innerHTML;
+  assert.match(cards, /data-prompt="y"/);
+  assert.match(cards, /data-prompt="n"/);
+  assert.doesNotMatch(cards, /data-prompt=""/);
+});
+
+test('an empty session shows the welcome card with the model and startup facts', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  context.render({
+    ...SNAPSHOT,
+    state: {
+      ...SNAPSHOT.state,
+      transcript: [],
+      ready: {
+        cwd: 'D:/work',
+        mode: '单循环',
+        modeDescription: 'Plan → React',
+        version: '9.9.9',
+        models: ['vendor/pro', 'vendor/mini'],
+        setupNeeded: false,
+        modelCount: 2,
+        probed: true,
+        availableProviders: 1,
+        failures: [],
+      },
+    },
+  });
+  const transcript = element('transcript').innerHTML;
+  assert.match(transcript, /XENON/);
+  assert.match(transcript, /vendor\/pro \+1/);
+  assert.match(transcript, /已准备 2 个模型/);
+  assert.match(transcript, /auto 按任务难度选择/);
+});
+
+test('the welcome card surfaces a missing API key and provider failures', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  context.render({
+    ...SNAPSHOT,
+    state: {
+      ...SNAPSHOT.state,
+      transcript: [],
+      ready: {
+        cwd: 'D:/work',
+        mode: '单循环',
+        version: '9.9.9',
+        models: [],
+        setupNeeded: true,
+        modelCount: 0,
+        failures: [{ name: 'OpenAI', reason: '认证失败' }],
+      },
+    },
+  });
+  const transcript = element('transcript').innerHTML;
+  assert.match(transcript, /尚未配置 API Key，输入 \/setup 进入配置向导/);
+  assert.match(transcript, /OpenAI 模型列表不可用：认证失败；已跳过/);
+});
+
+test('the welcome card disappears once a real turn starts', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  // Notice-only transcript still shows the card.
+  assert.match(element('transcript').innerHTML, /Your AI coding workspace/);
+  context.render({
+    ...SNAPSHOT,
+    state: {
+      ...SNAPSHOT.state,
+      transcript: [{ kind: 'report', title: '会话报告', lines: ['done'] }],
+    },
+  });
+  assert.doesNotMatch(element('transcript').innerHTML, /Your AI coding workspace/);
+});
+
+test('the meta bar shows the live context, cost and compact facts', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  context.render({
+    ...SNAPSHOT,
+    state: {
+      ...SNAPSHOT.state,
+      status: {
+        cwd: 'D:/work',
+        mode: '单循环',
+        level: 'auto',
+        models: ['vendor/model'],
+        context_used_pct: 0.432,
+        max_tokens: 128000,
+        cache_hit_pct: 50,
+        cost_cny: 0.01,
+        savings_pct: 50,
+        messages: 12,
+        session_elapsed_seconds: 90,
+        streaming: true,
+        needs_compact: true,
+      },
+    },
+  });
+  const meta = element('meta').innerHTML;
+  assert.match(meta, /级别 <b>auto<\/b>/);
+  assert.match(meta, /上下文 <b>43\.2% · 128K<\/b>/);
+  assert.match(meta, /缓存 50%/);
+  assert.match(meta, /省 50%/);
+  assert.match(meta, /12 条消息/);
+  assert.match(meta, /⚠ \/compact/);
+});

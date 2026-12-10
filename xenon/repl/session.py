@@ -336,6 +336,25 @@ def _session_path(name: str, sessions_dir: Path) -> Path:
     return filepath
 
 
+def model_config_models(model_config: Any) -> dict[str, Any]:
+    """Normalize a persisted ``model_config`` to ``{alias: cfg}``.
+
+    Sessions on disk carry one of two shapes depending on which writer saved
+    them: ``/save`` and auto-save write the registry shape
+    ``{"models": {alias: cfg}, "roles": [...]}``, while older auto-saves wrote
+    the runtime pool shape ``{alias: cfg}``.  Every reader that has to feed a
+    model back into the pool or registry goes through this one function instead
+    of guessing the shape, so a session saved by either writer resumes cleanly.
+    """
+    if not isinstance(model_config, dict):
+        return {}
+    models = model_config.get("models")
+    if isinstance(models, dict):
+        return {k: v for k, v in models.items() if isinstance(v, dict)}
+    # Legacy pool shape: the top level is already {alias: cfg}.
+    return {k: v for k, v in model_config.items() if isinstance(v, dict)}
+
+
 def save_session(
     name: str,
     history: list[dict[str, Any]],
@@ -427,9 +446,11 @@ def list_sessions() -> list[dict[str, Any]]:
         try:
             data = _load_and_migrate(f)
             history = data.get("history")
-            # 跳过空会话
-            if not isinstance(history, list) or not history:
-                continue
+            # 空历史会话也是合法会话：只保存了元数据/问候、或保存时 history
+            # 尚未写入，都属于「存了」。列表必须可见，否则「/save 成功却
+            # 反查不到」——这正是 --resume 报「会话不存在」的根因。
+            if not isinstance(history, list):
+                history = []
             extra = data.get("extra", {})
             if not isinstance(extra, dict):
                 extra = {}

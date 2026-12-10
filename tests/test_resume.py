@@ -299,3 +299,158 @@ class TestAutoSaveGuard:
         assert first is not None
         data = json.loads(first.read_text(encoding="utf-8"))
         assert len(data["history"]) == 2
+
+
+class TestModelConfigShapeRoundtrip:
+    """H1: 会话 model_config 有两种历史形状，读者必须统一归一化。
+
+    ``/save`` 写注册表形状 ``{"models": {alias: cfg}, "roles": [...]}``，旧版
+    自动保存写模型池形状 ``{alias: cfg}``。二者都会落盘，任何读者都不能猜形状；
+    否则 /resume 会把 "models" / "roles" 两个包装键当成模型别名，注册出两条
+    model_id 为空的垃圾模型，而真正配置的模型被静默丢弃。
+    """
+
+    def test_registry_shape_restores_the_real_model_not_the_wrappers(
+        self, tmp_path, monkeypatch
+    ):
+        import xenon.repl.session as mod
+        from xenon.repl.model_pool import ModelPool
+        from xenon.repl.session import model_config_models
+
+        monkeypatch.setattr(mod, "SESSIONS_DIR", tmp_path)
+        path = save_session(
+            "h1",
+            history=[{"role": "user", "content": "hello"}],
+            context_store={},
+            model_config={
+                "models": {
+                    "pro": {
+                        "model_id": "deepseek/pro",
+                        "weight": 2.0,
+                        "max_tokens": 8000,
+                    }
+                },
+                "roles": {"planner": ["pro"]},
+            },
+        )
+        assert path is not None
+
+        loaded = load_session("h1")["model_config"]
+        models = model_config_models(loaded)
+        assert models == {
+            "pro": {"model_id": "deepseek/pro", "weight": 2.0, "max_tokens": 8000}
+        }
+        # 修复点：归一化后喂给 from_config，池里只有 "pro"，没有 "models"/"roles"
+        # 两条 model_id 为空的垃圾条目。
+        pool = ModelPool()
+        pool.from_config(models)
+        entries = {e.alias: e.model_id for e in pool.list_all()}
+        assert entries == {"pro": "deepseek/pro"}
+
+    def test_model_config_models_accepts_both_shapes(self):
+        from xenon.repl.session import model_config_models
+
+        # 注册表形状 → {alias: cfg}
+        assert model_config_models(
+            {"models": {"a": {"model_id": "x/a"}}, "roles": {}}
+        ) == {"a": {"model_id": "x/a"}}
+        # 旧模型池形状 → 原样
+        assert model_config_models({"a": {"model_id": "x/a"}}) == {
+            "a": {"model_id": "x/a"}
+        }
+        # 垃圾输入 → 空
+        assert model_config_models(None) == {}
+        assert model_config_models(["x"]) == {}
+        assert model_config_models({"models": "oops"}) == {}
+
+    def test_auto_save_persists_registry_shape(self, tmp_path, monkeypatch):
+        """_auto_save_session 必须与 /save 同形状，否则 /load 读不到模型。"""
+        import xenon.repl.session as mod
+        from xenon.repl.model_registry import ModelRegistry
+        from xenon.repl.repl import REPL
+
+        monkeypatch.setattr(mod, "SESSIONS_DIR", tmp_path)
+        registry = ModelRegistry()
+        registry.add_model("openai/test", "test", weight=1.5, max_tokens=4000)
+        registry.assign_role("planner", ["test"])
+        repl = REPL(registry=registry, streaming=False)
+        repl._auto_save_session(cleanup=False)
+
+        loaded = load_session("_auto")["model_config"]
+        assert "models" in loaded and "roles" in loaded
+        assert loaded["models"]["test"]["model_id"] == "openai/test"
+        assert loaded["roles"] == {"planner": ["test"]}
+
+
+def test_auto_save_persists_tool_results(tmp_path, monkeypatch):
+    """M5: auto-save must persist the tool-result manifest exactly like /save.
+
+    ``_auto``/``auto-*`` is the resume target a user actually hits; before the
+    fix ``_auto_save_session`` dropped ``tool_results``, so a resumed model
+    forgot what it had already run.  The manifest is the same shape
+    ``ContextManager.export_tool_manifest`` / ``record_tool_result`` produce.
+    """
+    import xenon.repl.session as mod
+    from xenon.repl.model_registry import ModelRegistry
+    from xenon.repl.repl import REPL
+
+    monkeypatch.setattr(mod, "SESSIONS_DIR", tmp_path)
+    registry = ModelRegistry()
+    registry.add_model("openai/test", "test", weight=1.5, max_tokens=4000)
+    registry.assign_role("planner", ["test"])
+    repl = REPL(registry=registry, streaming=False)
+    repl.ctx_mgr.record_tool_result(
+        result_id="tr_1", tool="read_file", success=True, summary="ok"
+    )
+    repl._auto_save_session(cleanup=False)
+
+    extra = load_session("_auto")["extra"]
+    assert extra["tool_results"] == [
+        {
+            "result_id": "tr_1",
+            "tool": "read_file",
+            "success": True,
+            "status": "succeeded",
+            "summary": "ok",
+            "raw_sha256": "",
+            "raw_bytes": 0,
+        }
+    ]
+
+
+def test_resume_reunifies_the_session_identity(tmp_path, monkeypatch):
+    """M8: after resume the three identity holders must agree on one id.
+
+    ``agent_context["_session_id"]`` was restored from the saved context store
+    while ``repl._session_id``/``ctx_mgr.session_id`` kept the freshly generated
+    id — ``_session_id_of`` then read the old id, the tool-result cache key used
+    the new one, and the MCP tool contract cache key diverged from both.
+    Resuming continues the *same* conversation, so identity must rejoin.
+    """
+    import xenon.repl.session as mod
+    from xenon.repl.command_groups.session import _cmd_resume
+    from xenon.repl.model_registry import ModelRegistry
+    from xenon.repl.repl import REPL
+
+    monkeypatch.setattr(mod, "SESSIONS_DIR", tmp_path)
+
+    def make_repl() -> REPL:
+        registry = ModelRegistry()
+        registry.add_model("openai/test", "test")
+        registry.assign_role("planner", ["test"])
+        return REPL(registry=registry, streaming=False)
+
+    original = make_repl()
+    original.ctx_mgr.add_message("user", "hi")
+    original.ctx_mgr.add_message("assistant", "yo")
+    old_id = original._session_id
+    original._auto_save_session(cleanup=False)
+
+    resumed = make_repl()
+    assert resumed._session_id != old_id, "a fresh process starts with a new id"
+    result = _cmd_resume(args="_auto", session_state={"_repl": resumed})
+
+    assert "已恢复" in result
+    assert resumed._session_id == old_id
+    assert resumed.agent_context.get("_session_id") == old_id
+    assert resumed.ctx_mgr.session_id == old_id
