@@ -22,22 +22,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from xenon.harness.child import _grant_from_payload
+from xenon.harness.child import CHILD_PROFILES, _grant_from_payload
 from xenon.harness.llm import ModelConfig
 from xenon.harness.runner import run_task
 from xenon.kernel.policies import PermissionMode
-from xenon.kernel.strategies import LoopProfile
-
-# Mirrors ``xenon.harness.child.CHILD_PROFILES``.  Duplicated deliberately: the
-# worker must stay importable without the parent module (a child process has no
-# parent state), and the parent validates the name before spawning anyway.
-PROFILES: dict[str, LoopProfile] = {
-    "react": LoopProfile(),
-    "plan-execute": LoopProfile(plan=True, step_scope=True, follow_plan=True),
-    "plan-react": LoopProfile(plan=True, step_scope=True, step_calls=6),
-    "kernel": LoopProfile(plan=True, step_scope=True, step_calls=6),
-    "reflection": LoopProfile(reflect_rounds=1, reflect_calls=1),
-}
 
 
 def model_from_spec(raw: dict[str, Any]) -> ModelConfig:
@@ -84,10 +72,10 @@ def run_spec(spec: dict[str, Any], *, client: Any = None) -> dict[str, Any]:
     from xenon.harness.llm import build_llm_loop_strategy
 
     profile_name = str(spec.get("profile") or "kernel")
-    if profile_name not in PROFILES:
+    if profile_name not in CHILD_PROFILES:
         raise KeyError(f"unknown child profile: {profile_name}")
     strategy = build_llm_loop_strategy(
-        model_from_spec(spec["model"]), PROFILES[profile_name], client=client
+        model_from_spec(spec["model"]), CHILD_PROFILES[profile_name], client=client
     )
     # A child has no terminal, so its only way to obtain a grant is to ask the
     # parent.  Without a broker it would fail closed on every verify/shell.

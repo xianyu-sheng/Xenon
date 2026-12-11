@@ -4,6 +4,38 @@
 
 ## [Unreleased]
 
+### fix：全链路审查 SUSPECT 项收口（双表漂移 / 协议名漂移 / turn-id 双身份 / 死键）
+
+上一轮 6 链审查标记的 SUSPECT 项，同属「两处各写一份、或写端改了读端没跟上」：
+
+- **CHILD_PROFILES/PROFILES 双表漂移**：`child_worker.py` 复制了一份 `PROFILES` 表，
+  与 `child.py` 的 `CHILD_PROFILES` 各自演化。现 worker 直接 import `CHILD_PROFILES`，
+  单一真相源；worker 依旧无父进程状态可独立 import（import 的是模块常量，非运行时态）。
+- **协议名漂移**：`kernel/protocols.py` 的 `Ledger` 协议声明 `projection`，真实
+  `ledger/store.py` 实现的是 `project`。现协议改为 `project`，与实现一致，静态类型
+  与运行时不再各说各话。
+- **Codex 退出码正则过严**：`Exit code:` 后只允许一个空格，多空格（`Exit code:  1`）
+  会漏判非零退出。现 `[ \t]*` 容错任意空白。
+- **`_session_id` 双身份**：`tool_executor.py` 与 `tool_result_tools.py` 仍保留
+  `or context.get("_repl_session_id")` 的死回退，`_repl_session_id` 全仓库已无写入方。
+  现只读 `_session_id`，单一键名。
+- **两套 turn-id 命名空间**：`RuntimeAdapter.run` 过去在调用方未传 `task_id` 时自造
+  `repl-{uuid}`，而 `run_kernel_turn` 又单独生成一份给审批面板与 session-grant 记账，
+  同一轮两个 id。现 adapter 增加 `turn_id` 字段，`run` 回退到 `self.turn_id` 再自造，
+  审批面板、grant 记账、失败台账共用同一个 turn-id。
+- **child 任务默认权限 fail-closed**：`run_child_task`/`run_child_tasks` 默认
+  `AUTO_EDIT`，未显式授权的子任务会先写后审。现默认 `READ_ONLY`，由父进程显式升级。
+- **失败回合台账指针健壮化**：`run_kernel_turn` 的异常分支过去直接读
+  `adapter.ledger_dir`，若异常发生在 adapter/turn_id 构建之前会 NameError 掩盖原错误。
+  现先初始化 `adapter=None`、`turn_id=""`，并在 `adapter is not None and turn_id`
+  时再记录失败台账。
+
+- 回归：`test_child_tasks_fail_closed_by_default`（断言两个入口默认 `READ_ONLY`）、
+  `test_the_worker_rejects_an_unknown_profile` 改为断言 `CHILD_PROFILES` 单一来源。
+  CI 对齐验证：`ruff` 全绿、5 个 guard 脚本全绿、`compileall` 全绿、offline 套件
+  **4765 passed, 75 skipped, 45 deselected**、e2e 6 passed、false-completion 9/9 无
+  mismatch、replay/metrics 冒烟正常。
+
 ### fix：全链路审查 3 条 LOW 收口（死代码 / 失败声明计数 / 空会话可见性）
 
 上一轮 6 链审查的 3 条 LOW 一次性修掉，同属「写端改了读端没跟上」：

@@ -410,11 +410,25 @@ def test_the_worker_payload_is_what_the_parent_reads(tmp_path: Path) -> None:
 
 
 def test_the_worker_rejects_an_unknown_profile(tmp_path: Path) -> None:
-    from xenon.harness.child_worker import PROFILES, run_spec
+    from xenon.harness.child import CHILD_PROFILES
+    from xenon.harness.child_worker import run_spec
 
-    assert "not-a-profile" not in PROFILES
+    assert "not-a-profile" not in CHILD_PROFILES
     with pytest.raises(KeyError):
         run_spec(_spec(tmp_path, profile="not-a-profile"))
+
+
+def test_child_tasks_fail_closed_by_default() -> None:
+    """A child spawned without an explicit grant must start READ_ONLY.
+
+    The parent is the only party that can bless a write grant; defaulting to
+    ``AUTO_EDIT`` would let an unbrokered child mutate the workspace before any
+    verify/shell gate could fail it closed.
+    """
+
+    for fn in (run_child_task, run_child_tasks):
+        default = inspect.signature(fn).parameters["permission"].default
+        assert default is PermissionMode.READ_ONLY
 
 
 def test_the_worker_main_writes_the_outcome_atomically(tmp_path: Path) -> None:

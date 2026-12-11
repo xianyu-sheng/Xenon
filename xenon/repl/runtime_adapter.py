@@ -19,7 +19,13 @@ from xenon.harness.llm import (
     ModelConfig,
     build_llm_loop_strategy,
 )
-from xenon.harness.runner import HarnessRun, result_json, resume_task, run_task
+from xenon.harness.runner import (
+    HarnessRun,
+    ledger_path_for,
+    result_json,
+    resume_task,
+    run_task,
+)
 from xenon.kernel.contracts import (
     CallTool,
     Capability,
@@ -830,6 +836,10 @@ class RuntimeAdapter:
         # The conversation this task belongs to (doc §3.2).  Empty for a host
         # without one: the session-history query then falls back to workspace.
         self.session_id = session_id
+        #: The turn id the caller chose (set before ``run`` so the approval
+        #: panel and the session-grant book agree).  ``run`` falls back to it
+        #: before inventing its own, so there is exactly one turn-id namespace.
+        self.turn_id = ""
         self.permission = permission
         self.ledger_dir = (
             Path(ledger_dir).expanduser()
@@ -972,7 +982,7 @@ class RuntimeAdapter:
             tool_runtime=self.tool_runtime,
             workspace=self.workspace,
             ledger_dir=self.ledger_dir,
-            task_id=task_id or f"repl-{uuid.uuid4().hex[:12]}",
+            task_id=task_id or self.turn_id or f"repl-{uuid.uuid4().hex[:12]}",
             permission=self.permission,
             finalize=self.finalize,
             max_steps=self.max_steps,
@@ -1751,6 +1761,11 @@ def run_kernel_turn(
     if callback is None:
         callback = repl._make_callback()
     sync_context_window(repl, model_ids)
+    # The except path reports the failed turn's (partial) ledger.  These must
+    # exist even when the failure happens before the adapter or turn id is
+    # built, or the except block would NameError while handling the failure.
+    turn_id = ""
+    adapter = None
     try:
         adapter = RuntimeAdapter.from_repl(
             repl,
@@ -1884,6 +1899,14 @@ def run_kernel_turn(
         # A failed kernel turn must not leave legacy task state behind either.
         repl._last_kernel_error = exc
         _clear_legacy_task_state(repl)
+        # The runner wrote the ledger before the strategy ran, so a failed turn
+        # still has a (partial) ledger.  Point /evidence at it — otherwise the
+        # pointer stays on the previous turn and the failure is invisible.
+        if adapter is not None and turn_id:
+            _failed_ledger = ledger_path_for(turn_id, adapter.ledger_dir)
+            if _failed_ledger.exists():
+                repl._last_kernel_ledger = _failed_ledger
+                repl._last_kernel_task_id = turn_id
         _console_for(repl).print(f"[red]Kernel runtime error: {exc}[/red]")
         add_message = getattr(repl.ctx_mgr, "add_assistant_message", None)
         if callable(add_message):

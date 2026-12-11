@@ -525,7 +525,7 @@ class ToolExecutor:
     def _ensure_result_store(self, context: AgentContext) -> ToolResultStore | None:
         """Create a session cache lazily from the REPL context when available."""
         if self.result_store is None:
-            session_id = context.get("_session_id") or context.get("_repl_session_id")
+            session_id = context.get("_session_id")
             if session_id:
                 self.result_store = ToolResultStore(str(session_id))
                 # TTL is best-effort and must never block a tool call.

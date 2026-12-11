@@ -668,7 +668,7 @@ _CODEX_COMMAND_TOOLS = frozenset(
 )
 
 # The Codex text formatter puts the exit code on the first line, before tool output.
-_CODEX_NONZERO_EXIT_HEADER = re.compile(r"Exit code: -?0*[1-9][0-9]*[ \t]*(?:\r?\n|$)")
+_CODEX_NONZERO_EXIT_HEADER = re.compile(r"Exit code:[ \t]*-?0*[1-9][0-9]*[ \t]*(?:\r?\n|$)")
 # Some rollouts carry only the patch tool's diagnostic in the output string.  Both
 # patterns below are read with ``re.match``, which anchors at the start of the string;
 # they must never be switched to ``re.search``, or a success that merely quotes one of

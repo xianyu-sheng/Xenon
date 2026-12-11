@@ -14,7 +14,7 @@ class ToolResultToolsMixin:
     def _tool_result_read(self, context: Any) -> dict[str, Any]:
         store = context.get("_tool_result_store")
         if store is None:
-            session_id = context.get("_session_id") or context.get("_repl_session_id")
+            session_id = context.get("_session_id")
             if session_id:
                 from xenon.nodes.tool_results import ToolResultStore
 

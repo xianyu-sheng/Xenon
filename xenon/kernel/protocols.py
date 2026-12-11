@@ -194,7 +194,7 @@ class Ledger(Protocol):
 
     def watermark(self) -> int: ...
 
-    def projection(
+    def project(
         self, name: str, up_to_seq: int | None = None
     ) -> Mapping[str, Any]: ...
 
