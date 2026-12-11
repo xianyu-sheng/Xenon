@@ -1,8 +1,7 @@
 name: Publish to PyPI
 
-# 仅手动触发：用户决定暂不发布 PyPI（GitHub Releases 已挂 wheel，
-# 安装路径足够）。将来想发时：建项目 + 配 Trusted Publisher，再把
-# `push: tags: ["v*"]` 加回来；版本一致性校验步骤已就绪。
+# 手动触发：把当前源码里的版本号发布到 PyPI（Trusted Publisher / OIDC，无 token）。
+# 与 release.yml 的构建路径一致：先 stage 前端 bundle 再 build，缺 bundle 就拒绝发布。
 on:
   workflow_dispatch:
 
@@ -23,18 +22,39 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Install build tools
         run: pip install build twine
 
-      - name: Verify tag matches package version
-        run: |
-          python -c "import os,sys,xenon; t=os.environ['GITHUB_REF_NAME'].lstrip('v'); sys.exit(0 if xenon.__version__==t else f'tag {t} != version {xenon.__version__}')"
+      - name: Show the version being published
+        run: python -c "import xenon; print(f'publishing xenon-harness=={xenon.__version__}')"
+
+      # 与 release.yml / CI package job 共用同一个脚本，避免「两处各写一套构建逻辑」漂移。
+      - name: Stage the front-end bundle
+        run: python scripts/build_frontend_assets.py
 
       - name: Build package
         run: python -m build
 
       - name: Check package
         run: twine check dist/*
+
+      # 缺 bundle 的 wheel 安装后 `xenon` 起不来。宁可发布失败，也不发这种包。
+      - name: Refuse to publish without the front-end
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          wheel = glob.glob("dist/*.whl")[0]
+          expected = "xenon/frontend/assets/xenon-ui.js"
+          assert expected in zipfile.ZipFile(wheel).namelist(), f"{expected} missing from {wheel}"
+          print(f"ok: {expected} is in {wheel}")
+          PY
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
