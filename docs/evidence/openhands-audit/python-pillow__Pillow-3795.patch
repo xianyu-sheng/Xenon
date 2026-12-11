@@ -1,0 +1,31 @@
+diff --git a/src/PIL/Image.py b/src/PIL/Image.py
+index ee7d2c5..02ab082 100644
+--- a/src/PIL/Image.py
++++ b/src/PIL/Image.py
+@@ -460,6 +460,26 @@ def _getdecoder(mode, decoder_name, args, extra=()):
+         decoder = getattr(core, decoder_name + "_decoder")
+         return decoder(mode, *args + extra)
+     except AttributeError:
++        # Special handling for TIFF compression types that should use libtiff
++        tiff_compression_types = [
++            "tiff_ccitt", "group3", "group4", "tiff_lzw", "tiff_jpeg",
++            "tiff_adobe_deflate", "tiff_raw_16", "tiff_thunderscan", "tiff_deflate"
++        ]
++        if decoder_name in tiff_compression_types:
++            try:
++                decoder = getattr(core, "libtiff_decoder")
++                # For libtiff decoder, we need exactly 4 arguments after mode:
++                # (rawmode, compression_name, fp, ifd_offset)
++                # The tile args format is (rawmode, compression_name, fp)
++                # We need to add ifd_offset (0 for streaming cases)
++                if len(args) >= 3:
++                    libtiff_args = args + (0,)  # Add ifd_offset=0
++                    return decoder(mode, *libtiff_args)
++                else:
++                    # Fallback if we don't have enough args
++                    raise IOError("insufficient arguments for libtiff decoder")
++            except AttributeError:
++                pass
+         raise IOError("decoder %s not available" % decoder_name)
+ 
+ 

@@ -1,0 +1,4 @@
+# Patch fixtures must stay LF: `git apply` rejects CRLF context lines, and
+# core.autocrlf=true (the Windows default) would otherwise rewrite them to CRLF
+# on checkout — silently breaking `docs/evidence/openhands-audit/run.py`.
+*.patch text eol=lf
