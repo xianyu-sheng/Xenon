@@ -100,15 +100,17 @@ xenon audit-external session.jsonl --workspace . --redact    # 报告里的绝�
 
 ## 复现与源码
 
-- 仓库：[github.com/xianyu-sheng/Xenon](https://github.com/xianyu-sheng/Xenon)
+- 仓库：https://github.com/xianyu-sheng/Xenon
+- **复现实验（一键，含原始轨迹 + patch + run.py）**：
+  https://github.com/xianyu-sheng/Xenon/tree/main/docs/evidence/openhands-audit
 - 复现上面的 OpenHands 案例（exit 0 即结论一致；先按上文装好 `xenon-harness`）：
   ```bash
   git clone https://github.com/xianyu-sheng/Xenon && cd Xenon
   python docs/evidence/openhands-audit/run.py
   ```
   脚本会拉取 Pillow 到基线 commit、打上模型的 patch、跑 `audit-external` 并对账断言。
-  完整复现指南见 [docs/evidence/openhands-audit/README.md](https://github.com/xianyu-sheng/Xenon/blob/main/docs/evidence/openhands-audit/README.md)
-  （含手动跑每一步的命令，以及原始轨迹 / patch 两个 fixture）。
+  完整复现指南（含手动跑每一步的命令）：
+  https://github.com/xianyu-sheng/Xenon/blob/main/docs/evidence/openhands-audit/README.md
 - 完整用法：[docs/reference/EXTERNAL_AUDIT.md](https://github.com/xianyu-sheng/Xenon/blob/main/docs/reference/EXTERNAL_AUDIT.md)
 
 如果你也被 agent 的「谎报」坑过，欢迎拿它审一下你的会话日志，把抓到的 case [发个 issue](https://github.com/xianyu-sheng/Xenon/issues/new?template=agent-claim-case.md) 一起聊聊——仓库里备了专门的 case 模板，照着粘贴即可。
