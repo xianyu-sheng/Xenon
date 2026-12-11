@@ -61,6 +61,8 @@ $ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspa
 
 接一个新 agent 只是写一个 adapter——一个记录读取器 + 一张工具语义表，不是一条新流水线；这个契约由跑遍每个 adapter 的测试钉住。要往哪走、以及刻意不做什么，见 [DIRECTION](docs/DIRECTION.md)。
 
+一条真实的 OpenHands 会话已被端到端审计，并带一键复现：[docs/evidence/openhands-audit](docs/evidence/openhands-audit/)——原始轨迹、模型 patch、以及一个重跑审计并断言结论的脚本。不调模型、不要 key，谁跑结果都一样。
+
 ## 作为 MCP server
 
 Xenon 可以把「跑任务 + 读证据 + 审计别人的记录」暴露给其他 Agent：
@@ -340,6 +342,7 @@ cd frontend && npm ci && npm run build:release && cd ..
 | 组件矩阵（真实任务 + 每场景账本） | [component-matrix](docs/evidence/component-matrix/) |
 | 面板设计（端点和安全模型） | [dashboard](docs/design/dashboard.md) |
 | 更新日志 | [CHANGELOG](CHANGELOG.md) |
+| 文章（工程笔记）/ 复现实验 | [articles](docs/articles/) · [OpenHands 审计复现](docs/evidence/openhands-audit/) |
 | 参与贡献（改动落在哪、可认领任务） | [CONTRIBUTING](CONTRIBUTING.md) |
 
 ## 诚实边界
