@@ -198,10 +198,16 @@ TaskSpec
 Requires **Python 3.10–3.12** and **Node.js 20+** (the interactive UI is a TypeScript front-end; the wheel ships it prebuilt).
 
 ```bash
-pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
+pip install xenon-harness
 xenon --version   # 1.1.1
 xenon             # first run: the UI tells you to type /setup if no key is configured
 ```
+
+> PyPI mirrors (Tsinghua, Aliyun, …) can lag the new release; if pip reports `No matching distribution found`, install the wheel straight from GitHub Releases (mirror-independent):
+>
+> ```bash
+> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
+> ```
 
 Windows: add pip's Scripts directory to `PATH`, or use `python -m xenon`.
 

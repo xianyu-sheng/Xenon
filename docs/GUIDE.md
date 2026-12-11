@@ -14,8 +14,8 @@ the model wrote.
   A wheel ships it prebuilt; a source checkout has to build it once.
 
 ```bash
-# from a release wheel
-pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
+# from PyPI (a release wheel; the UI is prebuilt)
+pip install xenon-harness
 xenon --version
 
 # or from source
@@ -26,6 +26,9 @@ source .venv/bin/activate && pip install -e .   # Linux / macOS
 
 cd frontend && npm ci && npm run build:release && cd ..
 ```
+
+> PyPI mirrors (Tsinghua, Aliyun, …) can lag the new release; if pip reports `No matching distribution found`, install the wheel directly:
+> `pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl`
 
 On Windows, add pip's Scripts directory to `PATH`, or run `python -m xenon`.
 
