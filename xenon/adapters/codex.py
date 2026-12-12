@@ -9,6 +9,7 @@ from typing import Any, Iterator, Mapping
 
 from xenon.external import ClaimBuilder, ClaimedChange, ClaimedCommand, _recorded_cwd
 
+
 def _codex_records(transcript: Path) -> Iterator[tuple[str, Mapping[str, Any]]]:
 
     """Yield envelope types and payloads for Codex claims, results and context.

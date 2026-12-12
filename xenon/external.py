@@ -1306,7 +1306,9 @@ __all__ = [
     "Finding",
     "SCHEMA",
     "audit",
-    "read_claude_code_claims",
+    # Lazily re-exported via __getattr__ (see _ADAPTER_EXPORTS); Ruff cannot
+    # see the module-level binding, so silence the F822 false positive.
+    "read_claude_code_claims",  # noqa: F822
     "redact_paths",
     "render_audit",
     "to_report",

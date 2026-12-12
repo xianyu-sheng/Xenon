@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from xenon.external import ClaimAdapter
-
 from xenon.adapters.claude_code import ClaudeCodeAdapter, read_claude_code_claims
 from xenon.adapters.codex import CodexAdapter, read_codex_claims
 from xenon.adapters.deepseek_harness import (
@@ -21,6 +19,7 @@ from xenon.adapters.deepseek_harness import (
 from xenon.adapters.openhands import OpenHandsAdapter, read_openhands_claims
 from xenon.adapters.pi import PiAdapter
 from xenon.adapters.swe_agent import SweAgentAdapter, read_swe_agent_claims
+from xenon.external import ClaimAdapter
 
 __all__ = [
     "ADAPTERS",
