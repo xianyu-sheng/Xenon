@@ -26,8 +26,9 @@ xenon demo
 合成日志声称改动了三个文件。临时仓库里有 `calc.py` 和 `test_calc.py` 的变化，缺少 `CHANGELOG.md` 的改动。
 日志提到了 `pytest -q`，但没有独立执行证据。运行 `xenon demo --json` 查看结构化报告。
 
-**验证范围**　外部审计和 MCP 的 `xenon_verify` 仅核对文件路径变化，零模型调用。
-即使 `evidence_status=verified`，也不代表内容正确、测试通过或需求完成。外部报告的 `answer_verified` 为 `false`。
+**验证范围**　外部审计和默认的 MCP 核验只对照文件路径变化。通过 [Codex MCP 检查点](docs/evidence/codex-checkpoints/) 可以在编辑前后额外核对指定文字。两种检查均为零模型调用，均不证明功能正确或任务完成。
+
+![Codex 调用 Xenon，核对五次编辑中新增、保留和消失的文字](docs/evidence/codex-checkpoints/demo.gif)
 
 > **Research beta · v1.2.0 之后的开发版**　[九个离线控制用例](docs/evidence/false-completion/)使用模拟工具回执。当前内核尚未重跑 SWE-bench，请勿用于生产环境。
 

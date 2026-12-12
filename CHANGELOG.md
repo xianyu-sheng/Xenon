@@ -4,7 +4,10 @@
 
 ## [Unreleased]
 
-- 外部审计与 MCP `xenon_verify` 明示核验范围 `file_path`。路径吻合仍返回
+- 新增可选的 [MCP 内容检查点](docs/evidence/codex-checkpoints/)，用同一连接中的 start、observe、
+  finish 采样追踪指定文字。事件使用内存哈希链，未采样的中间状态不可追溯。
+
+- 外部审计与默认 MCP `xenon_verify` 明示核验范围 `file_path`。路径吻合仍返回
   `verified`，但 `answer_verified` 始终为 false。依赖旧字段判断路径的调用方请改读
   外部报告的 `evidence_status` 或 MCP 的 `verdict`。
 - 新增 `xenon demo [--json]`，使用合成日志和临时 Git 仓库演示离线审计。

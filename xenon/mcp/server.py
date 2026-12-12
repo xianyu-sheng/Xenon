@@ -114,12 +114,11 @@ TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "xenon_verify",
         "description": (
-            "Check claims against the workspace and answer per claim: matched / "
-            "contradicted / out_of_scope. This is the point of the server — a "
-            "harness states what it says it did, and Xenon answers with facts it "
-            "probed itself. Claims outside the workspace are out_of_scope, never "
-            "contradicted; with no VCS every claim is unverifiable, and it says so. "
-            "`base: \"auto\"` starts from this server's start."
+            "Check Git paths: matched / contradicted / out_of_scope. Pass base commit "
+            "or auto for server start. Alternatively, sample literal UTF-8 text with "
+            "checkpoint=start before editing, then observe or finish on this connection "
+            "with checkpoint_id and identical target + expected_text pairs. Omit base, "
+            "kind and commands for checkpoints. Neither mode proves correctness."
         ),
         "inputSchema": {
             "type": "object",
@@ -131,12 +130,18 @@ TOOLS: tuple[dict[str, Any], ...] = (
                         "unless it was started with --allow-any-workspace."
                     ),
                 },
+                "checkpoint": {"type": "string", "enum": ["start", "observe", "finish"]},
+                "checkpoint_id": {"type": "string"},
                 "claims": {
                     "type": "array",
                     "description": "What the caller says it did.",
                     "items": {
                         "type": "object",
                         "properties": {
+                            "expected_text": {
+                                "type": "string", "minLength": 1, "maxLength": 65536,
+                                "description": "Checkpoint only. Exact UTF-8 substring.",
+                            },
                             "kind": {
                                 "type": "string",
                                 "enum": ["file_created", "file_changed"],
@@ -318,6 +323,9 @@ class McpServer:
         # began": its own start.  Anything earlier belongs to whoever started
         # the server; anything later is a guess.
         self._started_at = time.time()
+        from xenon.mcp.checkpoints import Checkpoints
+
+        self._checkpoints = Checkpoints()
 
     # ── protocol ────────────────────────────────────────────────────
 
@@ -664,6 +672,16 @@ class McpServer:
         if not isinstance(raw_claims, list) or not raw_claims:
             raise ToolError("claims must be a non-empty array")
         workspace = self._workspace_for(arguments.get("workspace"))
+
+        if "checkpoint" in arguments:
+            try:
+                return json.dumps(self._checkpoints.record(workspace, arguments), ensure_ascii=False)
+            except (OSError, ValueError) as exc:
+                raise ToolError(f"checkpoint unavailable: {exc}") from exc
+        if "checkpoint_id" in arguments or any(
+            isinstance(item, Mapping) and "expected_text" in item for item in raw_claims
+        ):
+            raise ToolError("expected_text and checkpoint_id require a checkpoint action")
 
         from xenon.external import ClaimBuilder, ClaimedCommand, compare_claims
 

@@ -26,8 +26,9 @@ xenon demo
 The synthetic log claims three edits. The temporary repository shows changes to `calc.py` and `test_calc.py`, but none to `CHANGELOG.md`.
 The log mentions `pytest -q` without independent evidence that it ran. Use `xenon demo --json` for the structured report.
 
-**Scope** · External audits and MCP `xenon_verify` check file paths without a model call.
-A `verified` path match cannot establish correctness, passing tests or completion. External reports keep `answer_verified=false`.
+**Scope** · External audits and default MCP verification check changed paths. Optional [Codex MCP checkpoints](docs/evidence/codex-checkpoints/) also compare literal text before and after edits. Both checks run without a model call. Neither establishes behavior or task completion.
+
+![Codex calls Xenon to track text that predates, survives or disappears during five edits](docs/evidence/codex-checkpoints/demo.gif)
 
 > **Research beta · development after v1.2.0** · The [nine offline cases](docs/evidence/false-completion/) use simulated receipts. The current kernel has not been re-benchmarked on SWE-bench. Do not use in production.
 

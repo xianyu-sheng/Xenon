@@ -93,6 +93,7 @@ class EventKind(str, Enum):
     # must be visible in the record, not just on disk.
     LEDGER_REPAIRED = "ledger_repaired"
     SESSION_CONTEXT = "session_context"
+    CONTENT_CHECKPOINT = "content_checkpoint"
     WORKSPACE_PROBED = "workspace_probed"
     # The tree the task runs against, recorded once so a replay can answer
     # "what did the model see?" without reading the current disk.
