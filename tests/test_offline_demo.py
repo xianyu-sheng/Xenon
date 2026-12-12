@@ -23,3 +23,25 @@ def test_demo_renders_limits(tmp_path, monkeypatch, capsys):
     text = capsys.readouterr().out
     assert "CHANGELOG.md" in text and "未核实执行结果" in text
     assert not list(tmp_path.iterdir())
+
+
+def test_demo_json_routes_through_cli(monkeypatch, capsys):
+    import pytest
+
+    from xenon.main import cli
+
+    monkeypatch.setattr(sys, "argv", ["xenon", "demo", "--json"])
+    with pytest.raises(SystemExit) as result:
+        cli()
+    assert result.value.code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["replay"]["command"] == "xenon demo --json"
+    assert report["status"]["verification_scope"] == "file_path"
+
+
+def test_demo_reports_missing_git(monkeypatch, capsys):
+    monkeypatch.setenv("PATH", "")
+    assert run_demo() == 2
+    captured = capsys.readouterr()
+    assert "Git" in captured.err
+    assert not captured.out
