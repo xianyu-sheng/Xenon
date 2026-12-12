@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### docs：DeepSeek Harness 合成会话复现案例
+
+DeepSeek Harness（DSH）适配器此前已就位且对真实 `session.v4` 格式正确；本轮补上可公开
+分享的复现案例，并做了真实会话的只读验证（仅统计记录结构，不外泄任何内容）：
+
+- **真实会话验证**：对本地 13 个真实 `~/.dsh/sessions/**/session.v4.jsonl.zstd` 会话
+  跑适配器，13/13 读出，共 69 条文件声明 + 250 条命令声明；`tool/result` 全部走顶层
+  `toolCallId` + `isError`（与适配器假设一致），93 条 `isError` 全是读工具
+  （web_fetch/subagent/web_search/…），写/命令失败 0 条——无代码改动，适配器本就正确。
+- **合成案例**：`docs/evidence/dsh-audit/`——一条**纯合成** DSH `session.v4` 日志
+  （`tool/call`/`tool/result` 配对、`session` 头、容器风格 `/workspace` 路径，内容全为
+  编造、不取自任何真实会话），`run.py` 一键复现（2 bound / 1 contradicted / 1 command /
+  1 dropped，`evidence_status=contradicted`）。演示四个要点：`tool/call`+`tool/result`
+  配对、`isError` 失败调用不算声明、容器挂载点路径映射、命令声明单独列。
+- 不涉及代码改动；对外复现材料只用合成样本，真实会话审时用 `--redact`。
+
 ### feat：Pi 适配器读 stdout 流 + 容器挂载点路径映射
 
 Pi 有第二种落盘形态：harnesstax 数据集存的是 `agent/stdout.raw`，工具调用在

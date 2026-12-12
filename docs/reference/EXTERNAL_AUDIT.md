@@ -108,7 +108,8 @@ JSON 产物的 `out_of_scope` 自己加更严的策略）。
 - **容器挂载点不是「另一个目录」。** 日志头目录若是单段 POSIX 绝对路径（`/testbed`
   这类 Docker 挂载点），Xenon 认得它是「仓库挂载点」而非别的目录，把该前缀下的绝对
   路径映射回工作区相对路径再核，并在报告里写明这一映射。真实案例见
-  `docs/evidence/pi-audit/`（harnesstax 的 Pi 轨迹，路径全在 `/testbed/` 下）。
+  `docs/evidence/pi-audit/`（harnesstax 的 Pi 轨迹，路径全在 `/testbed/` 下）；
+  合成案例见 `docs/evidence/dsh-audit/`（DSH `session.v4`，路径全在 `/workspace/` 下）。
 - **未声明的改动不是指控。** 格式化工具、构建脚本、另一个会话都可能造成它；
   报告只陈述事实，由人判断。命令也能写文件（重定向、脚本、构建），所以这一组按
   「命令文本里出现过这个路径（或它的 ≥2 段上级目录）」与「命令里没有出现」分开列——
