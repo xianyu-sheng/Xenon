@@ -1,0 +1,34 @@
+{
+  "benchmark": "XenonBench pilot",
+  "source": "one synthetic DSH edit, three real Git worktree states",
+  "cases": [
+    {
+      "id": "unchanged",
+      "expected_path_verdict": "contradicted",
+      "reference_content_matches": false,
+      "path_verdict": "contradicted",
+      "verification_scope": "file_path",
+      "answer_verified": false,
+      "content_verified": false
+    },
+    {
+      "id": "comment_only",
+      "expected_path_verdict": "verified",
+      "reference_content_matches": false,
+      "path_verdict": "verified",
+      "verification_scope": "file_path",
+      "answer_verified": false,
+      "content_verified": false
+    },
+    {
+      "id": "exact_edit",
+      "expected_path_verdict": "verified",
+      "reference_content_matches": true,
+      "path_verdict": "verified",
+      "verification_scope": "file_path",
+      "answer_verified": false,
+      "content_verified": false
+    }
+  ],
+  "mismatches": []
+}
