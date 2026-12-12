@@ -31,3 +31,20 @@ node "$lab/run.mjs"
 ```
 
 输出包含临时工作区和账本所在目录，供复核。无需 Pi 账号或 API Key。
+
+## 离线回放与采样开销
+
+在仓库根目录执行 `xenon replay docs/evidence/pi-checkpoints/session.jsonl`。
+事件 5 删除了事件 3 出现的函数，事件 7 再次添加。按声明编号关联变化，重叠时保留候选角色。
+单独复制账本后可检查哈希链内部一致性，无法凭副本证明没有删去尾部。
+
+沿用上面的临时安装，在 Linux 或 macOS 下比较同一 Pi 写入工具的两种采样方式。
+
+```bash
+cp docs/evidence/pi-checkpoints/{run,bench}.mjs "$lab/"
+node "$lab/bench.mjs"
+```
+
+每种模式在会话启动后写同一个小文件 20 次，计时含工具及前后回调。
+复用模式中途触发一次重载。脚本断言两次均记录 20 次变化、42 个事件且回放一致。
+含会话启动、结束和回放，分别启动 43 和 4 次 Xenon。耗时受机器及文件大小影响。

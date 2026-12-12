@@ -40,6 +40,7 @@ __all__ = [
 # Events worth showing in a timeline; the rest are bookkeeping noise.
 _TIMELINE_KINDS = frozenset(
     {
+        "content_checkpoint",
         "task_started",
         "intake_recorded",
         "plan_proposed",
@@ -299,21 +300,71 @@ def _line(event: Any) -> str:
     return str(text)[:80]
 
 
-def timeline(events: Iterable[Any], *, include_all: bool = False) -> list[dict[str, Any]]:
+def _checkpoint_line(payload, previous):
+    """Link changes to the same declared target without guessing authorship."""
+    action = payload["action"]
+    op = payload.get("operation")
+    parts = [action]
+    if op:
+        parts.append(f"reported {op['reported_actor']} {op['tool']} #{op['call_id']}")
+    if action == "after":
+        parts.append(payload.get("reported_outcome") or "unknown")
+    if action in ("start", "finish"):
+        for i, row in enumerate(payload["files"]):
+            name = row.get("python_symbol", f"text#{i}")
+            state = {True: "present", False: "absent", None: "unknown"}[row["present"]]
+            parts.append(f"{row['target']} {name} {state}")
+    for change in payload["changes"]:
+        ops = payload.get("interval_operations", [])
+        if payload.get("overlap"):
+            parts.append("overlap " + " + ".join(o["reported_actor"] for o in ops))
+        elif action == "before" or not ops:
+            parts.append(
+                "prior interval "
+                + (ops[0]["reported_actor"] if ops else "unattributed")
+            )
+        parts.append(f"{change['target']} {change['file_change']}")
+        locations = {
+            item["claim_index"]: item for item in change.get("match_locations", [])
+        }
+        for diff in change["text_changes"] + change.get("symbol_changes", []):
+            i = diff["claim_index"]
+            label = diff.get("symbol", f"text#{i}")
+            side = "before" if diff["action"] == "delete" else "after"
+            spans = [f"{d['start']}-{d['end']}" for d in diff.get(side) or []]
+            if i in locations:
+                spans = list(map(str, locations[i][side] or []))
+            where = " lines " + ",".join(spans) if spans else ""
+            prior = f" (previous change #{previous[i]})" if i in previous else ""
+            parts.append(f"{diff['action']} {label}{where}{prior}")
+    return " | ".join(parts)
+
+
+def timeline(
+    events: Iterable[Any], *, include_all: bool = False
+) -> list[dict[str, Any]]:
     """Ordered, human-readable account of the run."""
 
+    previous = {}
     rows: list[dict[str, Any]] = []
     for event in events:
         kind = getattr(getattr(event, "kind", None), "value", "")
         if not include_all and kind not in _TIMELINE_KINDS:
             continue
+        line = _line(event)
+        if kind == "content_checkpoint":
+            payload = _payload(event)
+            line = _checkpoint_line(payload, previous)
+            for change in payload["changes"]:
+                for diff in change["text_changes"] + change.get("symbol_changes", []):
+                    previous[diff["claim_index"]] = event.seq
         rows.append(
             {
                 "seq": int(getattr(event, "seq", 0) or 0),
                 "kind": kind,
                 "source": getattr(getattr(event, "source", None), "value", ""),
                 "step": getattr(event, "step_id", None),
-                "line": _line(event),
+                "line": line,
             }
         )
     return rows

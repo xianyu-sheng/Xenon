@@ -70,6 +70,7 @@ $ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspa
 ## 作为 MCP server
 
 [看两个 Pi 角色修改同一个 Python 函数](docs/evidence/pi-checkpoints/)。[可选扩展](integrations/pi/xenon-checkpoints/)在工具执行前后自动采样。为 MCP 指定 `--ledger-dir`，重启后即可按 ID 续接和回放。
+从仓库根目录运行 `xenon replay docs/evidence/pi-checkpoints/session.jsonl` 查看新增、删除和恢复记录。[Codex 与 Claude Code 实验性钩子](integrations/hooks/)
 
 Xenon 可以把「跑任务 + 读证据 + 审计别人的记录」暴露给其他 Agent：
 

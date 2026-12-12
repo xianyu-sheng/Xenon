@@ -1,31 +1,26 @@
 // Opt-in, awaited content sampling. The existing nonblocking trace tee is independent.
-import { execFile } from "node:child_process";
+import { createInterface } from "node:readline";
+import { statSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
-function verify(config, args) {
-  // Each request opens the durable ledger in a fresh process. Changes to the
-  // installed server take effect on the next callback, including after reload.
-  const messages = [
-    {
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "pi-checkpoints", version: "1" },
-      },
-    },
-    { method: "notifications/initialized" },
-    {
-      id: 2,
-      method: "tools/call",
-      params: { name: "xenon_verify", arguments: args },
-    },
-  ];
-  return new Promise((resolve, reject) => {
-    const child = execFile(
+// Serialize callbacks so each sample has one response. Never retry a write
+// after losing a connection: the ledger may already contain that event.
+function createClient(config) {
+  let active,
+    timer,
+    revision,
+    next = 0;
+  let tail = Promise.resolve();
+  function close() {
+    clearTimeout(timer);
+    active?.child.stdin.end();
+    active = undefined;
+  }
+  function connect() {
+    const child = spawn(
       process.env.XENON_BIN || "xenon",
       [
         "mcp-serve",
@@ -36,34 +31,81 @@ function verify(config, args) {
         "--ledger-dir",
         config.ledgerDir,
       ],
-      { timeout: 15000, maxBuffer: 8 * 1024 * 1024 },
-      (error, output) => {
-        if (error) return reject(error);
-        try {
-          const response = output
-            .trim()
-            .split(/\r?\n/)
-            .map((line) => JSON.parse(line))
-            .find((message) => message.id === 2);
-          if (response?.error) throw new Error(response.error.message);
-          const result = response.result;
-          if (result.isError) throw new Error(result.content[0].text);
-          const report = JSON.parse(result.content[0].text);
-          if (!report.durable)
-            throw new Error("A durable Xenon MCP server is required");
-          resolve(report);
-        } catch (e) {
-          reject(e);
-        }
-      },
+      { stdio: ["pipe", "pipe", "inherit"] },
     );
-    child.stdin.on("error", reject);
-    child.stdin.end(
-      messages
-        .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
-        .join("\n") + "\n",
-    );
-  });
+    const lines = createInterface({ input: child.stdout })[
+      Symbol.asyncIterator
+    ]();
+    const transport = { child, lines };
+    const stop = () => {
+      if (active === transport) close();
+      child.kill();
+    };
+    child.on("error", stop);
+    child.stdin.on("error", stop);
+    child.on("exit", () => {
+      if (active === transport) close();
+    });
+    active = transport;
+    return transport;
+  }
+  async function request(args) {
+    clearTimeout(timer);
+    try {
+      const marker = config.reloadFile && statSync(config.reloadFile).mtimeMs;
+      if (marker !== revision) close();
+      revision = marker;
+      const fresh = !active;
+      const { child, lines } = active || connect();
+      timer = setTimeout(() => child.kill("SIGKILL"), 15000);
+      function send(method, params, id) {
+        child.stdin.write(
+          JSON.stringify({ jsonrpc: "2.0", method, params, id }) + "\n",
+        );
+      }
+      async function rpc(method, params) {
+        const id = ++next;
+        send(method, params, id);
+        const line = await lines.next();
+        if (line.done) throw new Error("Xenon MCP disconnected");
+        const response = JSON.parse(line.value);
+        if (response.id !== id || response.error)
+          throw new Error(response.error?.message || "Unexpected Xenon reply");
+        return response.result;
+      }
+      if (fresh) {
+        await rpc("initialize", {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "pi-checkpoints", version: "1" },
+        });
+        send("notifications/initialized", {});
+      }
+      const result = await rpc("tools/call", {
+        name: "xenon_verify",
+        arguments: args,
+      });
+      if (result.isError) throw new Error(result.content[0].text);
+      const report = JSON.parse(result.content[0].text);
+      if (!report.durable)
+        throw new Error("A durable Xenon MCP server is required");
+      clearTimeout(timer);
+      if (config.reloadFile) timer = setTimeout(close, 10000);
+      else close();
+      return report;
+    } catch (error) {
+      close();
+      throw error;
+    }
+  }
+  return {
+    verify(args) {
+      const task = tail.then(() => request(args));
+      tail = task.catch(() => {});
+      return task;
+    },
+    close: () => tail.then(close),
+  };
 }
 
 export default function checkpoints(pi) {
@@ -77,6 +119,7 @@ export default function checkpoints(pi) {
   };
 
   pi.on("session_start", async (_event, ctx) => {
+    await session?.client.close();
     session = undefined;
     try {
       const config = JSON.parse(readFileSync(configFile, "utf8"));
@@ -97,6 +140,9 @@ export default function checkpoints(pi) {
           .update(JSON.stringify([root, sessionId]))
           .digest("hex"),
       );
+      if (config.reloadFile && !isAbsolute(config.reloadFile))
+        throw new Error("reloadFile must be absolute");
+      const client = createClient(config);
       let key = config.checkpointId;
       if (!key) {
         try {
@@ -106,14 +152,14 @@ export default function checkpoints(pi) {
         }
       }
       if (!key) {
-        const report = await verify(config, {
+        const report = await client.verify({
           checkpoint: "start",
           claims: config.claims,
         });
         key = report.checkpoint_id;
         writeFileSync(file, key, { flag: "wx", mode: 0o600 });
       } else {
-        const report = await verify(config, {
+        const report = await client.verify({
           checkpoint: "replay",
           checkpoint_id: key,
         });
@@ -121,7 +167,7 @@ export default function checkpoints(pi) {
         if (report.pending.length)
           gap(ctx, new Error("Unfinished tool calls in checkpoint " + key));
       }
-      session = { config, key, actor };
+      session = { config, key, actor, client };
       if (ctx.hasUI) ctx.ui.notify("Xenon checkpoint " + key, "info");
       else console.error("Xenon checkpoint " + key);
     } catch (e) {
@@ -151,7 +197,7 @@ export default function checkpoints(pi) {
               ? "ok"
               : "unknown";
       }
-      await verify(config, args);
+      await session.client.verify(args);
     } catch (e) {
       gap(ctx, e);
     }
@@ -160,7 +206,8 @@ export default function checkpoints(pi) {
   pi.on("tool_result", (event, ctx) => capture("after", event, ctx));
   // A Pi session can be reopened and peers may still be working. Only the
   // coordinator should finish the shared checkpoint.
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", async () => {
+    await session?.client.close();
     session = undefined;
   });
 }

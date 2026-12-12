@@ -946,6 +946,12 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
     if not events:
         console.print(f"[red]账本为空: {path}[/red]")
         return 2
+    if events[0].kind.value == "content_checkpoint":
+        ledger.task_id = events[0].task_id  # Exported files can be renamed.
+        check = ledger.verify()
+        if not check.valid:
+            print(f"Invalid checkpoint ledger: {check.reason}")
+            return 2
     if command == "metrics":
         data = metrics(events)
         if getattr(args, "json", False):
@@ -979,7 +985,7 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
     if getattr(args, "json", False):
         print(json.dumps(rows, ensure_ascii=False, indent=2))
     else:
-        console.print(render_timeline(rows))
+        print(render_timeline(rows))
     return 0
 
 

@@ -65,3 +65,11 @@ xenon mcp-serve --workspace /home/me/project --ledger-dir /home/me/xenon-evidenc
   开始新调用时会为未结束的调用预留结果位置。目录应由可信的本机用户管理，建议放在工作区外。
 - 同一文件多次改动可能在两个回调之间相互抵消。并发时记录各次采样的净变化。
   其他进程也可以改文件。日志只证明观察到的状态，不能证明没有其他编辑者。
+
+## 可选进程复用
+
+默认保持每次启动。在配置里加 `"reloadFile": "/absolute/path/to/revision"` 可复用同一会话的
+MCP 子进程，空闲 10 秒或会话关闭后退出。该文件须事先存在，可以指向更新时会变化的文件，
+或由安装脚本在更新 Xenon 后执行 `touch /absolute/path/to/revision`。
+扩展在下次回调前检查修改时间，发生变化时重新启动服务。无自动下载。连接中断不会盲目重试写入。
+[复现实验](../../../docs/evidence/pi-checkpoints/)
