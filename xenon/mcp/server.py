@@ -114,11 +114,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "xenon_verify",
         "description": (
-            "Check Git paths: matched / contradicted / out_of_scope. Pass base commit "
-            "or auto for server start. Alternatively, sample literal UTF-8 text with "
-            "checkpoint=start before editing, then observe or finish on this connection "
-            "with checkpoint_id and identical target + expected_text pairs. Omit base, "
-            "kind and commands for checkpoints. Neither mode proves correctness."
+            "Check Git paths against base. For content, start with target + expected_text "
+            "or python_symbol. Repeat claims with checkpoint_id for before/after tool "
+            "pairs, observe or finish. With --ledger-dir, replay by ID across restarts. "
+            "Replay needs no claims. Samples do not establish authorship or correctness."
         ),
         "inputSchema": {
             "type": "object",
@@ -130,11 +129,12 @@ TOOLS: tuple[dict[str, Any], ...] = (
                         "unless it was started with --allow-any-workspace."
                     ),
                 },
-                "checkpoint": {"type": "string", "enum": ["start", "observe", "finish"]},
+                "checkpoint": {"type": "string", "enum": ["start", "before", "after", "observe", "finish", "replay"]},
                 "checkpoint_id": {"type": "string"},
+                "outcome": {"type": "string", "enum": ["ok", "failed", "unknown"]},
                 "operation": {
                     "type": "object",
-                    "description": "Optional caller-reported attribution on observe or finish. Use one unique call_id per operation. Never treated as proof of authorship.",
+                    "description": "Required for before and after. Repeat the same actor, tool and call ID for each pair. Optional for observe and finish.",
                     "properties": {
                         key: {"type": "string", "minLength": 1, "maxLength": 128}
                         for key in ("reported_actor", "tool", "call_id")
@@ -148,6 +148,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
                     "items": {
                         "type": "object",
                         "properties": {
+                            "python_symbol": {
+                                "type": "string",
+                                "description": "Checkpoint only. Python function, class or Class.method, instead of expected_text.",
+                            },
                             "expected_text": {
                                 "type": "string", "minLength": 1, "maxLength": 65536,
                                 "description": "Checkpoint only. Exact UTF-8 substring.",
@@ -185,7 +189,13 @@ TOOLS: tuple[dict[str, Any], ...] = (
                     ),
                 },
             },
-            "required": ["claims"],
+            "anyOf": [
+                {"required": ["claims"]},
+                {
+                    "required": ["checkpoint", "checkpoint_id"],
+                    "properties": {"checkpoint": {"const": "replay"}},
+                },
+            ],
             "additionalProperties": False,
         },
     },
@@ -335,7 +345,7 @@ class McpServer:
         self._started_at = time.time()
         from xenon.mcp.checkpoints import Checkpoints
 
-        self._checkpoints = Checkpoints()
+        self._checkpoints = Checkpoints(ledger_dir)
 
     # ── protocol ────────────────────────────────────────────────────
 
@@ -679,7 +689,7 @@ class McpServer:
         """
 
         raw_claims = arguments.get("claims")
-        if not isinstance(raw_claims, list) or not raw_claims:
+        if arguments.get("checkpoint") != "replay" and (not isinstance(raw_claims, list) or not raw_claims):
             raise ToolError("claims must be a non-empty array")
         workspace = self._workspace_for(arguments.get("workspace"))
 
@@ -688,8 +698,8 @@ class McpServer:
                 return json.dumps(self._checkpoints.record(workspace, arguments), ensure_ascii=False)
             except (OSError, ValueError) as exc:
                 raise ToolError(f"checkpoint unavailable: {exc}") from exc
-        if "operation" in arguments or "checkpoint_id" in arguments or any(
-            isinstance(item, Mapping) and "expected_text" in item for item in raw_claims
+        if "outcome" in arguments or "operation" in arguments or "checkpoint_id" in arguments or any(
+            isinstance(item, Mapping) and ("expected_text" in item or "python_symbol" in item) for item in raw_claims
         ):
             raise ToolError("expected_text, operation and checkpoint_id require a checkpoint action")
 

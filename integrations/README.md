@@ -4,6 +4,7 @@
 
 | 目录 | 是什么 | 状态 |
 | --- | --- | --- |
+| [Pi 内容检查点](pi/xenon-checkpoints/) | 自动采样、角色时间线、MCP 续接 | 可选扩展 |
 | [`dsh-plugin-xenon`](dsh-plugin-xenon/) | DeepSeek Harness 的 bundle：装一次就把 Xenon 注册成 MCP server | 可装（纯配置，无运行时代码） |
 | [`dsh-market`](dsh-market/) | 上面那个 bundle 的**插件市场索引**（DSH 的 Discover 页读它） | 格式已用 DSH 自己的校验器验过 |
 

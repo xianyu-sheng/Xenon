@@ -176,6 +176,9 @@ def test_timeline_is_bound_to_actual_differences(tmp_path):
         {
             "file_change": "created",
             "target": "calc.py",
+            "match_locations": [
+                {"claim_index": 0, "before": [], "after": [1, 1], "truncated": False}
+            ],
             "text_changes": [{"claim_index": 0, "action": "add", "count": 2}],
         }
     ]

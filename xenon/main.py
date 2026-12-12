@@ -359,7 +359,7 @@ def cli() -> None:
     parser.add_argument(
         "--ledger-dir",
         default=None,
-        help="exec: durable ledger directory",
+        help="exec/mcp-serve: durable ledger directory, including MCP checkpoints",
     )
     parser.add_argument(
         "--task-id",

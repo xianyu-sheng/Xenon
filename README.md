@@ -79,6 +79,8 @@ verdict. No model, no key — anyone gets the same answer.
 
 ## As an MCP server
 
+[Track two Pi agents editing one Python function](docs/evidence/pi-checkpoints/). The optional [Pi extension](integrations/pi/xenon-checkpoints/) samples before and after tool calls. Start MCP with `--ledger-dir` to resume or replay by ID.
+
 Xenon exposes one way to run a task and four ways to answer "does that claim count?" for other agents:
 
 ```bash
