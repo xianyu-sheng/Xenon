@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+### feat：Pi 适配器读 stdout 流 + 容器挂载点路径映射
+
+Pi 有第二种落盘形态：harnesstax 数据集存的是 `agent/stdout.raw`，工具调用在
+`tool_execution_start`（`toolName` + `args` 一次性给全）里，结果在 `tool_execution_end`
+（带 `isError`）。此前适配器只读 session 文件（`type:"message"`），读到 stdout 流会解析出
+0 条声明。现在两种都读，失败调用（`toolResult.isError` 或 `tool_execution_end.isError`）
+统一按 attempt 丢弃。
+
+- **Pi 适配器**（`xenon/adapters/pi.py`）重写：`sniff` / `_pi_failed_calls` /
+  `_pi_invocations` 同时识别 `message` 与 `tool_execution_start`/`tool_execution_end`
+  两条事件流（并顺手清掉切片脚本留下的隔行空行）。
+- **容器挂载点映射**（`xenon/external.py`）：日志头的 `cwd` 若是单段 POSIX 绝对路径
+  （`/testbed` 这类 Docker 挂载点），`compare_claims` 把它识别为「仓库挂载点」而非
+  另一个目录，将该前缀下的绝对路径映射回工作区相对路径再核，并写明映射注释——否则
+  容器路径会被当成「另一个目录的绝对路径」判成不可核验。
+- **复现案例**：`docs/evidence/pi-audit/`——审 harnesstax 里一条真实 Pi 轨迹
+  （`astropy__astropy-7746`，CC-BY-4.0 可商用需署名），`run.py` 一键复现
+  （2 bound / 0 contradicted / 0 out_of_scope，`evidence_status=verified`）。
+- 回归：`tests/test_external_pi.py` 新增 5 条（stdout 流读、失败调用丢弃、容器根判定、
+  容器路径映射到工作区、映射不赦免冲突）；全量 `pytest tests/ -q`
+  **4802 passed, 113 skipped**。
+
 ### feat：新增 SWE-agent 适配器 + 各 agent 适配器收进 `xenon/adapters/`
 
 「能审谁」从 4 个扩到 6 个，并为下一轮宣传文章攒样本：

@@ -61,6 +61,10 @@ _RELATIVE_MISMATCH_PREFIX = "日志声明的工作区是 {}，不是审计的这
 _ALL_RELATIVE_MISMATCH = _RELATIVE_MISMATCH_PREFIX + "相对路径只相对于会话自己的目录才有意义"
 _RELATIVE_MISMATCH = _RELATIVE_MISMATCH_PREFIX + "这条是相对路径，无法对应到磁盘"
 _CHANGED_PATH_DETAIL = "工作区确有改动（{}）"
+_CONTAINER_ROOT_NOTE = (
+    "日志声明它在容器的 {} 里工作（仓库挂载点，不是另一个目录）；"
+    "已把该前缀下的绝对路径映射回工作区相对路径核对。"
+)
 
 
 class _ClaimPathScope(IntEnum):
@@ -768,6 +772,21 @@ def _same_dir(declared: str, workspace: Path) -> bool:
     return left == right
 
 
+def _is_container_root(cwd: str) -> bool:
+    """Whether ``cwd`` is a single-segment POSIX absolute path — a container mount.
+
+    Docker-style sandboxes mount the repository at a root such as ``/testbed``
+    or ``/workspace``; a transcript that ran there names paths like
+    ``/testbed/src/x.py``.  That root is the audited workspace under another
+    name, not a different directory, so its absolute paths are this repo's
+    relative paths.
+    """
+
+    if not cwd or not cwd.startswith("/"):
+        return False
+    return len(PurePosixPath(cwd).parts) == 2
+
+
 def _is_posix_cwd(cwd: str) -> bool:
     return os.name == "posix" and PurePosixPath(cwd).anchor == "/"
 
@@ -820,6 +839,23 @@ def compare_claims(
     workspace = workspace.resolve()
     # Use the transcript's own directory to interpret ambiguous POSIX names.
     mismatch = bool(declared_workspace) and not _same_dir(declared_workspace, workspace)
+    container_root = ""
+    if mismatch and _is_container_root(declared_workspace):
+        root = declared_workspace.rstrip("/") + "/"
+        claims = tuple(
+            replace(
+                claim,
+                path=claim.path[len(root):],
+                absolute=False,
+                _path_scope=_ClaimPathScope.WORKSPACE_RELATIVE,
+            )
+            if claim.path.startswith(root)
+            else claim
+            for claim in claims
+        )
+        container_root = declared_workspace
+        mismatch = False
+        declared_workspace = ""
     if not mismatch and _is_posix_cwd(declared_workspace):
         claims = tuple(
             replace(claim, _path_scope=_ClaimPathScope.LOCAL_POSIX_CANDIDATE)
@@ -838,6 +874,8 @@ def compare_claims(
     # The transcript names the directory it ran in.  When that is not the
     # directory we are about to probe, a *relative* claim in it points at
     # another tree — but an absolute one still points where it says.
+    if container_root:
+        result.notes.append(_CONTAINER_ROOT_NOTE.format(container_root))
     if mismatch:
         result.declared_workspace = declared_workspace
         result.notes.append(

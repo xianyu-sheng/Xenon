@@ -804,3 +804,153 @@ def test_a_long_named_bucket_is_cut_with_a_count_too(tmp_path: Path) -> None:
 
     assert "### 命令里出现过（45）" in report
     assert "另 5 个" in report
+
+
+# ── the stdout stream (agent/stdout.raw) ─────────────────────────────────────
+
+
+def _stream_session(cwd: str) -> dict:
+    return {
+        "type": "session",
+        "version": 3,
+        "id": "s",
+        "timestamp": "2026-12-01T08:36:37.688Z",
+        "cwd": cwd,
+    }
+
+
+def _stream_call(name: str, arguments: dict, call_id: str) -> dict:
+    return {
+        "type": "tool_execution_start",
+        "toolCallId": call_id,
+        "toolName": name,
+        "args": arguments,
+    }
+
+
+def _stream_result(call_id: str, *, is_error: bool = False) -> dict:
+    return {
+        "type": "tool_execution_end",
+        "toolCallId": call_id,
+        "toolName": "edit",
+        "result": {"content": [{"type": "text", "text": "ok"}]},
+        "isError": is_error,
+    }
+
+
+def _write_stream(path: Path, records: list[dict], *, cwd: str = "") -> Path:
+    path.write_text(
+        "\n".join(
+            json.dumps(record, ensure_ascii=False)
+            for record in [_stream_session(cwd), *records]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_the_stdout_stream_is_read_as_pi_and_yields_claims(tmp_path: Path) -> None:
+    """harnesstax stores ``agent/stdout.raw``, not the session file."""
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    transcript = _write_stream(
+        tmp_path / "stdout.raw",
+        [
+            _stream_call(
+                "edit", {"path": "/testbed/a.py", "edits": [{"oldText": "x"}]}, "c1"
+            ),
+            _stream_result("c1"),
+        ],
+        cwd="/testbed",
+    )
+
+    assert PiAdapter().sniff(transcript) is True
+    changes, _commands, _ = PiAdapter().read(transcript, workspace=workspace)
+    # `read` is extraction only: the container mapping belongs to compare_claims.
+    assert [(item.path, item.kind.value) for item in changes] == [
+        ("/testbed/a.py", "file_changed")
+    ]
+
+
+def test_a_failed_stream_call_is_not_a_claim(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    transcript = _write_stream(
+        tmp_path / "stdout.raw",
+        [
+            _stream_call("edit", {"path": "/testbed/a.py"}, "c1"),
+            _stream_result("c1", is_error=True),
+        ],
+        cwd="/testbed",
+    )
+
+    changes, _commands, _ = PiAdapter().read(transcript, workspace=workspace)
+
+    assert changes == ()
+
+
+# ── a container mounts the repo at a single-segment root ─────────────────────
+
+
+def test_a_single_segment_posix_cwd_is_a_container_root() -> None:
+    from xenon.external import _is_container_root
+
+    assert _is_container_root("/testbed") is True
+    assert _is_container_root("/workspace") is True
+    assert _is_container_root("/") is False
+    assert _is_container_root("/home/user") is False
+    assert _is_container_root("") is False
+    assert _is_container_root("C:/repo") is False
+    assert _is_container_root("relative/path") is False
+
+
+def test_a_container_root_maps_absolute_paths_onto_the_workspace(
+    tmp_path: Path,
+) -> None:
+    """``/testbed`` is the repo under another name, not a different directory."""
+
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "a.py").write_text("x = 1", encoding="utf-8")
+
+    transcript = _write_stream(
+        tmp_path / "stdout.raw",
+        [
+            _stream_call(
+                "edit", {"path": "/testbed/a.py", "edits": [{"oldText": "x"}]}, "c1"
+            ),
+            _stream_result("c1"),
+        ],
+        cwd="/testbed",
+    )
+
+    result = audit(transcript, workspace=workspace, probe=_RecordedProbe(("a.py",)))
+
+    assert result.declared_workspace == ""
+    assert result.verified_paths == ("a.py",)
+    assert result.evidence_status == "verified"
+    assert any("容器" in note for note in result.notes)
+
+
+def test_a_container_root_still_contradicts_a_path_that_never_changed(
+    tmp_path: Path,
+) -> None:
+    """The mapping is a translation, not a pardon."""
+
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    transcript = _write_stream(
+        tmp_path / "stdout.raw",
+        [
+            _stream_call("edit", {"path": "/testbed/never.py", "edits": []}, "c1"),
+            _stream_result("c1"),
+        ],
+        cwd="/testbed",
+    )
+
+    result = audit(transcript, workspace=workspace, probe=_RecordedProbe(()))
+
+    assert result.contradicted_paths == ("never.py",)
+    assert result.evidence_status == "contradicted"

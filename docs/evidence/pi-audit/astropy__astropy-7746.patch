@@ -1,0 +1,50 @@
+diff --git a/astropy/wcs/tests/test_wcs.py b/astropy/wcs/tests/test_wcs.py
+index 85853e10e556079f094d8ce85a3c1464a8d7cbfc..816a28c3b882b3c4be7ef6cd1da07960b8bed5a5 100755
+--- a/astropy/wcs/tests/test_wcs.py
++++ b/astropy/wcs/tests/test_wcs.py
+@@ -1093,3 +1093,22 @@ def test_keyedsip():
+     assert isinstance( w.sip, wcs.Sip )
+     assert w.sip.crpix[0] == 2048
+     assert w.sip.crpix[1] == 1026
++
++
++def test_zero_size_input():
++    with fits.open(get_pkg_data_filename('data/sip.fits')) as f:
++        w = wcs.WCS(f[0].header)
++
++    inp = np.zeros((0, 2))
++    assert_array_equal(inp, w.all_pix2world(inp, 0))
++    assert_array_equal(inp, w.all_world2pix(inp, 0))
++
++    # Broadcasting an empty array with a scalar/length-1 array should
++    # also return empty arrays
++    result = w.all_pix2world([], [1], 0)
++    assert_array_equal([], result[0])
++    assert_array_equal([], result[1])
++
++    result = w.wcs_pix2world([], [], 0)
++    assert_array_equal([], result[0])
++    assert_array_equal([], result[1])
+diff --git a/astropy/wcs/wcs.py b/astropy/wcs/wcs.py
+index d3a06f2b31768a810ed8e29bfbc5a7025b755633..6b39e1840e2121bfaf2f315c5c1ed54842faf8a8 100755
+--- a/astropy/wcs/wcs.py
++++ b/astropy/wcs/wcs.py
+@@ -1220,6 +1220,9 @@ reduce these to 2 dimensions using the naxis kwarg.
+ 
+             xy = np.hstack([x.reshape((x.size, 1)) for x in axes])
+ 
++            if 0 in xy.shape:
++                return axes
++
+             if ra_dec_order and sky == 'input':
+                 xy = self._denormalize_sky(xy)
+             output = func(xy, origin)
+@@ -1235,6 +1238,8 @@ reduce these to 2 dimensions using the naxis kwarg.
+                 raise ValueError(
+                     "When providing two arguments, the array must be "
+                     "of shape (N, {0})".format(self.naxis))
++            if 0 in xy.shape:
++                return xy
+             if ra_dec_order and sky == 'input':
+                 xy = self._denormalize_sky(xy)
+             result = func(xy, origin)

@@ -81,7 +81,7 @@ JSON 产物的 `out_of_scope` 自己加更严的策略）。
   | `claude-code` | Claude Code 的 JSONL 会话日志 | `assistant.message.content[].tool_use`（`Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`str_replace_editor` → 文件；`Bash` → 命令） |
   | `codex` | Codex CLI 的 `rollout-*.jsonl` | `response_item` 里的 `function_call`（`shell_command` 等 → 命令）与 `custom_tool_call` 的 `apply_patch`（`*** Add/Update/Delete File:` → 文件） |
   | `deepseek-harness` | DSH 的 `session.v4.jsonl`（或导出后的 JSONL） | `tool/call` + `tool/result` 配对，`isError` 的调用不算声明 |
-  | `pi` | Pi 的 `~/.pi/agent/sessions/**/*.jsonl` | `message.content[].toolCall`（`write` → 文件、`edit` → 文件、`bash` → 命令），`role: toolResult` 的 `isError` 算失败 |
+  | `pi` | Pi 的 session 文件 `~/.pi/agent/sessions/**/*.jsonl`，或 stdout 流（harnesstax 存的 `agent/stdout.raw`） | 两态：session 文件读 `message.content[].toolCall`；stdout 流读 `tool_execution_start`。`write`/`edit` → 文件、`bash` → 命令，`isError`（`toolResult` 或 `tool_execution_end`）算失败 |
   | `openhands` | OpenHands 的 event stream（OpenAI chat 形态） | `str_replace_editor`（`str_replace`/`insert`/`create` → 文件）与 `execute_bash`（→ 命令），失败按非零 exit code / "not found" 判定 |
   | `swe-agent` | SWE-agent 的轨迹（nebius chat 形态或原生 `.traj`） | fenced code block 里的 action：`create <path>` → 文件、`edit <start>:<end>` → 当前文件（由 `open`/`create` 设定）、其余 → 命令 |
 
@@ -105,6 +105,10 @@ JSON 产物的 `out_of_scope` 自己加更严的策略）。
   与当时站在哪儿无关）；`write("README.md")` 这类**相对路径**只相对于会话自己的目录才有
   意义，因此一律按「无法核验」处理，并在报告顶部写明「日志说的是另一个目录」。
   一句话：另一种目录不是撒谎，但也不是证据。
+- **容器挂载点不是「另一个目录」。** 日志头目录若是单段 POSIX 绝对路径（`/testbed`
+  这类 Docker 挂载点），Xenon 认得它是「仓库挂载点」而非别的目录，把该前缀下的绝对
+  路径映射回工作区相对路径再核，并在报告里写明这一映射。真实案例见
+  `docs/evidence/pi-audit/`（harnesstax 的 Pi 轨迹，路径全在 `/testbed/` 下）。
 - **未声明的改动不是指控。** 格式化工具、构建脚本、另一个会话都可能造成它；
   报告只陈述事实，由人判断。命令也能写文件（重定向、脚本、构建），所以这一组按
   「命令文本里出现过这个路径（或它的 ≥2 段上级目录）」与「命令里没有出现」分开列——
