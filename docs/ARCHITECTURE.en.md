@@ -1,4 +1,4 @@
-# Xenon Architectural Design (v1.1.1)
+# Xenon Architectural Design (v1.2.0)
 
 > English | [中文版](ARCHITECTURE.md)
 >

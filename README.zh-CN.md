@@ -217,14 +217,14 @@ Xenon 想解决的是另一件事——**它凭什么说「做完了」**：
 # 从 PyPI 安装（wheel 自带界面，无需 npm）
 pip install xenon-harness
 
-xenon --version   # 1.1.1
+xenon --version   # 1.2.0
 xenon             # 首次运行：若未配置凭证，界面会提示输入 /setup
 ```
 
 > 国内镜像（清华、阿里等）同步 PyPI 有延迟，若提示 `No matching distribution found`，用 GitHub Releases 的 wheel 直装即可（不依赖镜像）：
 >
 > ```bash
-> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
+> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.2.0/xenon_harness-1.2.0-py3-none-any.whl
 > ```
 
 Windows 若提示 `'xenon' 不是内部或外部命令`，把 pip 输出的 Scripts 路径加入 `PATH`，或直接使用 `python -m xenon`。

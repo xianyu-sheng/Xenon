@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-12
+
+本版是 v1.1.1 以来最大的一次收敛，四条主线：
+
+- **单一真相源**：`session/` 六模块退役，会话状态全部迁入 kernel ledger（`xenon import-legacy`
+  迁移历史），计划审批 / 目标 / 记忆 / 续接 / 归档统一从账本读。
+- **协调层九处缝**：编辑反馈链、终端错误分类、债务理由说真话、写入范围沿续接链路补全、
+  计划轮义务连续性、每步 reflect、apply_patch 诊断反馈等（详见各条目）。
+- **能审谁扩到六种**：Pi / OpenHands / SWE-agent / DeepSeek Harness / Claude Code / Codex
+  六适配器统一收进 `xenon/adapters/`，附四个真实复现案例；DeepSeek Harness 有插件市场可装 +
+  Windows 零配置。
+- **观测与安全**：留痕层、`xenon stats`（gate_wait_ms / prometheus）、`replay --chain`、
+  MCP `verify(base:"auto")` / `evidence(scope:"session")` / 失败带 `code`；破坏性命令检测改为
+  按「形状」而非枚举，新增视图一致性 Gate。交互面换成 TypeScript 前端 + 本地 Dashboard 并补齐
+  展示一致性。
+
 ### feat(dsh-plugin)：Windows 零配置启动，别的用户可一键装上
 
 DSH 是 Electron 应用、只读**持久化**环境变量；pip 的 `xenon.exe` 控制台脚本常落在用户

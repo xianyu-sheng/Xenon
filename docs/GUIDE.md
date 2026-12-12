@@ -28,7 +28,7 @@ cd frontend && npm ci && npm run build:release && cd ..
 ```
 
 > PyPI mirrors (Tsinghua, Aliyun, …) can lag the new release; if pip reports `No matching distribution found`, install the wheel directly:
-> `pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl`
+> `pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.2.0/xenon_harness-1.2.0-py3-none-any.whl`
 
 On Windows, add pip's Scripts directory to `PATH`, or run `python -m xenon`.
 

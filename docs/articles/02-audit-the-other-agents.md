@@ -68,7 +68,7 @@ pip install xenon-harness
 > 国内镜像（清华、阿里等）同步 PyPI 有延迟，若提示 `No matching distribution found`，用 GitHub Releases 的 wheel 直装即可（不依赖镜像，同样即装即用）：
 >
 > ```bash
-> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.1.1/xenon_harness-1.1.1-py3-none-any.whl
+> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.2.0/xenon_harness-1.2.0-py3-none-any.whl
 > ```
 
 **2. 审你自己的 Claude Code 会话**：

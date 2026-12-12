@@ -1,4 +1,4 @@
-# Xenon 架构设计（v1.1.1）
+# Xenon 架构设计（v1.2.0）
 
 > 中文 | [English](ARCHITECTURE.en.md)
 
