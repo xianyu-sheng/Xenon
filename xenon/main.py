@@ -184,7 +184,7 @@ def cli() -> None:
         "command_or_workflow",
         nargs="?",
         default=None,
-        help="子命令 (chat/run/exec/report/replay/models/import-legacy/ledger-dir/integrations/skill/mcp/mcp-serve) 或 YAML 工作流文件路径",
+        help="子命令 (demo/audit-external/chat/run/exec/report/replay/models/import-legacy/ledger-dir/integrations/skill/mcp/mcp-serve) 或 YAML 工作流文件路径",
     )
     parser.add_argument(
         "workflow_path",
@@ -218,7 +218,7 @@ def cli() -> None:
     parser.add_argument(
         "--json",
         action="store_true",
-        help="replay/metrics 输出 JSON",
+        help="demo/audit-external/replay/metrics 输出 JSON",
     )
     parser.add_argument(
         "--all",
@@ -615,6 +615,11 @@ def cli() -> None:
         if len(summary.errors) > 5:
             console.print(f"[yellow]· 另有 {len(summary.errors) - 5} 个错误[/yellow]")
         raise SystemExit(0 if not summary.errors else 1)
+
+    elif cmd == "demo":
+        from xenon.demo import run_demo
+
+        raise SystemExit(run_demo(as_json=args.json))
 
     elif cmd == "audit-external":
         target = getattr(args, "task", None) or args.workflow_path

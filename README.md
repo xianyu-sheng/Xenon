@@ -11,24 +11,25 @@
   <img src="docs/logo-animated.gif" alt="Xenon — a pixel runner sprints along the middle line and dissolves into the blocky XENON wordmark" width="440">
 </p>
 
-<h3 align="center">One loop. One ledger. One replayable truth.</h3>
+<h3 align="center">Your agent says it's done. Xenon checks.</h3>
 
-<p align="center">The model proposes; it cannot turn an unverified effect into a delivery.<br/>Xenon records every tool call as a typed receipt, binds every claim to a fact, and makes unverifiable work explicit debt or abstention.</p>
+Use **Audit** to compare a session log with Git, or call **MCP** to check file changes before an agent answers.
+Works with Claude Code, Codex, DeepSeek Harness, Pi, OpenHands and SWE-agent.
 
-<h3 align="center">An agent verification layer, not another coding agent.</h3>
+**Try an offline audit** from this development checkout with Python 3.10+ and Git.
 
-<p align="center">Xenon decides what "done" counts as — for its own runs, and for <b>other agents</b>.</p>
+```bash
+python -m pip install -e .
+xenon demo
+```
 
-- **Audit the other agents** — point it at a Claude Code, Codex, DeepSeek Harness, Pi, OpenHands or SWE-agent log and separate *what the log claims* from *what the worktree shows*.
-- **Callable as an MCP server** — five tools let another harness verify its own work before it says "done".
-- **One ledger, one replayable truth** — every tool call is a typed receipt, every claim binds to a fact, and unverifiable work is explicit debt, never silently "done".
+The synthetic log claims three edits. The temporary repository shows changes to `calc.py` and `test_calc.py`, but none to `CHANGELOG.md`.
+The log mentions `pytest -q` without independent evidence that it ran. Use `xenon demo --json` for the structured report.
 
-> This is a **research beta**: mechanisms are in place and exercised on a limited set of real tasks (`docs/evidence/`), but the kernel path has not been re-benchmarked. Do not run it in production.
+**Scope** · External audits and MCP `xenon_verify` check file paths without a model call.
+A `verified` path match cannot establish correctness, passing tests or completion. External reports keep `answer_verified=false`.
 
-<p align="center">
-  <b>v1.1</b> · single-loop kernel · every turn recorded · TypeScript UI + local dashboard · callable by other agents (MCP server)<br/>
-  <b>4,200+</b> tests · <b>Python 3.10–3.12</b> · <b>Node.js 20+</b> (UI)
-</p>
+> **Research beta · development after v1.2.0** · The [nine offline cases](docs/evidence/false-completion/) use simulated receipts. The current kernel has not been re-benchmarked on SWE-bench. Do not use in production.
 
 <p align="center">
   <a href="#audit-the-other-agents">Audit</a> ·

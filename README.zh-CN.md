@@ -11,24 +11,25 @@
   <img src="docs/logo-animated.gif" alt="Xenon — 像素跑者沿中线奔跑，逐渐消散重组为方块 XENON 标识" width="440">
 </p>
 
-<h3 align="center">一个循环，一个账本，一套可回放的真相</h3>
+<h3 align="center">Agent 说改好了。Xenon 帮你核对。</h3>
 
-<p align="center">模型可以提案，但不能把未验证的效果说成交付。<br/>Xenon 把每一步工具执行变成 typed receipt，把每个 claim 绑定到 fact，把不能验证的部分显式变成 debt 或 abstain。</p>
+用 **Audit** 对照会话日志和 Git 工作区，或通过 **MCP** 让 Agent 在回答前核对文件改动。
+支持 Claude Code、Codex、DeepSeek Harness、Pi、OpenHands 和 SWE-agent。
 
-<h3 align="center">一个 agent 验证层，而不是又一个编码 agent。</h3>
+**试一次离线审计**（开发分支，在仓库根目录运行，需要 Python 3.10+ 和 Git）
 
-<p align="center">Xenon 决定「做完」算不算数——对自己的运行，也对<b>别的 agent</b>。</p>
+```bash
+python -m pip install -e .
+xenon demo
+```
 
-- **审计别的 agent**——把它指向 Claude Code、Codex、DeepSeek Harness、Pi、OpenHands 或 SWE-agent 的日志，区分「日志声称的」与「工作区实际显示的」。
-- **可被别的 harness 作为 MCP server 调用**——五个工具，让别的 agent 在说「做完」之前核对自己的工作。
-- **一个账本，一套可回放的真相**——每一步工具调用是一条 typed receipt，每个 claim 绑到一个 fact，验证不了的部分是显式 debt，绝不悄悄变成「做完」。
+合成日志声称改动了三个文件。临时仓库里有 `calc.py` 和 `test_calc.py` 的变化，缺少 `CHANGELOG.md` 的改动。
+日志提到了 `pytest -q`，但没有独立执行证据。运行 `xenon demo --json` 查看结构化报告。
 
-> 目前是 **research beta**：机制齐备、有真实 TTY 与真实任务证据（`docs/evidence/`），但内核路径尚未重跑 SWE-bench。别把它当生产工具用。
+**验证范围**　外部审计和 MCP 的 `xenon_verify` 仅核对文件路径变化，零模型调用。
+即使 `evidence_status=verified`，也不代表内容正确、测试通过或需求完成。外部报告的 `answer_verified` 为 `false`。
 
-<p align="center">
-  <b>v1.1</b> · 单一内核循环 · 每轮入账 · TS 界面 + 本地面板 · 可被其他 Agent 调用（MCP server）<br/>
-  <b>4,200+</b> 测试 · <b>Python 3.10–3.12</b> · <b>Node.js 20+</b>（界面）
-</p>
+> **Research beta · v1.2.0 之后的开发版**　[九个离线控制用例](docs/evidence/false-completion/)使用模拟工具回执。当前内核尚未重跑 SWE-bench，请勿用于生产环境。
 
 <p align="center">
   <a href="#审计其他-agent">审计</a> ·
