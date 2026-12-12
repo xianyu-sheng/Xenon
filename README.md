@@ -16,7 +16,7 @@
 Use **Audit** to compare a session log with Git, or call **MCP** to check file changes before an agent answers.
 Works with Claude Code, Codex, DeepSeek Harness, Pi, OpenHands and SWE-agent.
 
-**Try an offline audit** from this development checkout with Python 3.10+ and Git.
+**Try an offline audit** from the repository root on `main` with Python 3.10+ and Git.
 
 ```bash
 python -m pip install -e .
@@ -27,6 +27,8 @@ The synthetic log claims three edits. The temporary repository shows changes to 
 The log mentions `pytest -q` without independent evidence that it ran. Use `xenon demo --json` for the structured report.
 
 **Scope** · External audits and default MCP verification check changed paths. Optional [Codex MCP checkpoints](docs/evidence/codex-checkpoints/) also compare literal text before and after edits. Both checks run without a model call. Neither establishes behavior or task completion.
+
+**Follow five edits.** Keep `add` and implement `multiply` and `double`. What disappeared in edit 3, and was it restored by delivery? Xenon shows reported roles alongside observed text changes.
 
 ![Codex calls Xenon to track text that predates, survives or disappears during five edits](docs/evidence/codex-checkpoints/demo.gif)
 

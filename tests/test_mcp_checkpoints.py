@@ -158,3 +158,77 @@ def test_symlinks_are_not_snapshotted(tmp_path):
             checkpoint="start",
             claims=[claim(target="link")],
         )
+
+
+def test_timeline_is_bound_to_actual_differences(tmp_path):
+    server = McpServer(workspace=str(tmp_path))
+    claims = [claim("add"), claim("double"), claim("add", "other.py")]
+    start = verify(server, checkpoint="start", claims=claims)
+    args = dict(checkpoint_id=start["checkpoint_id"], claims=claims)
+    assert start["event"]["payload"]["changes"] == []
+    op = dict(reported_actor="writer", tool="edit", call_id="a")
+    path = tmp_path / "calc.py"
+    path.write_text("add add")
+    first = verify(server, checkpoint="observe", operation=op, **args)
+    row = first["event"]["payload"]
+    assert row["operation"] == op
+    assert row["changes"] == [
+        {
+            "file_change": "created",
+            "target": "calc.py",
+            "text_changes": [{"claim_index": 0, "action": "add", "count": 2}],
+        }
+    ]
+    path.write_text("add double")
+    (tmp_path / "other.py").write_text("# no match")
+    second = verify(server, checkpoint="observe", **args)
+    changes = second["event"]["payload"]["changes"]
+    assert second["event"]["prev_hash"] == first["event"]["hash"]
+    assert changes[0]["text_changes"] == [
+        {"claim_index": 0, "action": "delete", "count": 1},
+        {"claim_index": 1, "action": "add", "count": 1},
+    ]
+    assert changes[1]["text_changes"] == []
+    assert changes[1]["target"] == "other.py"
+    verify(server, checkpoint="observe", operation=dict(op, call_id="b"), **args)
+    path.unlink()
+    end = verify(
+        server,
+        checkpoint="finish",
+        operation=dict(op, reported_actor="editor", call_id="c"),
+        **args,
+    )
+    timeline = end["timeline"]
+    assert [item["seq"] for item in timeline] == [2, 3, 4, 5]
+    assert timeline[1]["operation"] is None
+    assert timeline[2]["changes"] == []
+    assert timeline[3]["operation"]["reported_actor"] == "editor"
+    assert timeline[3]["changes"][0]["file_change"] == "deleted"
+    assert end["answer_verified"] is False
+    assert "add double" not in json.dumps(end)
+
+
+def test_timeline_rejects_duplicate_and_malformed_reports(tmp_path):
+    server = McpServer(workspace=str(tmp_path))
+    claims = [claim()]
+    op = dict(reported_actor="a", tool="edit", call_id="1")
+    with pytest.raises(ToolError):
+        verify(server, claims=claims, checkpoint="start", operation=op)
+    start = verify(server, claims=claims, checkpoint="start")
+    args = dict(
+        checkpoint="observe", checkpoint_id=start["checkpoint_id"], claims=claims
+    )
+    for bad in [
+        None,
+        {},
+        dict(op, tool=""),
+        dict(op, call_id="a\nb"),
+        dict(op, verified=True),
+    ]:
+        with pytest.raises(ToolError):
+            verify(server, operation=bad, **args)
+    verify(server, operation=op, **args)
+    with pytest.raises(ToolError, match="duplicate"):
+        verify(server, operation=op, **args)
+    result = verify(server, operation=dict(op, call_id="2"), **args)
+    assert result["event"]["seq"] == 3

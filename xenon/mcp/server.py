@@ -132,6 +132,16 @@ TOOLS: tuple[dict[str, Any], ...] = (
                 },
                 "checkpoint": {"type": "string", "enum": ["start", "observe", "finish"]},
                 "checkpoint_id": {"type": "string"},
+                "operation": {
+                    "type": "object",
+                    "description": "Optional caller-reported attribution on observe or finish. Use one unique call_id per operation. Never treated as proof of authorship.",
+                    "properties": {
+                        key: {"type": "string", "minLength": 1, "maxLength": 128}
+                        for key in ("reported_actor", "tool", "call_id")
+                    },
+                    "required": ["reported_actor", "tool", "call_id"],
+                    "additionalProperties": False,
+                },
                 "claims": {
                     "type": "array",
                     "description": "What the caller says it did.",
@@ -678,10 +688,10 @@ class McpServer:
                 return json.dumps(self._checkpoints.record(workspace, arguments), ensure_ascii=False)
             except (OSError, ValueError) as exc:
                 raise ToolError(f"checkpoint unavailable: {exc}") from exc
-        if "checkpoint_id" in arguments or any(
+        if "operation" in arguments or "checkpoint_id" in arguments or any(
             isinstance(item, Mapping) and "expected_text" in item for item in raw_claims
         ):
-            raise ToolError("expected_text and checkpoint_id require a checkpoint action")
+            raise ToolError("expected_text, operation and checkpoint_id require a checkpoint action")
 
         from xenon.external import ClaimBuilder, ClaimedCommand, compare_claims
 

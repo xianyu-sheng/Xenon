@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+- MCP 检查点新增操作时间线。按文件记录创建、修改、删除及指定文字的净增减，
+  分开标注调用方报告的角色、工具和调用 ID。中英文演示可导出事件链。
+
 - 新增可选的 [MCP 内容检查点](docs/evidence/codex-checkpoints/)，用同一连接中的 start、observe、
   finish 采样追踪指定文字。事件使用内存哈希链，未采样的中间状态不可追溯。
 

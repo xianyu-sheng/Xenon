@@ -16,7 +16,7 @@
 用 **Audit** 对照会话日志和 Git 工作区，或通过 **MCP** 让 Agent 在回答前核对文件改动。
 支持 Claude Code、Codex、DeepSeek Harness、Pi、OpenHands 和 SWE-agent。
 
-**试一次离线审计**（开发分支，在仓库根目录运行，需要 Python 3.10+ 和 Git）
+**试一次离线审计**（在 main 分支的仓库根目录运行，需要 Python 3.10+ 和 Git）
 
 ```bash
 python -m pip install -e .
@@ -28,7 +28,9 @@ xenon demo
 
 **验证范围**　外部审计和默认的 MCP 核验只对照文件路径变化。通过 [Codex MCP 检查点](docs/evidence/codex-checkpoints/) 可以在编辑前后额外核对指定文字。两种检查均为零模型调用，均不证明功能正确或任务完成。
 
-![Codex 调用 Xenon，核对五次编辑中新增、保留和消失的文字](docs/evidence/codex-checkpoints/demo.gif)
+**看一次五步编辑。** 要求保留 `add` 并新增 `multiply` 和 `double`。第 3 步哪段代码消失了？第 5 步补回来了吗？Xenon 把调用方报告的角色和实测文字变化分别列出。
+
+![从任务开始到交付，Xenon 记录 multiply 消失和恢复的过程](docs/evidence/codex-checkpoints/demo.zh-CN.gif)
 
 > **Research beta · v1.2.0 之后的开发版**　[九个离线控制用例](docs/evidence/false-completion/)使用模拟工具回执。当前内核尚未重跑 SWE-bench，请勿用于生产环境。
 

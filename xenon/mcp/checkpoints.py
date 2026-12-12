@@ -47,8 +47,11 @@ def _observe(
         samples[path] = _sample(path)
     data = samples[path]
     if data is None:
-        return dict(row, state="missing", sha256=None, present=False)
-    return dict(row, state="file", sha256=_digest(data), present=needle in data)
+        return dict(row, state="missing", sha256=None, present=False, occurrences=0)
+    count = data.count(needle)
+    return dict(
+        row, state="file", sha256=_digest(data), present=bool(count), occurrences=count
+    )
 
 
 def _sample(path: Path) -> bytes | None:
@@ -66,6 +69,55 @@ def _sample(path: Path) -> bytes | None:
     return data
 
 
+def _operation(args: Mapping[str, Any]) -> dict[str, str] | None:
+    """Keep caller-supplied attribution separate from observed changes."""
+    if "operation" not in args:
+        return None
+    raw = args["operation"]
+    if (
+        args["checkpoint"] == "start"
+        or not isinstance(raw, Mapping)
+        or set(raw) != {"reported_actor", "tool", "call_id"}
+    ):
+        raise ValueError(
+            "operation requires reported_actor, tool and call_id after start"
+        )
+    if any(
+        not isinstance(v, str) or not v.strip() or not v.isprintable() or len(v) > 128
+        for v in raw.values()
+    ):
+        raise ValueError("operation fields require 1–128 printable characters")
+    return dict(raw)
+
+
+def _changes(before: list[dict], after: list[dict]) -> list[dict]:
+    """Compare adjacent observations, including duplicates and file-only edits."""
+    files = {}
+    for index, (old, new) in enumerate(zip(before, after, strict=True)):
+        if old["sha256"] == new["sha256"]:
+            continue
+        if old["state"] == "missing":
+            kind = "created"
+        elif new["state"] == "missing":
+            kind = "deleted"
+        else:
+            kind = "modified"
+        change = files.setdefault(
+            new["target"],
+            {"target": new["target"], "file_change": kind, "text_changes": []},
+        )
+        delta = new["occurrences"] - old["occurrences"]
+        if delta:
+            change["text_changes"].append(
+                {
+                    "claim_index": index,
+                    "action": "add" if delta > 0 else "delete",
+                    "count": abs(delta),
+                }
+            )
+    return list(files.values())
+
+
 class Checkpoints:
     """One writer per stdio server. No file bodies or model verdicts in the ledger."""
 
@@ -73,7 +125,13 @@ class Checkpoints:
         self.active: dict[str, tuple[Path, Ledger]] = {}
 
     def record(self, root: Path, args: Mapping[str, Any]) -> dict:
-        if set(args) - {"workspace", "checkpoint", "checkpoint_id", "claims"}:
+        if set(args) - {
+            "workspace",
+            "checkpoint",
+            "checkpoint_id",
+            "claims",
+            "operation",
+        }:
             raise ValueError("checkpoint cannot be combined with base or commands")
         action = args["checkpoint"]
         claims = args["claims"]
@@ -98,6 +156,7 @@ class Checkpoints:
         else:
             raise ValueError("checkpoint must be start, observe or finish")
 
+        operation = _operation(args)
         samples: dict[Path, bytes | None] = {}
         rows = [_observe(root, claim, samples) for claim in claims]
         targets = [(r["target"], r["expected_sha256"]) for r in rows]
@@ -109,10 +168,21 @@ class Checkpoints:
             raise ValueError(
                 "repeat the same targets and expected_text in the same order"
             )
+        if operation and any(
+            (e.payload["operation"] or {}).get("call_id") == operation["call_id"]
+            for e in history
+        ):
+            raise ValueError("duplicate operation call_id in this checkpoint session")
+        previous = history[-1].payload["files"] if history else rows
         event = ledger.append(
             EventKind.CONTENT_CHECKPOINT,
             EventSource.FILESYSTEM,
-            {"action": action, "files": rows},
+            {
+                "action": action,
+                "files": rows,
+                "operation": operation,
+                "changes": _changes(previous, rows),
+            },
         )
         history.append(event)
         if action == "finish":
@@ -139,5 +209,16 @@ class Checkpoints:
             "behavior_verified": False,
             "findings": findings,
             "event": event.to_dict(),
-            "limits": "Samples only. No authorship, intent or behavior inferred.",
+            "timeline": [
+                {
+                    "seq": e.seq,
+                    "ts": e.ts,
+                    "operation": e.payload["operation"],
+                    "changes": e.payload["changes"],
+                }
+                for e in history[1:]
+            ]
+            if action == "finish"
+            else [],
+            "limits": "Sampled differences only. Actor, tool and call_id are caller reports. No authorship, intent or behavior inferred.",
         }

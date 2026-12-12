@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -14,7 +15,7 @@ import xenon.kernel  # noqa: F401
 from xenon.ledger.events import Event
 
 
-def demo(server: subprocess.Popen, repo: Path) -> None:
+def demo(server: subprocess.Popen, repo: Path) -> list[dict]:
     def rpc(number, method, **params):
         msg = {"method": method, "params": params}
         if number:
@@ -47,31 +48,41 @@ def demo(server: subprocess.Popen, repo: Path) -> None:
     )["thread"]["id"]
     status = rpc(3, "mcpServerStatus/list", threadId=thread, serverName="xenon")
     tools = status["data"][0]["tools"]
-    if "xenon_verify" not in tools:
-        raise RuntimeError("xenon_verify missing")
-    print(f"Codex connected  /  {len(tools)} MCP tools  /  xenon_verify", flush=True)
-
+    if "operation" not in tools["xenon_verify"]["inputSchema"]["properties"]:
+        raise RuntimeError("Old Xenon MCP. Restart with the current checkout.")
+    print("Task: keep add, implement multiply and double in calc.py")
+    print(
+        f"Codex connected / {len(tools)} MCP tools / xenon_verify / scripted edits",
+        flush=True,
+    )
     path = repo / "calc.py"
     snippets = ["def add(", "def multiply(", "def double("]
     claims = [{"target": path.name, "expected_text": text} for text in snippets]
     args = {"claims": claims}
     previous = ""
     original = "def add(a, b): return a + b\n"
-    print("\ncalc.py        add       multiply   double    hash chain")
-    for step in range(6):
-        body = (
-            ""
-            if step == 0
-            else (
-                "def multiply(a, b): return a * b"
-                if step < 3
-                else "def double(a): return 2 * a"
-            )
-        )
-        path.write_text(original + body + f"  # revision {step}\n", encoding="utf-8")
+    multiply = "def multiply(a, b): return a * b\n"
+    double = "def double(a): return 2 * a\n"
+    edits = [
+        (None, original),
+        ("Writer", original + multiply),
+        ("Writer", original + "\n" + multiply),
+        ("Editor", original + double),
+        ("Editor", original + "\n" + double),
+        ("Writer", original + "\n" + double + multiply),
+    ]
+    events = []
+    for step, (actor, body) in enumerate(edits):
+        path.write_text(body, encoding="utf-8")
         args["checkpoint"] = (
             "start" if step == 0 else "finish" if step == 5 else "observe"
         )
+        if actor:
+            args["operation"] = {
+                "reported_actor": actor,
+                "tool": "write_text",
+                "call_id": f"edit-{step}",
+            }
         out = rpc(
             step + 4,
             "mcpServer/tool/call",
@@ -92,29 +103,48 @@ def demo(server: subprocess.Popen, repo: Path) -> None:
             raise RuntimeError("invalid checkpoint chain")
         previous = event.hash
         args["checkpoint_id"] = data["checkpoint_id"]
+        events.append(event.to_dict())
         states = [row["present_now"] for row in data["findings"]]
-        if states != [True, step in (1, 2), step >= 3]:
+        if states != [True, step in (1, 2, 5), step >= 3]:
             raise RuntimeError("wrong presence result")
-        label = "baseline" if not step else f"edit {step}"
-        cells = "".join(f"{'yes' if state else '-':<10}" for state in states)
-        print(f"{label:<15}{cells} {previous[:10]}", flush=True)
+        reported = event.payload["operation"]
+        actions = [
+            ("+" if item["action"] == "add" else "-")
+            + snippets[item["claim_index"]][4:-1]
+            for file in event.payload["changes"]
+            for item in file["text_changes"]
+        ]
+        label = reported["reported_actor"] if reported else "baseline"
+        summary = (
+            " ".join(actions)
+            if actions
+            else ("add present" if not step else "formatting only in fixture")
+        )
+        print(f"{step}  {label:<9}  {summary:<30}  {event.hash[:10]}", flush=True)
 
-    existing, removed, retained = data["findings"]
+    existing, restored, retained = data["findings"]
     if not (
         existing["present_at_start"]
         and not existing["newly_present"]
-        and removed["observed_then_absent"]
+        and restored["present_at_sequences"] == [2, 3, 6]
         and retained["newly_present"]
+        and len(data["timeline"]) == 5
         and not data["answer_verified"]
     ):
         raise RuntimeError("unexpected final report")
-    print("\nadd           present before editing")
-    print("multiply      seen at edits 1 and 2, absent at finish")
-    print("double        newly present at finish")
-    print("\n6 linked observations  /  literal text only  /  no model turn")
+    print("Finish: add retained, multiply restored, double added.")
+    print("6 linked samples. Literal text only. No tests or model turn.")
+    return events
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--ledger",
+        type=Path,
+        help="Save the six hash-linked events to a new JSONL file",
+    )
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="xenon-codex-") as folder:
         root = Path(folder).resolve()
         home, repo = root / "codex", root / "repo"
@@ -155,10 +185,14 @@ def main():
             timer = threading.Timer(45, server.kill)
             timer.start()
             try:
-                demo(server, repo)
+                events = demo(server, repo)
             finally:
                 timer.cancel()
                 server.terminate()
+    if args.ledger:
+        with args.ledger.open("x", encoding="utf-8") as stream:
+            for event in events:
+                print(json.dumps(event, ensure_ascii=False), file=stream)
 
 
 if __name__ == "__main__":

@@ -1,26 +1,44 @@
-# Codex MCP · 连续五次编辑的内容检查点
+# Codex MCP · 谁在第几步改了什么？
 
-在同一条 stdio 连接中，Codex App Server 调用 `xenon_verify` 六次。第一次读取编辑前的文件，
-随后由[演示脚本](run.py)每次写入一个版本并请求采样。脚本没有启动模型回合。
-[演示 GIF](demo.gif) 逐行呈现一次实测输出，时间经过调整。每次执行的事件时间戳、任务 ID 和哈希都会变化。
+任务是保留 `calc.py` 的 `add`，再加入 `multiply` 和 `double`。
+第 3 步增加了 `double`，但之前出现过的 `multiply` 消失了。第 5 步又把它补回。
+只看最终文件会错过中间的缺口。
+
+![任务目标、五次编辑与交付检查](demo.zh-CN.gif)
+
+[中文回放](demo.zh-CN.gif) · [English replay](demo.gif) · [本次事件链 JSONL](session.jsonl)
+
+Codex App Server 通过同一条 stdio 连接调用六次 `xenon_verify`。
+[演示脚本](run.py) 负责写入示例文件，并为每次写入上报角色和调用编号。
+Writer 与 Editor 是脚本里的角色名，没有调用模型。下表中的文字增删来自 Xenon 对文件的独立采样。
+GIF 按实际顺序回放这份账本，缩短或延长了画面停留时间。
+
+| 调用 ID | 报告的角色 | 文件变化 | 跟踪文字的净变化 |
+|---|---|---|---|
+| 起点 | 未提供 | 记录初始内容 | 已有 `def add(` |
+| edit-1 | Writer | 修改 | + `def multiply(` |
+| edit-2 | Writer | 修改 | 无 |
+| edit-3 | Editor | 修改 | − `def multiply(`，+ `def double(` |
+| edit-4 | Editor | 修改 | 无 |
+| edit-5 | Writer | 修改 | + `def multiply(` |
+
+核对的三个前缀都出现在最终文件里。没有运行功能测试，`answer_verified` 仍为 false。
 
 ## 复现
 
-在开发分支仓库根目录安装 `python -m pip install -e .`，准备好 Codex CLI，然后运行
+在 main 分支仓库根目录安装 `python -m pip install -e .`，准备好 Codex CLI，然后运行
 
 ```bash
-python docs/evidence/codex-checkpoints/run.py
+python docs/evidence/codex-checkpoints/run.py --ledger my-session.jsonl
 ```
 
 脚本使用临时 CODEX_HOME、临时目录和只读 Xenon 服务，不修改日常 Codex 配置。
 实测 Codex CLI 0.172.0-alpha.2。App Server 的工具调用接口仍属实验功能。
 Codex 自身可能尝试连接其服务，Xenon 的文字检查不调用模型。工具发现和调用不需要提交模型任务。
 
-| 检查对象 | 编辑前 | 编辑 1–2 | 编辑 3–5 | 可得出的结论 |
-|---|---|---|---|---|
-| `def add(` | 有 | 有 | 有 | 起点已存在 |
-| `def multiply(` | 无 | 有 | 无 | 曾观察到，结束时已消失 |
-| `def double(` | 无 | 无 | 有 | 相对于起点，结束时新增 |
+省略 `--ledger` 时只展示结果。指定该选项时脚本会在结束后导出事件，已有文件不会被覆盖。
+每次运行都新建 Codex App Server 和 Xenon 子进程，并检查工具是否包含 `operation` 字段。
+更新 Xenon 后，先结束现有检查点并保留事件，再重启对应连接。服务重启后需建立新起点。
 
 ## 接入你的仓库
 
@@ -40,9 +58,22 @@ codex mcp add xenon -- /absolute/path/to/python -m xenon mcp-serve --workspace /
 **编辑后**重复相同的声明及顺序，传回服务签发的 ID。最后一次将 `observe` 改成 `finish`。
 
 ```json
-{"checkpoint":"observe","checkpoint_id":"<start 返回的 ID>","claims":[{"target":"calc.py","expected_text":"def multiply("}]}
+{
+  "checkpoint": "observe",
+  "checkpoint_id": "<start 返回的 ID>",
+  "claims": [{"target": "calc.py", "expected_text": "def multiply("}],
+  "operation": {"reported_actor": "Writer", "tool": "write_text", "call_id": "edit-1"}
+}
 ```
 
+## 读懂时间线
+
+- `observe` 和 `finish` 接受可选的 `operation`。三个字段均由调用方报告，缺失整组时记录为 null。
+  同一会话内不能重复使用调用 ID。采样间若有其他人操作，无法仅凭哈希链确定责任人。
+- `event.payload.changes` 按文件汇总创建、删除、修改。每项的 `text_changes` 按从零开始的
+  `claim_index` 对应原始声明，给出 add 或 delete 及非重叠匹配次数的净变化。
+  例如两次出现变成一次，会记一次 delete。先删除后恢复且中间没有采样，无法追溯。
+  `finish` 返回 `timeline`，包含起点之后的每次采样，即使没有净变化。
 - 返回的 `event` 含序号、时间、相对路径、文件与目标文字的 SHA-256、存在状态和前序哈希。
   调用方如需事后复核，应按顺序保留每个事件。服务使用内存 Ledger，finish 释放记录，重启后不能续接。
   序号 1 是起点。哈希链用于校验已留存事件间的一致性，无法证明采样之间没有编辑，也无法单独证明作者身份。
