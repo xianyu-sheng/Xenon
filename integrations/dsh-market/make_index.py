@@ -48,13 +48,15 @@ def build(*, commit: str, published_at: int) -> dict:
                 "Adds Xenon's verification tools to DeepSeek Harness: "
                 "xenon_verify answers 'are these claims real?' with facts Xenon "
                 "probed itself, xenon_evidence reads a ledger back, "
-                "xenon_blocking_reason says why a run did not deliver, and "
-                "xenon_audit checks another agent's session log."
+                "xenon_blocking_reason says why a run did not deliver, "
+                "xenon_audit checks another agent's session log, and "
+                "xenon_run_task runs one task through Xenon's kernel (capped read-only)."
             ),
             "zh": (
                 "把 Xenon 的核对工具接进 DeepSeek Harness：xenon_verify 用自己探测到的事实"
                 "回答「这些声明算不算数」，xenon_evidence 读回账本，xenon_blocking_reason "
-                "说清为什么没交付，xenon_audit 审计别的 agent 的会话日志。"
+                "说清为什么没交付，xenon_audit 审计别的 agent 的会话日志，xenon_run_task "
+                "把一个任务交给 Xenon 内核（被封只读）。"
             ),
         },
         "metadata": {
@@ -67,11 +69,19 @@ def build(*, commit: str, published_at: int) -> dict:
                 "title": {"en": "Xenon: verify claims", "zh": "Xenon：核对声明"},
                 "description": {
                     "en": (
-                        "Four read-only MCP tools that answer 'does this count as "
-                        "done?' — claims outside the workspace come back as "
-                        "out_of_scope, never as a contradiction."
+                        "Five MCP tools that answer 'does this count as done?' — "
+                        "four read-only audits (xenon_verify, xenon_evidence, "
+                        "xenon_blocking_reason, xenon_audit) plus xenon_run_task, "
+                        "capped read-only by the plugin's --permission read-only. "
+                        "Claims outside the workspace come back as out_of_scope, "
+                        "never as a contradiction."
                     ),
-                    "zh": "四个只读 MCP 工具，回答「这算不算做完」。工作区外的声明一律 out_of_scope，不会被判成撒谎。",
+                    "zh": (
+                        "五个 MCP 工具，回答「这算不算做完」——四个只读审计（xenon_verify / "
+                        "xenon_evidence / xenon_blocking_reason / xenon_audit）加 "
+                        "xenon_run_task（被插件的 --permission read-only 封成只读）。"
+                        "工作区外的声明一律 out_of_scope，不会被判成撒谎。"
+                    ),
                 },
                 "author": "xianyu-sheng",
                 "homepage": "https://github.com/xianyu-sheng/Xenon",

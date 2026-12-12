@@ -1,12 +1,13 @@
 # dsh-plugin-xenon
 
-把 Xenon 接进 [DeepSeek Harness](https://deepseek.com)：装一次，模型就有四个**只读核对工具**。
+把 Xenon 接进 [DeepSeek Harness](https://deepseek.com)：装一次，模型就有五个核对工具（四个只读审计 + `xenon_run_task` 被封成只读）。
 
 ```
 mcp__xenon__xenon_verify          我改了这些文件——算数吗？
 mcp__xenon__xenon_evidence        把这一轮账本读回来
 mcp__xenon__xenon_blocking_reason 为什么没交付、下一步做什么
 mcp__xenon__xenon_audit           审计别人的会话日志
+mcp__xenon__xenon_run_task        把一个任务交给 Xenon 内核跑（被封只读）
 ```
 
 ## 它做了什么（以及没做什么）
@@ -59,6 +60,6 @@ DSH 里问一句「你有哪些 MCP 工具」应该看到 `mcp__xenon__xenon_ver
 
 ## 边界
 
-- **只读**：四个工具都不写文件、不跑命令；`--permission read-only` 就够。
+- **只读**：五个工具都不写文件、不跑命令（`xenon_run_task` 在 `--permission read-only` 下也被封只读）；`--permission read-only` 就够。
 - **不替代 DSH 的循环**：Xenon 不接管工具执行，只在旁边核对。
 - **数据不出本机**：`xenon_verify` 只探测本地工作区；`xenon_evidence` 只读本地账本。

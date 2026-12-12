@@ -21,6 +21,6 @@
         # Probing a large worktree (git status on a mono-repo) takes longer than
         # the 60s default.
         toolCallTimeoutMs: 120000
-        # A harness that silently loses four tools is harder to debug than a
+        # A harness that silently loses five tools is harder to debug than a
         # startup error; say it out loud.
         failOnStartupError: true
