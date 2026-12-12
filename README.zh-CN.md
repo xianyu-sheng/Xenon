@@ -76,6 +76,11 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission read-only
 ```
 
+**DeepSeek Harness**：从插件市场装——Plugins → 打开 **Custom plugin indexes**，
+Discover → **Add index source** →
+`https://raw.githubusercontent.com/xianyu-sheng/Xenon/main/integrations/dsh-market/index.json`，
+搜 `xenon` → **Install**。手动加一行的备选见 [AGENT_HARNESSES](docs/reference/AGENT_HARNESSES.md)。
+
 五个工具：一个跑任务，四个回答「算不算数」。
 
 | 工具 | 作用 |

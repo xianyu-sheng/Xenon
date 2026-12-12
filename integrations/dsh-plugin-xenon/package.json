@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-xenon",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DeepSeek Harness bundle: registers Xenon as an MCP server so the model can ask `xenon_verify` whether what it claims is actually true",
   "keywords": ["dsh", "dsh-plugin", "mcp", "xenon", "verification", "evidence"],
   "type": "module",

@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### feat(dsh-plugin)：Windows 零配置启动，别的用户可一键装上
+
+DSH 是 Electron 应用、只读**持久化**环境变量；pip 的 `xenon.exe` 控制台脚本常落在用户
+Scripts 目录、不在持久化 `PATH` 上，插件默认 `command: 'xenon'` 在 Windows 解析不到、MCP 起不来。
+把默认启动改成平台自适应：
+
+- **Windows 走 `python -m xenon`**（只依赖 `python` 在 `PATH` 上），POSIX 仍 `xenon`；
+  `XENON_BIN` 从「Windows 必需」降级为可选覆盖（`cordis.patch.yml` 的 `command`/`args` 各一句 `!!js`）。
+- 插件版本 0.1.0 → 0.1.1。
+- 文档：主 README（中英）补插件市场装法；`AGENT_HARNESSES.md` 补装法二 YAML + Windows 说明。
+- 验证：`python -m xenon mcp-serve` 对持久化 PATH 的 Python 做 MCP 握手，返回 5 工具。
+
 ### docs：DeepSeek Harness 合成会话复现案例
 
 DeepSeek Harness（DSH）适配器此前已就位且对真实 `session.v4` 格式正确；本轮补上可公开

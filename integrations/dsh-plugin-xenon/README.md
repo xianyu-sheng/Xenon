@@ -39,14 +39,17 @@ mcp__xenon__xenon_run_task        把一个任务交给 Xenon 内核跑（被封
       config:
         serverName: xenon
         transport: stdio
-        command: !!js "process.env.XENON_BIN || 'xenon'"
-        args: !!js "['mcp-serve', '--workspace', process.env.XENON_WORKSPACE || process.cwd(), '--permission', 'read-only']"
+        command: !!js "process.env.XENON_BIN || (process.platform === 'win32' ? 'python' : 'xenon')"
+        args: !!js "(process.env.XENON_BIN ? ['mcp-serve'] : (process.platform === 'win32' ? ['-m', 'xenon', 'mcp-serve'] : ['mcp-serve'])).concat(['--workspace', process.env.XENON_WORKSPACE || process.cwd(), '--permission', 'read-only'])"
         toolCallTimeoutMs: 120000
         failOnStartupError: true
 ```
 
-然后重启 DSH。两个环境变量都可选：`XENON_BIN`（Windows 上写 `xenon.exe` 绝对路径）、
-`XENON_WORKSPACE`（要审计的工作区，默认当前目录）。
+然后重启 DSH。两个环境变量都可选：`XENON_WORKSPACE`（要审计的工作区，默认当前目录）、
+`XENON_BIN`（覆盖启动命令，写 `xenon`/`xenon.exe` 的绝对路径）。
+
+> **Windows 零配置**：默认走 `python -m xenon`，绕开「pip 的 Scripts 目录不在持久化 PATH、
+> Electron 只读持久化环境变量」这个坑，不需要你手动设 `XENON_BIN`。POSIX 默认 `xenon`。
 
 ## 验证接上了
 

@@ -89,11 +89,23 @@ Codex 读 `~/.codex/config.toml` 的 `[mcp_servers.<name>]`，shape 与上面一
       config:
         serverName: xenon
         transport: stdio
-        command: !!js "process.env.XENON_BIN || 'xenon'"
-        args: !!js "['mcp-serve', '--workspace', process.env.XENON_WORKSPACE || process.cwd(), '--permission', 'read-only']"
+        command: !!js "process.env.XENON_BIN || (process.platform === 'win32' ? 'python' : 'xenon')"
+        args: !!js "(process.env.XENON_BIN ? ['mcp-serve'] : (process.platform === 'win32' ? ['-m', 'xenon', 'mcp-serve'] : ['mcp-serve'])).concat(['--workspace', process.env.XENON_WORKSPACE || process.cwd(), '--permission', 'read-only'])"
         toolCallTimeoutMs: 120000
         failOnStartupError: true
 ```
+
+Windows **零配置**：DSH 是 Electron 应用，读的是**持久化**环境变量——pip 的 Scripts 目录常常只加在
+终端会话里、不在持久化 `PATH` 上，所以旧的默认 `command: 'xenon'` 会解析不到、MCP 起不来
+（`failOnStartupError: true` 会明说，不会静默少工具）。现在的默认在 Windows 上走
+`python -m xenon`，只依赖 `python` 在 `PATH` 上，不需要手动设 `XENON_BIN`；POSIX 仍是 `xenon`。
+想显式覆盖时，`XENON_BIN` 指向 `xenon`/`xenon.exe` 的绝对路径：
+
+```bash
+setx XENON_BIN "C:\Users\<you>\AppData\Roaming\Python\Python314\Scripts\xenon.exe"
+```
+
+装法一（插件市场）装的是同一个包、同样读 `XENON_BIN`，所以这条对两种装法都成立。
 
 ### 给模型的提示词
 

@@ -4,9 +4,17 @@
 # it to check its own claims before saying "done".
 #
 # Two environment variables, both optional:
-#   XENON_BIN        absolute path to the xenon executable (required on Windows,
-#                    e.g. D:/Xenon/.venv/Scripts/xenon.exe)
+#   XENON_BIN        absolute path to the xenon executable (override; see below)
 #   XENON_WORKSPACE  workspace to audit; defaults to the process working directory
+#
+# Launching, by platform (so a stranger installs with zero config):
+#   Windows:  `python -m xenon`  — DSH is an Electron app that reads the
+#             *persistent* PATH; a pip console script (xenon.exe) often lives in
+#             the per-user Scripts dir that is NOT on that PATH, so a bare
+#             `xenon` fails to resolve. `python -m xenon` only needs `python` on
+#             PATH, which is far more likely to be persisted.
+#   POSIX:    `xenon`            — pip's bin dir is on PATH on Linux/macOS.
+#   Override either platform with XENON_BIN=<full path to the xenon executable>.
 #
 # `--permission read-only` is enough on purpose: xenon_verify/evidence/
 # blocking_reason only read a ledger or probe a worktree, they never write.
@@ -16,8 +24,8 @@
       config:
         serverName: xenon
         transport: stdio
-        command: !!js "process.env.XENON_BIN || 'xenon'"
-        args: !!js "['mcp-serve', '--workspace', process.env.XENON_WORKSPACE || process.cwd(), '--permission', 'read-only']"
+        command: !!js "process.env.XENON_BIN || (process.platform === 'win32' ? 'python' : 'xenon')"
+        args: !!js "(process.env.XENON_BIN ? ['mcp-serve'] : (process.platform === 'win32' ? ['-m', 'xenon', 'mcp-serve'] : ['mcp-serve'])).concat(['--workspace', process.env.XENON_WORKSPACE || process.cwd(), '--permission', 'read-only'])"
         # Probing a large worktree (git status on a mono-repo) takes longer than
         # the 60s default.
         toolCallTimeoutMs: 120000

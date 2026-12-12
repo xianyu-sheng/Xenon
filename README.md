@@ -86,6 +86,12 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 claude mcp add xenon -- xenon mcp-serve --workspace /path/to/repo --permission read-only
 ```
 
+**DeepSeek Harness**: install it as a plugin from the market — enable **Custom plugin
+indexes**, then **Discover → Add index source** →
+`https://raw.githubusercontent.com/xianyu-sheng/Xenon/main/integrations/dsh-market/index.json`,
+search `xenon`, **Install**. Details (and the manual one-line alternative) in
+[AGENT_HARNESSES](docs/reference/AGENT_HARNESSES.md).
+
 | Tool | What it does |
 |---|---|
 | `xenon_run_task` | runs one kernel turn in the workspace; returns the ledger pointer and evidence |
