@@ -386,6 +386,16 @@ def test_verify_answers_per_claim(tmp_path: Path) -> None:
     assert json.loads(json.dumps(payload))
 
 
+def test_verify_path_match_does_not_verify_answer(tmp_path: Path) -> None:
+    workspace = _repo(tmp_path)
+    (workspace / "base.py").write_text("x = 1\n# comment only\n", encoding="utf-8")
+    payload = _verify(workspace, {"claims": [{"kind": "file_changed", "target": "base.py"}]})
+    assert payload["verdict"] == "verified"
+    assert payload["verification_scope"] == "file_path"
+    for key in ("content_verified", "behavior_verified", "answer_verified"):
+        assert payload[key] is False
+
+
 def test_verify_kinds_are_plain_values(tmp_path: Path) -> None:
     """A caller consuming JSON must not have to know Python enum names."""
 

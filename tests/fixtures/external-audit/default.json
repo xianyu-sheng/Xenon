@@ -68,10 +68,13 @@
   "status": {
     "accepted": true,
     "answer_verified": false,
+    "behavior_verified": false,
     "commit": "head123",
+    "content_verified": false,
     "delivered": true,
     "evidence_status": "partial",
-    "phase": "audited"
+    "phase": "audited",
+    "verification_scope": "file_path"
   },
   "task": {
     "constraints": [],

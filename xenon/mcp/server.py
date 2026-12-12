@@ -277,7 +277,7 @@ AUTO_BASE = "auto"
 
 #: What each verdict means, in one sentence a caller can act on.
 _VERDICT_SENTENCE = {
-    "verified": "Every claim matched the workspace.",
+    "verified": "All claimed file paths changed. Contents, commands and task completion were not verified.",
     "contradicted": "At least one claim is checkable and the workspace shows no such change.",
     "partial": "Some claims matched; others could not be checked or were not claimed.",
     "unverified": "Nothing could be checked (no VCS, or every claim is outside the workspace).",
@@ -751,6 +751,7 @@ class McpServer:
             )
         payload = {
             "verdict": status,
+            **result.verification_limits(),
             "answer": answer,
             "workspace": result.workspace,
             "base": result.base,

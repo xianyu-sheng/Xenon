@@ -315,6 +315,10 @@ def test_the_report_never_claims_a_verified_answer(tmp_path: Path) -> None:
     # "Files changed" was proven.  "The change is correct" was not, so the
     # answer is never marked verified on the strength of a dirty file.
     assert report["status"]["evidence_status"] == "verified"
+    assert report["status"]["verification_scope"] == "file_path"
+    assert report["status"]["answer_verified"] is False
+    assert report["status"]["content_verified"] is False
+    assert report["status"]["behavior_verified"] is False
     assert report["limits"]["note"]
 
 

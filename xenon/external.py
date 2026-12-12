@@ -190,6 +190,15 @@ class ExternalAudit:
 
         return tuple(item.path for item in self.findings if not item.verifiable)
 
+    def verification_limits(self) -> dict[str, str | bool]:
+        """A path match cannot establish the content or behavior of an edit."""
+        return {
+            "verification_scope": "file_path",
+            "content_verified": False,
+            "behavior_verified": False,
+            "answer_verified": False,
+        }
+
     @property
     def evidence_status(self) -> str:
         if not self.claimed_changes:
@@ -1268,7 +1277,7 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
             "phase": "audited",
             "accepted": True,
             "evidence_status": result.evidence_status,
-            "answer_verified": result.evidence_status == "verified",
+            **result.verification_limits(),
             "delivered": True,
             "commit": result.head,
         },
@@ -1374,6 +1383,8 @@ def render_audit(result: ExternalAudit, *, comment: bool = False) -> str:
         f"# External Audit — `{result.agent}` · `{result.session[:12]}`",
         "",
         f"**{_VERDICTS.get(result.evidence_status, result.evidence_status)}**",
+        "",
+        "仅核对文件路径变化，未验证改动内容、命令执行或任务完成情况。",
         "",
         f"**工作区：** `{result.workspace}`"
         + (f" · **基线：** `{result.base[:12]}`" if result.base else " · **基线：** 未确定")
