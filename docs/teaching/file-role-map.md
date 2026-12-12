@@ -166,5 +166,5 @@
 | `replay.py` | `replay <ledger> --why`：首屏结论 + ≤5 条决定性事实 |
 | `report.py` | 报告 |
 | `trace.py` | 留痕（harness 边界抄一份） |
-| `external.py` / `integration_cli.py` | 外部集成 / 稳定 CLI 契约 |
+| `external.py` / `adapters/` / `integration_cli.py` | 外部集成（判定 / 各 agent 读取器 / 稳定 CLI 契约） |
 | `observability.py` | 观测层 |

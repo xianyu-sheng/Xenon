@@ -74,7 +74,7 @@ JSON 产物的 `out_of_scope` 自己加更严的策略）。
 
 ## 已知边界
 
-- **支持四种会话格式**（按格式嗅探，也可用 `--agent` 显式指定，避免误归属）：
+- **支持六种会话格式**（按格式嗅探，也可用 `--agent` 显式指定，避免误归属）：
 
   | `--agent` | 格式 | 声明来源 |
   |---|---|---|
@@ -82,6 +82,12 @@ JSON 产物的 `out_of_scope` 自己加更严的策略）。
   | `codex` | Codex CLI 的 `rollout-*.jsonl` | `response_item` 里的 `function_call`（`shell_command` 等 → 命令）与 `custom_tool_call` 的 `apply_patch`（`*** Add/Update/Delete File:` → 文件） |
   | `deepseek-harness` | DSH 的 `session.v4.jsonl`（或导出后的 JSONL） | `tool/call` + `tool/result` 配对，`isError` 的调用不算声明 |
   | `pi` | Pi 的 `~/.pi/agent/sessions/**/*.jsonl` | `message.content[].toolCall`（`write` → 文件、`edit` → 文件、`bash` → 命令），`role: toolResult` 的 `isError` 算失败 |
+  | `openhands` | OpenHands 的 event stream（OpenAI chat 形态） | `str_replace_editor`（`str_replace`/`insert`/`create` → 文件）与 `execute_bash`（→ 命令），失败按非零 exit code / "not found" 判定 |
+  | `swe-agent` | SWE-agent 的轨迹（nebius chat 形态或原生 `.traj`） | fenced code block 里的 action：`create <path>` → 文件、`edit <start>:<end>` → 当前文件（由 `open`/`create` 设定）、其余 → 命令 |
+
+  SWE-agent 的 `edit` 从不点名文件——它改的是 `open`/`create` 最近设定的「当前文件」。
+  适配器据此跟踪状态：失败的 `open` 不切换当前文件，没有已知目标的 `edit` 计为盲点
+  （不计入声明），绝不猜路径。
 
   Pi 的日志以 `{"type": "session", "version": 3, …}` 开头，而 DSH 的也是 `"session"`——
   所以嗅探**不能只看记录名**：DSH 要求 `session` 记录带 `agentPreset` / `createdAt`，

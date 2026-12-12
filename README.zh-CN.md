@@ -19,7 +19,7 @@
 
 <p align="center">Xenon 决定「做完」算不算数——对自己的运行，也对<b>别的 agent</b>。</p>
 
-- **审计别的 agent**——把它指向 Claude Code、Codex 或 DeepSeek Harness 的日志，区分「日志声称的」与「工作区实际显示的」。
+- **审计别的 agent**——把它指向 Claude Code、Codex、DeepSeek Harness、Pi、OpenHands 或 SWE-agent 的日志，区分「日志声称的」与「工作区实际显示的」。
 - **可被别的 harness 作为 MCP server 调用**——五个工具，让别的 agent 在说「做完」之前核对自己的工作。
 - **一个账本，一套可回放的真相**——每一步工具调用是一条 typed receipt，每个 claim 绑到一个 fact，验证不了的部分是显式 debt，绝不悄悄变成「做完」。
 
@@ -48,7 +48,7 @@
 
 ## 审计其他 Agent
 
-同一套「claim vs receipt」的拆分，也能用在别人的会话上。把 Xenon 指向 Claude Code、Codex 或 DeepSeek Harness 的日志，它会把**日志声称的**与**工作区实际显示的**分开：
+同一套「claim vs receipt」的拆分，也能用在别人的会话上。把 Xenon 指向 Claude Code、Codex、DeepSeek Harness、Pi、OpenHands 或 SWE-agent 的日志，它会把**日志声称的**与**工作区实际显示的**分开：
 
 ```
 $ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspace ~/repo
@@ -59,7 +59,7 @@ $ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspa
 - `CHANGELOG.md` — 日志声称改过，工作区没有对应改动
 ```
 
-接一个新 agent 只是写一个 adapter——一个记录读取器 + 一张工具语义表，不是一条新流水线；这个契约由跑遍每个 adapter 的测试钉住。要往哪走、以及刻意不做什么，见 [DIRECTION](docs/DIRECTION.md)。
+接一个新 agent 只是写一个 `xenon/adapters/` 里的 adapter——一个记录读取器 + 一张工具语义表，不是一条新流水线；今天已内置六个（Claude Code、Codex、DeepSeek Harness、Pi、OpenHands、SWE-agent），契约由跑遍每个 adapter 的测试钉住。要往哪走、以及刻意不做什么，见 [DIRECTION](docs/DIRECTION.md)。
 
 一条真实的 OpenHands 会话已被端到端审计，并带一键复现：[docs/evidence/openhands-audit](docs/evidence/openhands-audit/)——原始轨迹、模型 patch、以及一个重跑审计并断言结论的脚本。不调模型、不要 key，谁跑结果都一样。
 

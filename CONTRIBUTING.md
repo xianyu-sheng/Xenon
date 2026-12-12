@@ -29,7 +29,7 @@ Controller.reconcile → Ledger.append → Finalizer`。判定只有一处，账
 | 一条事实怎么落盘 | `xenon/ledger/` | 追加写 · 单写者 · 可回放 |
 | 用户看到什么 | `xenon/repl/` · `xenon/report.py` · `xenon/frontend/` | 视图只是投影：可以折叠，不能吞事实 |
 | 「为什么没交付」 | `xenon/replay.py` | `xenon replay <ledger> --why` |
-| 审计别的 agent / 对外工具面 | `xenon/external.py` · `xenon/mcp/server.py` | 判定只有一份实现：`compare_claims()` |
+| 审计别的 agent / 对外工具面 | `xenon/adapters/`（各 agent 读取器）· `xenon/external.py`（判定）· `xenon/mcp/server.py` | 判定只有一份实现：`compare_claims()` |
 | 无头入口 / 子代理 | `xenon/harness/` | 子代理默认只读 |
 
 逐目录职责在 [ARCHITECTURE](docs/ARCHITECTURE.md) 第 4 节；这里只给判断依据，不抄那份清单。

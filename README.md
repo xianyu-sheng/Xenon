@@ -19,7 +19,7 @@
 
 <p align="center">Xenon decides what "done" counts as — for its own runs, and for <b>other agents</b>.</p>
 
-- **Audit the other agents** — point it at a Claude Code, Codex or DeepSeek Harness log and separate *what the log claims* from *what the worktree shows*.
+- **Audit the other agents** — point it at a Claude Code, Codex, DeepSeek Harness, Pi, OpenHands or SWE-agent log and separate *what the log claims* from *what the worktree shows*.
 - **Callable as an MCP server** — five tools let another harness verify its own work before it says "done".
 - **One ledger, one replayable truth** — every tool call is a typed receipt, every claim binds to a fact, and unverifiable work is explicit debt, never silently "done".
 
@@ -50,8 +50,8 @@
 ## Audit the other agents
 
 The same split works on someone else's session. Point Xenon at a Claude Code,
-Codex or DeepSeek Harness log and it separates **what the log claims** from
-**what the worktree shows**:
+Codex, DeepSeek Harness, Pi, OpenHands or SWE-agent log and it separates
+**what the log claims** from **what the worktree shows**:
 
 ```
 $ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspace ~/repo
@@ -62,10 +62,11 @@ $ xenon audit-external ~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd --workspa
 - `CHANGELOG.md` — 日志声称改过，工作区没有对应改动
 ```
 
-A new agent is an adapter — one record reader plus a tool-semantics table — not
-a new pipeline; the contract is pinned by a test that runs every adapter. Where
-this is heading, and what it deliberately does not do, is in
-[DIRECTION](docs/DIRECTION.md).
+A new agent is an adapter in `xenon/adapters/` — one record reader plus a
+tool-semantics table — not a new pipeline. Six ship today (Claude Code, Codex,
+DeepSeek Harness, Pi, OpenHands, SWE-agent) and the contract is pinned by a test
+that runs every adapter. Where this is heading, and what it deliberately does
+not do, is in [DIRECTION](docs/DIRECTION.md).
 
 A real OpenHands session is audited end to end — with a one-command reproduction —
 in [docs/evidence/openhands-audit](docs/evidence/openhands-audit/): the raw

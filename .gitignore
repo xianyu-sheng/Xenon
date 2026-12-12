@@ -69,6 +69,10 @@ desktop.ini
 *.bak
 *.tmp
 *.orig
+
+# 本地 scratch（.tmp_* / .tmp-* 目录：下载的 shard、一次性切片脚本、审计冒烟工作区）
+.tmp_*/
+.tmp-*/
 图标.png
 omniagent.ico
 

@@ -4,6 +4,31 @@
 
 ## [Unreleased]
 
+### feat：新增 SWE-agent 适配器 + 各 agent 适配器收进 `xenon/adapters/`
+
+「能审谁」从 4 个扩到 6 个，并为下一轮宣传文章攒样本：
+
+- **新增 SWE-agent 适配器**（`xenon/adapters/swe_agent.py`）：支持两种落盘形态——
+  nebius chat 形态（JSON/JSONL，action 在 fenced code block 里）与原生 `.traj`
+  （`{"info", "trajectory": [{action, observation}]}`）。SWE-agent 的 `edit` 从不点名
+  文件，改的是 `open`/`create` 最近设定的「当前文件」，适配器据此跟踪状态：失败的
+  `open` 不切换当前文件，没有已知目标的 `edit` 计为盲点（`blind_spots`），绝不猜路径；
+  失败判定只看 observation 首行（成功 `open`/`edit` 会回显整个文件正文，正文里出现
+  "not found" 等字样不能把成功误判成 attempt）。
+- **各 agent 适配器统一收进 `xenon/adapters/` 包**（兑现之前「后面统一重构」）：`external.py`
+  只留共享基础设施（类型、`ClaimBuilder`、`ToolSemantics`、`compare_claims`、`audit`），
+  Claude Code / Codex / DeepSeek Harness / Pi / OpenHands / SWE-agent 六个读取器各占一文件。
+  历史导入面（`from xenon.external import ClaudeCodeAdapter` 等）通过模块级 `__getattr__`
+  懒重导出保持不变，`audit()` 内做惰性 `from xenon.adapters import resolve_adapter` 打破循环导入。
+- **文档同步**：README（中英）、`docs/DIRECTION.md`、`docs/reference/EXTERNAL_AUDIT.md`
+  的「支持会话格式」从四种改为六种并补 OpenHands / SWE-agent 两行，CONTRIBUTING /
+  file-role-map 指向 `xenon/adapters/`。
+- 回归：新增 `tests/test_external_swe_agent.py`（13 条，覆盖两种落盘形态、当前文件
+  状态跟踪、失败 open/create 不产生声明、syntax-error edit 仍算声明、盲点计数等），
+  全量 `pytest tests/ -q` **4797 passed, 113 skipped**；真实 `AnalogJ__lexicon-336`
+  nebius 轨迹冒烟：正确 claim 出 `config.py` / `providers/memset.py` / `reproduce.py`
+  三个文件，与 `generated_patch` 基准一致。
+
 ### fix：全链路审查 SUSPECT 项收口（双表漂移 / 协议名漂移 / turn-id 双身份 / 死键）
 
 上一轮 6 链审查标记的 SUSPECT 项，同属「两处各写一份、或写端改了读端没跟上」：
