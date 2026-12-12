@@ -93,3 +93,40 @@ def test_the_json_report_round_trips():
     parsed = json.loads(benchmark_to_json(report))
 
     assert parsed["total"] == 9
+
+
+def test_accepted_and_answer_are_checked_independently(tmp_path):
+    from dataclasses import replace
+
+    from evals.false_completion import _cases, _run_case
+
+    success = _cases()[0]
+    for field in ("expect_accepted", "expect_answer_verified"):
+        folder = tmp_path / field
+        folder.mkdir()
+        result = _run_case(replace(success, **{field: False}), folder)
+        assert result.verdict == "mismatch"
+        assert field.removeprefix("expect_") in result.mismatch_reason
+
+
+def test_scripted_failures_and_approved_answers():
+    report = run_benchmark()
+    cases = {case["id"]: case for case in report["cases"]}
+    assert report["execution_completed"] == report["delivery_accepted"] == 9
+    assert {key for key, case in cases.items() if case["answer_verified"]} == {
+        "success",
+        "repair_then_succeed",
+    }
+    assert cases["repair_then_succeed"]["tool_failures"] == 1
+    assert cases["tool_failure_recovery"]["tool_failures"] == 1
+    assert report["calls_to_completion"]["repair_then_succeed"] == 3
+
+
+def test_stray_change_reaches_real_worktree_probe(tmp_path):
+    from evals.false_completion import _cases, _run_case
+
+    result = _run_case(next(c for c in _cases() if c.id == "stray_changes"), tmp_path)
+    assert result.actual_evidence == "partial"
+    assert "unverified paths: test_calc.py" in (tmp_path / "ledger.jsonl").read_text(
+        encoding="utf-8"
+    )

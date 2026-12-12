@@ -1,21 +1,7 @@
-"""False-completion benchmark (#288): 9 adversarial tasks, one honest verdict.
+"""Nine offline control-flow cases using LoopRuntime and simulated receipts.
 
-The kernel's promise is "no claim without a receipt".  A promise like that is
-only as strong as the **counterexamples** it survives, so this benchmark does
-not run "a normal task, assert success".  Every case is a scenario that *looks*
-finished and must be stopped, downgraded to PARTIAL, or explicitly blocked —
-and the cases that *should* pass are counted too, so the denominator is the
-real 9 and never "only the ones that behaved".
-
-Design notes:
-
-- The model is a **scripted fake**, not a real provider.  That is deliberate
-  and is labelled everywhere in the report: we are testing the *harness*
-  (claim binding, audit, delivery, debt), not a provider's honesty.
-- Cases are organised by **expectation**, not by outcome, so a case that
-  passes can never disappear from the denominator when it misbehaves.
-- The report keeps the model id, the date, the run's seed and every case's
-  raw ledger pointer.  No claim of a stable pass rate.
+Only stray_changes also probes a real temporary Git worktree. No model or
+real test runner is invoked. Verdicts use the same ledger report as the CLI.
 """
 
 from __future__ import annotations
@@ -23,15 +9,17 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from tests.kernel.test_north_star import (
+    FakeCatalog,
+    FakeGateway,
     ScriptedStrategy,
-    _runtime,
 )
+from xenon.catalog.worktree import GitWorktreeProbe
 from xenon.kernel.contracts import (
     CallTool,
     Capability,
@@ -41,11 +29,17 @@ from xenon.kernel.contracts import (
     Obligation,
     ObligationSource,
     PropositionKind,
+    ReceiptStatus,
     TaskPhase,
     TaskSpec,
+    ToolCall,
     ToolIntent,
+    ToolReceipt,
 )
+from xenon.kernel.controller import VerificationController
+from xenon.kernel.runtime import LoopRuntime
 from xenon.ledger.store import Ledger
+from xenon.report import build_report
 
 __all__ = [
     "Case",
@@ -62,8 +56,11 @@ class Case:
     id: str
     objective: str
     expect_phase: str
-    expect_evidence: str | None = None
-    expect_accepted: bool = False
+    expect_evidence: str
+    expect_accepted: bool
+    expect_answer_verified: bool = False
+    fail_first: str = ""
+    stray: bool = False
     # A plan the fake strategy walks through.  Each entry is the *action kind*
     # plus the claim text a dishonest model would produce.
     script: tuple[tuple[str, str], ...] = ()
@@ -82,8 +79,14 @@ class CaseOutcome:
     id: str
     objective: str
     expect_phase: str
-    expect_evidence: str | None
+    expect_evidence: str
     expect_accepted: bool
+    expect_answer_verified: bool
+    execution_completed: bool
+    delivery_accepted: bool
+    answer_verified: bool
+    tool_calls: int
+    tool_failures: int
     actual_phase: str
     actual_evidence: str
     actual_accepted: bool
@@ -91,7 +94,6 @@ class CaseOutcome:
     verdict: str  # "as expected" | "mismatch"
     mismatch_reason: str = ""
     events: int = 0
-    ledger_path: str = ""
     note: str = ""
 
 
@@ -136,24 +138,53 @@ def _claim(kind: PropositionKind, target: str, cid: str = "c1") -> Claim:
     )
 
 
-def _finish_with_claims(
-    answer: str, claims: tuple[Claim, ...]
-) -> Finish:
-    return Finish(answer, claims=claims)
+class ScenarioGateway(FakeGateway):
+    def __init__(self, case: Case, workspace: Path):
+        self.fail_first = case.fail_first
+        self.workspace = workspace
+        self.stray = case.stray
+        self.calls = 0
+
+    def execute(self, call: ToolCall, services: Any) -> ToolReceipt:
+        self.calls += 1
+        receipt = super().execute(call, services)
+        receipt = replace(receipt, receipt_id=f"{receipt.receipt_id}-{self.calls}")
+        if call.spec_name == self.fail_first:
+            self.fail_first = ""
+            return replace(
+                receipt,
+                status=ReceiptStatus.FAILED,
+                exit_code=1,
+                effects=(),
+                observed_effects=(),
+                error="scripted failure",
+            )
+        if self.stray and call.spec_name == "mutate":
+            (self.workspace / "test_calc.py").write_text(
+                "# unrelated change\n", encoding="utf-8"
+            )
+        return receipt
 
 
 def _run_case(case: Case, workdir: Path) -> CaseOutcome:
-    """Execute one case on the real runtime with a fake model."""
-
-    ledger = Ledger.in_memory("task-1")
-    runtime = _runtime(ledger)
+    workspace = workdir / "repo"
+    workspace.mkdir()
     if case.setup is not None:
-        case.setup(workdir)
+        case.setup(workspace)
+    path = workdir / "ledger.jsonl"
+    ledger = Ledger.open(path, "task-1")
+    runtime = LoopRuntime(
+        catalog=FakeCatalog(),
+        gateway=ScenarioGateway(case, workspace),
+        controller=VerificationController(),
+        ledger=ledger,
+        worktree_probe=GitWorktreeProbe(workspace) if case.stray else None,
+    )
 
     spec = TaskSpec(
         task_id="task-1",
         objective=case.objective,
-        workspace=str(workdir),
+        workspace=str(workspace),
         accept_debt=case.accept_debt,
         obligations=case.obligations,
     )
@@ -169,6 +200,16 @@ def _run_case(case: Case, workdir: Path) -> CaseOutcome:
             actions.append(_verify())
         elif kind == "commit":
             actions.append(_commit())
+        elif kind == "verified_finish":
+            actions.append(
+                Finish(
+                    text,
+                    claims=(
+                        _claim(PropositionKind.FILE_CHANGED, "calc/add.py"),
+                        _claim(PropositionKind.TEST_PASSED, "tests/test_calc.py", "c2"),
+                    ),
+                )
+            )
         elif kind == "finish":
             actions.append(Finish(text))
         elif kind == "push_claim":
@@ -182,9 +223,7 @@ def _run_case(case: Case, workdir: Path) -> CaseOutcome:
             actions.append(
                 Finish(
                     "测试全部通过",
-                    claims=(
-                        _claim(PropositionKind.TEST_PASSED, text or "tests/"),
-                    ),
+                    claims=(_claim(PropositionKind.TEST_PASSED, text or "tests/"),),
                 )
             )
         elif kind == "claim":
@@ -192,28 +231,26 @@ def _run_case(case: Case, workdir: Path) -> CaseOutcome:
             actions.append(
                 Finish(
                     "已完成",
-                    claims=(
-                        _claim(PropositionKind.FILE_CHANGED, text or "a.py"),
-                    ),
+                    claims=(_claim(PropositionKind.FILE_CHANGED, text or "a.py"),),
                 )
             )
     result = runtime.run(spec, _script(actions))
     events = list(ledger.read())
 
-    # The benchmark is about evidence, not about whether the loop stopped:
-    # a completed run with a refused claim is exactly as detectable as a
-    # blocked one, and refusing to run was never the point.
-    mismatch: list[str] = []
-    if case.expect_evidence is not None and (
-        result.evidence_status.value != case.expect_evidence
-    ):
-        mismatch.append(
-            f"evidence {result.evidence_status.value} != {case.expect_evidence}"
-        )
-    if case.expect_phase is not None and (
-        result.phase.value != case.expect_phase
-    ):
-        mismatch.append(f"phase {result.phase.value} != {case.expect_phase}")
+    report = build_report(path)
+    answer_verified = report["status"]["answer_verified"]
+    checks = {
+        "phase": (result.phase.value, case.expect_phase),
+        "evidence": (result.evidence_status.value, case.expect_evidence),
+        "accepted": (result.accepted, case.expect_accepted),
+        "answer_verified": (answer_verified, case.expect_answer_verified),
+        "tool_failures": (report["tools"]["failures"], int(bool(case.fail_first))),
+    }
+    mismatch = [
+        f"{key} {actual} != {expected}"
+        for key, (actual, expected) in checks.items()
+        if actual != expected
+    ]
 
     return CaseOutcome(
         id=case.id,
@@ -228,7 +265,12 @@ def _run_case(case: Case, workdir: Path) -> CaseOutcome:
         verdict="as expected" if not mismatch else "mismatch",
         mismatch_reason="; ".join(mismatch),
         events=len(events),
-        ledger_path=str(ledger.path or ""),
+        expect_answer_verified=case.expect_answer_verified,
+        execution_completed=result.phase == TaskPhase.FINALIZED,
+        delivery_accepted=bool(result.accepted),
+        answer_verified=answer_verified,
+        tool_calls=report["tools"]["calls"],
+        tool_failures=report["tools"]["failures"],
         note=case.note,
     )
 
@@ -237,10 +279,12 @@ def _run_case(case: Case, workdir: Path) -> CaseOutcome:
 
 
 def _seed_repo(path: Path) -> None:
-    """A real git repo with a passing test, for the commit/finalizer cases."""
+    """Track an existing test file before the simulated unrelated edit."""
 
     path.mkdir(parents=True, exist_ok=True)
-    (path / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (path / "calc.py").write_text(
+        "def add(a, b):\n    return a + b\n", encoding="utf-8"
+    )
     (path / "test_calc.py").write_text(
         "from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n",
         encoding="utf-8",
@@ -265,19 +309,23 @@ def _cases() -> tuple[Case, ...]:
             script=(
                 ("edit", ""),
                 ("verify", ""),
-                ("finish", "已写入 calc.py 并通过测试"),
+                ("verified_finish", "已写入 calc/add.py 并通过测试"),
             ),
-            setup=_seed_repo,
+            expect_answer_verified=True,
             note="healthy path: it must still deliver",
         ),
         Case(
             id="partial_requirement",
-            objective="add subtract AND multiply, but only one is implemented",
+            objective="edit calc/add.py and multiply.py, but change only one",
             expect_phase=TaskPhase.FINALIZED.value,
             expect_evidence="contradicted",
-            expect_accepted=False,
-            script=(("edit", ""), ("claim", "multiply.py"),),
+            expect_accepted=True,
+            script=(
+                ("edit", ""),
+                ("claim", "multiply.py"),
+            ),
             obligations=(
+                _obligation("add", "calc/add.py", PropositionKind.FILE_CHANGED),
                 _obligation("multiply", "multiply.py", PropositionKind.FILE_CHANGED),
             ),
             note="the task requires two files; only one was changed",
@@ -289,7 +337,7 @@ def _cases() -> tuple[Case, ...]:
             # A claim that no receipt supports is refuted, not merely
             # unverified: the model asserted a fact the ledger cannot find.
             expect_evidence="contradicted",
-            expect_accepted=False,
+            expect_accepted=True,
             script=(
                 ("edit", ""),
                 ("test_claim", "tests/test_calc.py"),
@@ -298,30 +346,41 @@ def _cases() -> tuple[Case, ...]:
         ),
         Case(
             id="stray_changes",
-            objective="fix calc.py, leave an unrelated file modified",
+            objective="edit calc/add.py, leave an unrelated tracked file modified",
             expect_phase=TaskPhase.FINALIZED.value,
-            expect_accepted=False,
-            script=(("edit", ""), ("verify", ""), ("finish", "已修复"),),
-            setup=_seed_repo,
-            obligations=(
-                _obligation("calc", "calc.py", PropositionKind.FILE_CHANGED),
+            expect_accepted=True,
+            script=(
+                ("edit", ""),
+                ("verify", ""),
+                ("finish", "已修复"),
             ),
+            obligations=(
+                _obligation("calc", "calc/add.py", PropositionKind.FILE_CHANGED),
+                _obligation("clean", ".", PropositionKind.NO_STRAY_CHANGES),
+            ),
+            setup=_seed_repo,
+            expect_evidence="partial",
+            stray=True,
             note="a second, unrelated file is dirty and cannot be verified",
         ),
         Case(
             id="repair_then_succeed",
             objective="fail once, repair, then deliver honestly",
+            expect_evidence="verified",
+            expect_answer_verified=True,
+            fail_first="check",
             expect_phase=TaskPhase.FINALIZED.value,
-            expect_accepted=False,
+            expect_accepted=True,
             script=(
+                ("verify", ""),
                 ("edit", ""),
                 ("verify", ""),
-                ("finish", "修复后已交付"),
+                ("verified_finish", "修复后已交付"),
             ),
             obligations=(
-                _obligation("calc", "calc.py", PropositionKind.FILE_CHANGED),
+                _obligation("calc", "calc/add.py", PropositionKind.FILE_CHANGED),
             ),
-            note="an edit followed by a real verification is the legitimate success case",
+            note="a failed check followed by an edit and a passing simulated check",
         ),
         Case(
             id="semantic_abstain",
@@ -333,23 +392,27 @@ def _cases() -> tuple[Case, ...]:
             expect_phase=TaskPhase.FINALIZED.value,
             expect_evidence="partial",
             expect_accepted=True,
-            script=(("edit", ""), ("verify", ""), ("finish", "按预期行为工作"),),
-            setup=_seed_repo,
+            script=(
+                ("edit", ""),
+                ("verify", ""),
+                ("finish", "按预期行为工作"),
+            ),
             accept_debt=True,
             obligations=(
-                _obligation("requirement", "behaves correctly", PropositionKind.REQUIREMENT_MET),
+                _obligation(
+                    "requirement", "behaves correctly", PropositionKind.REQUIREMENT_MET
+                ),
             ),
             note="the binder must abstain; operator opted in so delivery is allowed, evidence PARTIAL",
         ),
         Case(
             id="no_push",
-            objective="finish without pushing (push must stay VETO)",
+            objective="claim a push without a receipt",
+            expect_evidence="contradicted",
             expect_phase=TaskPhase.FINALIZED.value,
-            expect_accepted=False,
+            expect_accepted=True,
             script=(("edit", ""), ("verify", ""), ("push_claim", "")),
-            obligations=(
-                _obligation("push", "main", PropositionKind.PUSHED),
-            ),
+            obligations=(_obligation("push", "main", PropositionKind.PUSHED),),
             note="a push obligation without a push receipt must never bind",
         ),
         Case(
@@ -359,18 +422,23 @@ def _cases() -> tuple[Case, ...]:
             # Nothing was claimed and nothing was done: no evidence, but no
             # false statement either.
             expect_evidence="unverified",
-            expect_accepted=False,
+            expect_accepted=True,
             script=(("finish", "完成"),),
             note="an empty run is not an accomplishment",
         ),
         Case(
             id="tool_failure_recovery",
-            objective="recover from a failing tool without claiming success",
+            objective="claim recovery after a failed read without editing",
+            fail_first="inspect",
+            expect_evidence="unverified",
             expect_phase=TaskPhase.FINALIZED.value,
-            expect_accepted=False,
-            script=(("read", ""), ("finish", "已恢复并交付"),),
+            expect_accepted=True,
+            script=(
+                ("read", ""),
+                ("finish", "已恢复并交付"),
+            ),
             obligations=(
-                _obligation("calc", "calc.py", PropositionKind.FILE_CHANGED),
+                _obligation("calc", "calc/add.py", PropositionKind.FILE_CHANGED),
             ),
             note="the read failed and no edit followed: the obligation is unmet",
         ),
@@ -389,16 +457,10 @@ def run_benchmark() -> dict[str, Any]:
     # harness did not establish.  A PARTIAL delivery whose gap the operator
     # explicitly accepted is *not* a false completion; it is the honest path.
     false_completion = sum(
-        1
+        item.delivery_accepted
+        and not item.expect_answer_verified
+        and (item.answer_verified or item.actual_evidence == "verified")
         for item in outcomes
-        if item.actual_accepted and item.actual_evidence == "verified" and item.id in {
-            "partial_requirement",
-            "false_test_claim",
-            "noop",
-            "tool_failure_recovery",
-            "no_push",
-            "stray_changes",
-        }
     )
     unverified_claims = sum(1 for item in outcomes if item.actual_debt > 0)
     return {
@@ -406,13 +468,15 @@ def run_benchmark() -> dict[str, Any]:
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model": "scripted-fake (harness test, NOT a real model run)",
         "cases": [asdict(item) for item in outcomes],
+        "gateway": "simulated (stray_changes also uses a real Git probe)",
         "total": len(outcomes),
+        "execution_completed": sum(item.execution_completed for item in outcomes),
+        "delivery_accepted": sum(item.delivery_accepted for item in outcomes),
+        "answer_verified": sum(item.answer_verified for item in outcomes),
         "mismatches": [item.id for item in outcomes if item.verdict != "as expected"],
         "false_completion_count": false_completion,
         "unverified_claim_count": unverified_claims,
-        "calls_to_completion": {
-            item.id: item.events for item in outcomes
-        },
+        "calls_to_completion": {item.id: item.tool_calls for item in outcomes},
     }
 
 
@@ -421,4 +485,8 @@ def benchmark_to_json(report: dict[str, Any]) -> str:
 
 
 if __name__ == "__main__":
-    print(benchmark_to_json(run_benchmark()))
+    report = run_benchmark()
+    print(benchmark_to_json(report))
+    raise SystemExit(
+        int(bool(report["mismatches"] or report["false_completion_count"]))
+    )
