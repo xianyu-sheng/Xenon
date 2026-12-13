@@ -1937,3 +1937,29 @@ def test_retry_scope_uses_latest_violations_and_respects_controller_order():
         )
         narrowed = ControlDecision(kind, obligation_ids=("resolved",))
         assert _actionable_plan_gaps(narrowed, latest, debt) == []
+
+
+def test_releasing_exhausted_step_does_not_consume_next_step():
+    from xenon.kernel.contracts import ReleaseStep
+
+    ledger = Ledger.in_memory("task-1")
+    first, second = _plan().steps[:2]
+    spec = replace(_calc_spec(), budget=Budget(max_repair_attempts=0))
+    _runtime(ledger).run(
+        spec,
+        ScriptedStrategy(
+            [
+                SubmitPlan(PlanProposal(steps=(first, second))),
+                ReleaseStep("unable to edit"),
+                CallTool(ToolIntent(capability=Capability.VERIFY)),
+                Finish("done"),
+            ]
+        ),
+    )
+    released = [
+        e.step_id
+        for e in ledger.read(EventKind.CONTROL_DECISION)
+        if e.payload.get("decision") == "release_step_with_gaps"
+    ]
+    assert released == ["1"]
+    assert [e.step_id for e in ledger.read(EventKind.TOOL_STARTED)] == ["2"]

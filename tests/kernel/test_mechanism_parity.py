@@ -247,13 +247,10 @@ def test_repeated_tool_call_stops_tools_before_it_blocks():
     assert result.accepted is False
     assert result.evidence_status is EvidenceStatus.UNVERIFIED
     events = list(ledger.read())
-    # #369: the fourth identical call is *taught* (it still executes, with the
-    # diagnosis in the next view's Notes).  The fifth is not executed at all:
-    # the run closes the tools instead of repeating the same wall.  #414 then
-    # allows exactly one more call so the wrap-up can make progress, so the
-    # sixth *does* run and the seventh is what blocks.
-    receipts = [e for e in events if e.kind is EventKind.TOOL_RECEIPT]
-    assert len(receipts) == 5
+    # Teaching and the wrap-up allowance do not authorize a fourth
+    # identical dispatch. Skipped proposals must not create receipts.
+    receipts = ledger.read(EventKind.TOOL_RECEIPT)
+    assert len(receipts) == len(ledger.read(EventKind.TOOL_STARTED)) == 3
 
     forced = [
         e
@@ -262,7 +259,7 @@ def test_repeated_tool_call_stops_tools_before_it_blocks():
         and e.payload.get("decision") == "force_finish"
     ]
     assert forced, "closing the tools must be a recorded decision"
-    assert forced[0].payload["receipts"] == 4
+    assert forced[0].payload["receipts"] == 3
 
     vetoes = [
         e
@@ -498,5 +495,5 @@ def test_a_forced_finish_allows_exactly_one_more_tool_call():
     assert allowances[0].payload["remaining"] == 0
 
     receipts = [e for e in events if e.kind is EventKind.TOOL_RECEIPT]
-    assert len(receipts) == 5, "four before the loop, one after the allowance"
+    assert [e.payload["receipt"]["tool"] for e in receipts] == ["inspect"] * 3 + ["mutate"]
     assert result.phase.value != "blocked", "the allowance must let it finish"

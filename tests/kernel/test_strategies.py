@@ -829,3 +829,14 @@ def test_a_state_read_inside_a_step_is_passed_through() -> None:
 
     assert isinstance(action, StateRead)
     assert action.text == "earlier tasks: 1"
+
+
+def test_fixed_plan_cannot_also_have_a_replanner():
+    plan = PlanProposal(steps=(_plan_step(),))
+    with pytest.raises(ValueError, match="fixed plan"):
+        LoopStrategy(
+            LoopProfile(plan=True, step_scope=True, follow_plan=True),
+            actor=lambda view: Finish("done"),
+            planner=lambda view: plan,
+            fixed_plan=plan,
+        )

@@ -1,19 +1,32 @@
 # 用安装后的 Xenon 复测任务收尾
 
-基线为 `d73a29a`。本轮从源码构建 wheel，在仓库外分别运行两个独立安装的 Xenon。
+本轮以 `9aabd84` 为基线，从源码构建 wheel，在仓库外分别运行两个独立安装的 Xenon。
 同一份 [固定计划](plan.json) 驱动实际 CLI、文件写入、pytest、Git 和账本。
 不调用模型，不需要 API Key，不模拟网关。脚本使用执行权限 bypass，
 只在新建的临时仓库内运行此处的固定计划。复测前请检查计划内容。
 
-| 输入 | 独立 pytest 退出码 | Xenon exec 退出码 | 证据 | 新提交 | 事件 | 编辑 / 测试工具调用 |
-|---|---:|---:|---|---:|---:|---|
-| add 返回 a + b | 0 | 0 | verified | 1 | 52 | 1 / 1 |
-| add 返回 a - b | 1 | 0 | partial | 0 | 286 | 3 / 15 |
+| 输入 | 版本 | 独立 pytest 退出码 | 证据 | 新提交 | 事件 | 编辑 / 测试工具调用 |
+|---|---|---:|---|---:|---:|---|
+| add 返回 a + b | 前后相同 | 0 | verified | 1 | 52 | 1 / 1 |
+| add 返回 a - b | 基线 | 1 | partial | 0 | 286 | 3 / 15 |
+| add 返回 a - b | 去重后 | 1 | partial | 0 | 57 | 1 / 1 |
 
-两个版本均得到[相同的摘要](results.jsonl)。两例均为 finalized、accepted=true，
-因此需要同时看证据、测试结果和提交。失败案例每轮 5 次测试，修复预算耗尽后带缺口结束步骤，
-随后两次重新规划，共 3 轮。工具调用次数不等于实际改写磁盘次数。用例没有测量模型修复能力。
-回滚成功和回滚失败由 tests/kernel/test_plan_runtime.py 的替身覆盖，CLI 实验未触发回滚。
+[原始摘要](results.jsonl) 来自 d73a29a 与 9aabd84 的收尾重构对照，两版结果相同。
+[去重后的摘要](after-dedup.jsonl) 保留成功路径的事件指纹。失败计划原先每轮 5 次测试，
+重新提交同一份计划两次。现在每个固定步骤只提议一次，未满足的要求在账本中保留。
+两例均为 finalized、accepted=true，exec 返回 0。判断正确性仍需看证据、测试与提交。
+次数按工具回执统计，不代表磁盘写入次数。脚本末尾的独立复测不计入 Xenon 的调用数。
+
+另外用同一对安装包运行了三组 CLI 对照。回归用例见
+[测试](../../../tests/harness/test_exec.py) 中的 test_fixed_plan 系列。
+
+| 计划 | 基线 | 去重后 | 结果 |
+|---|---:|---:|---|
+| 读取文件，却要求证明文件已修改 | 15 次读取 | 1 次读取 | partial |
+| 两个不同步骤明确读取同一文件 | 2 次读取 | 2 次读取 | 两次都执行 |
+| 测试失败，后续步骤修复并复测 | 6 次测试 | 2 次测试 | verified |
+
+这些固定计划没有测量模型修复能力。回滚成功和回滚失败由 tests/kernel/test_plan_runtime.py 的替身覆盖，CLI 实验未触发回滚。
 
 脚本检查工作区文件内容、Git HEAD、独立测试结果、账本哈希链和 CLI 回放。
 trace_sha256 按顺序摘要事件类型、scope、kind、decision、status、to、工具名和工具状态。
@@ -29,7 +42,7 @@ set -eu
 src="$PWD"
 lab=$(mktemp -d)
 mkdir "$lab/base"
-git archive d73a29a | tar -x -C "$lab/base"
+git archive 9aabd84 | tar -x -C "$lab/base"
 for rev in base current; do
     tree="$src"
     if [ "$rev" = base ]; then tree="$lab/base"; fi
@@ -39,6 +52,7 @@ for rev in base current; do
     uv pip install --python "$py" "$lab/$rev-wheel/"*.whl pytest
     (cd "$lab" && "$py" "$src/docs/evidence/finish-runtime/run.py") > "$lab/$rev.jsonl"
 done
-diff -u "$lab/base.jsonl" "$lab/current.jsonl"
+diff -u "$src/docs/evidence/finish-runtime/results.jsonl" "$lab/base.jsonl"
+diff -u "$src/docs/evidence/finish-runtime/after-dedup.jsonl" "$lab/current.jsonl"
 cat "$lab/current.jsonl"
 ```

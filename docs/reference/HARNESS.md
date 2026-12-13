@@ -50,6 +50,19 @@ A plan is written by a human and declares its own capabilities, so the run
 authorizes exactly what the plan names — see 「授权从哪来」 below. `--permission`
 is still the outer ceiling and still wins when it is stricter.
 
+A fully bound plan proposes each step once. A failed test leaves an evidence gap.
+Add a separate step to retry a flaky test or verify a fix. Two steps may run
+the same command. A policy refusal stops a fixed plan immediately. Check
+`accepted`, `evidence_status` and the actual test receipts even on exit 0.
+
+Adaptive runs retain bounded retries. By default the fourth identical tool
+proposal within a step is skipped, including the first loop warning. A recorded
+file change resets identical-call counts for read, search and verify operations
+across the workspace. Other loop checks and budgets still apply. No historical
+result is substituted for an actual tool call.
+
+[Reproduce the fixed-plan comparison](../evidence/finish-runtime/)
+
 ### 授权从哪来
 
 计划里每一步都写了 `capability` 与 `params`，所以「这条命令能不能跑」在**人写下这份文件时**就答过了。

@@ -568,7 +568,7 @@ def run_plan(
         strategy = LoopStrategy(
             LoopProfile(plan=True, step_scope=True, follow_plan=True),
             actor=lambda view: Finish("completed"),
-            planner=lambda view: plan.proposal,
+            fixed_plan=plan.proposal,
         )
     # A human-authored plan already answered "may this command run?": it names
     # the capability and the command.  Without this, a headless plan stops at

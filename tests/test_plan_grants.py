@@ -105,6 +105,11 @@ def test_a_read_only_run_is_not_upgraded_by_its_plan(tmp_path: Path) -> None:
     )
 
     assert run.result.accepted is False
+    events = [json.loads(line) for line in run.ledger_path.read_text("utf-8").splitlines()]
+    assert not any(e["kind"] == "tool_started" for e in events)
+    refusals = [e["payload"] for e in events if e["payload"].get("decision") == "refuse"]
+    assert len(refusals) == 1 and not refusals[0]["continued"]
+    assert "return a - b" in (workspace / "calc/add.py").read_text()
     assert plan_grants(plan.proposal) != ()
 
 

@@ -168,6 +168,8 @@ class LoopStrategy:
     finisher: ActionProvider | None = None
     finish_text: str = "completed"
     resumed: bool = False
+    # A supplied plan is data, not a planner that can respond to audit gaps.
+    fixed_plan: PlanProposal | None = None
     #: Sticky record of *why* this run started: ``resumed`` means an approved
     #: plan is being executed.  ``reset_for_round`` clears ``resumed`` so the
     #: strategy will accept a new plan, but the plan that this run approved was
@@ -191,6 +193,10 @@ class LoopStrategy:
     _notices: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        if self.fixed_plan is not None and (
+            not self.profile.follow_plan or self.planner is not None or self.resumed
+        ):
+            raise ValueError("a fixed plan requires follow_plan without a planner or resume")
         self._approved_plan = bool(self.resumed)
         # A plan profile needs *a* way to produce a plan, not necessarily a
         # separate planner role: with `actor_plans` the actor calls the
@@ -198,6 +204,7 @@ class LoopStrategy:
         if (
             self.profile.plan
             and self.planner is None
+            and self.fixed_plan is None
             and not self.resumed
             and not self.profile.actor_plans
         ):
@@ -240,6 +247,9 @@ class LoopStrategy:
         self._notices.clear()
 
     def propose(self, view: ModelView) -> Action:
+        if self.fixed_plan is not None and not self._submitted:
+            self._submitted = True
+            return SubmitPlan(self.fixed_plan)
         if (
             self.profile.plan
             and not self._submitted
@@ -427,24 +437,17 @@ class LoopStrategy:
         intent = step.intent
         if step.prefer and intent.prefer is None:
             intent = replace(intent, prefer=step.prefer)
-        # A follow-plan step *is* one bound action.  Repeating it is a
-        # byte-identical call that cannot teach the loop anything, so an
-        # *exploratory* step (no expectations declared) runs once and is
-        # released.  A measured approved plan bound ``read`` to a directory:
-        # the receipt was failed, the step declared no expectation, so no
-        # repair budget could ever be spent, and the identical call was
-        # re-issued until the stuck detector blocked the whole task — the
-        # write step behind it never ran.  Steps that *do* declare
-        # expectations keep the repair budget: their retries are bounded by
-        # the runtime, not by this guard.
+        # A fixed plan cannot revise this action. Release the unmet step
+        # with its evidence intact. A separate explicit step may still rerun it.
+        # Adaptive plans keep their bounded repairs for declared expectations.
         if (
-            not step.expects
+            (self.fixed_plan is not None or not step.expects)
             and self._followed_step == step.id
             and self._followed_intent == intent
         ):
-            return ReleaseStep(
-                f"step {step.id}: bound action already executed"
-            )
+            if self.fixed_plan is not None:
+                return ReleaseStep(f"step {step.id}: unchanged fixed action already proposed")
+            return ReleaseStep(f"step {step.id}: bound action already executed")
         self._followed_step = step.id
         self._followed_intent = intent
         return CallTool(intent)

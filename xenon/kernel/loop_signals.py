@@ -164,6 +164,7 @@ class StuckDetector:
         self._max_no_progress = int(max_no_progress)
         self._window = int(window)
         self._identical: Counter[str] = Counter()
+        self._observations: set[str] = set()
         self._failures: Counter[str] = Counter()
         self._tools: deque[str] = deque(maxlen=self._window)
         self._progress: deque[str] = deque(maxlen=self._window)
@@ -174,7 +175,7 @@ class StuckDetector:
     # ── inputs ───────────────────────────────────────────────────────
 
     def note_call(
-        self, tool: str, params: Mapping[str, Any] | None
+        self, tool: str, params: Mapping[str, Any] | None, *, observes_workspace: bool = False
     ) -> LoopSignal | None:
         """Record a call and report identical repetition.
 
@@ -186,6 +187,8 @@ class StuckDetector:
         """
 
         signature = call_signature(tool, params)
+        if observes_workspace:
+            self._observations.add(signature)
         self._identical[signature] += 1
         count = self._identical[signature]
         if count > self._max_identical:
@@ -205,6 +208,16 @@ class StuckDetector:
         """
 
         tool = str(getattr(receipt, "tool", "") or "?")
+        # Reads and tests may observe new state after a recorded change.
+        # Never reset the repetition budget of the mutating tool itself.
+        if any(
+            (getattr(effect, "changed", False) and getattr(effect, "paths", ()))
+            or getattr(effect, "workspace_delta", ())
+            for effect in getattr(receipt, "effects", ()) or ()
+        ):
+            for signature in self._observations:
+                self._identical.pop(signature, None)
+            self._observations.clear()
         failure = failure_key(receipt)
         key = progress_key(receipt)
         # The cycle window is receipt-driven: a call that was refused before
@@ -285,6 +298,7 @@ class StuckDetector:
         """Forget history.  A new step legitimately reads different things."""
 
         self._identical.clear()
+        self._observations.clear()
         self._failures.clear()
         self._tools.clear()
         self._progress.clear()

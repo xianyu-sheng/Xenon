@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+- 完全绑定的固定计划每步只提议一次。失败保留证据缺口，权限拒绝直接停止。需要复测时显式添加步骤。
+  自适应任务超出重复上限时不再执行该次调用。工作区变化后允许重新观察。[实测对照](docs/evidence/finish-runtime/)
+
 - replay 展示检查点变化、重叠角色与前次变化编号。新增可选的 Pi 进程复用及 [Codex 和 Claude Code 命令钩子](integrations/hooks/)。
 - [Pi 可选扩展](integrations/pi/xenon-checkpoints/)自动记录工具前后状态。MCP 检查点增加持久化、
   重启续接、只读回放、并发区间和未完成调用。增加文字出现行与 Python 定义结构比较。

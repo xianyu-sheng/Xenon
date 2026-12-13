@@ -354,3 +354,36 @@ def test_the_step_budget_block_carries_the_loop_diagnosis() -> None:
         if event.kind is EventKind.POLICY_DECISION
     ]
     assert any("no new information" in reason for reason in reasons), reasons
+
+
+def test_only_observation_limits_reset_after_a_workspace_change():
+    from dataclasses import replace
+
+    from xenon.kernel.contracts import FsWrite
+
+    guard = StuckDetector(max_identical=1)
+    assert not guard.note_call("edit", {})
+    assert not guard.note_call("test", {}, observes_workspace=True)
+    write = FsWrite(paths=("calc.py",), changed=False)
+    guard.observe(replace(_read(), effects=(write,)))
+    assert guard.note_call("test", {}, observes_workspace=True)
+    guard.observe(replace(_read(), effects=(replace(write, changed=True),)))
+    assert not guard.note_call("test", {}, observes_workspace=True)
+    assert guard.note_call("edit", {})
+
+
+def test_a_real_change_allows_the_same_test_again():
+    from tests.kernel.test_north_star import ScriptedStrategy, _calc_spec, _runtime
+    from xenon.kernel.contracts import CallTool, Capability, Finish, ToolIntent
+    from xenon.ledger.events import EventKind
+    from xenon.ledger.store import Ledger
+
+    ledger = Ledger.in_memory("task-1")
+    test = CallTool(ToolIntent(capability=Capability.VERIFY))
+    edit = CallTool(ToolIntent(capability=Capability.EDIT))
+    _runtime(ledger).run(
+        _calc_spec(), ScriptedStrategy([test] * 4 + [edit, test, Finish("done")])
+    )
+    tools = [e.payload["receipt"]["tool"] for e in ledger.read(EventKind.TOOL_RECEIPT)]
+    assert tools == ["check"] * 3 + ["mutate", "check"]
+    assert len(ledger.read(EventKind.LOOP_DETECTED)) == 1

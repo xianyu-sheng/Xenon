@@ -260,3 +260,102 @@ def test_run_plan_uses_the_model_for_free_form_steps(tmp_path) -> None:
         "a free-form step cannot be executed by blindly following the plan"
     )
     assert strategy.step_actor is not None
+
+
+def test_fixed_plan_runs_failing_test_once_and_continues(tmp_path):
+    from xenon.ledger.events import EventKind
+
+    _repo(tmp_path)
+    data = _plan_dict()
+    data["steps"][0]["params"]["files"][0]["content"] = "def add(a,b): return a-b\n"
+    data["steps"].append(
+        {
+            "id": 3,
+            "kind": "inspect",
+            "capability": "read",
+            "params": {"file_path": "calc/add.py"},
+            "depends_on": [2],
+        }
+    )
+    run = run_plan(
+        parse_plan(data),
+        workspace=tmp_path,
+        ledger_dir=tmp_path.parent / (tmp_path.name + "-logs"),
+        task_id="fixed",
+        permission=PermissionMode.BYPASS,
+    )
+    ledger = Ledger(run.ledger_path, "fixed")
+    assert ledger.verify().valid
+    assert [e.step_id for e in ledger.read(EventKind.TOOL_STARTED)] == ["1", "2", "3"]
+    assert run.result.metrics["plan_rounds"] == 1
+    assert run.result.evidence_status.value == "partial"
+    assert not run.result.finalize_sha
+    assert any(d.obligation.id == "test-1" for d in run.result.debt)
+    assert any(
+        "unchanged fixed action" in e.payload.get("reason", "")
+        for e in ledger.read(EventKind.STEP_CLOSED)
+    )
+
+
+def test_fixed_plan_keeps_explicit_retest_after_edit(tmp_path):
+    from xenon.ledger.events import EventKind
+
+    _repo(tmp_path)
+    data = _plan_dict()
+    edit, test = data["steps"]
+    fix = dict(
+        edit,
+        id=3,
+        params={"files": [dict(edit["params"]["files"][0])]},
+        expects=[dict(edit["expects"][0], id="fix")],
+        depends_on=[2],
+    )
+    edit["params"]["files"][0]["content"] = "def add(a,b): return a-b\n"
+    retest = dict(
+        test, id=4, depends_on=[3], expects=[dict(test["expects"][0], id="retest")]
+    )
+    data["steps"].extend([fix, retest])
+    run = run_plan(
+        parse_plan(data),
+        workspace=tmp_path,
+        ledger_dir=tmp_path.parent / (tmp_path.name + "-logs"),
+        task_id="fix",
+        permission=PermissionMode.BYPASS,
+    )
+    rows = Ledger(run.ledger_path, "fix").read(EventKind.TOOL_RECEIPT)
+    assert [(e.step_id, e.payload["receipt"]["status"]) for e in rows if e.step_id] == [
+        ("1", "ok"),
+        ("2", "failed"),
+        ("3", "ok"),
+        ("4", "ok"),
+    ]
+    assert run.result.evidence_status.value == "verified"
+    assert run.result.finalize_sha
+
+
+def test_fixed_plan_read_cannot_prove_a_write(tmp_path):
+    from xenon.ledger.events import EventKind
+
+    _repo(tmp_path)
+    (tmp_path / "calc/add.py").write_text("x = 1\n")
+    step = dict(
+        id=1, kind="inspect", capability="read", params={"file_path": "calc/add.py"}
+    )
+    claim = dict(id="edit1", kind="file_changed", target="calc/add.py")
+    for count in (1, 2):
+        steps = (
+            [dict(step, expects=[claim])] if count == 1 else [step, dict(step, id=2)]
+        )
+        task = f"reads-{count}"
+        run = run_plan(
+            parse_plan(dict(objective="inspect", steps=steps)),
+            workspace=tmp_path,
+            ledger_dir=tmp_path.parent / (tmp_path.name + "-logs"),
+            task_id=task,
+        )
+        rows = Ledger(run.ledger_path, task).read(EventKind.TOOL_RECEIPT)
+        assert [e.step_id for e in rows] == [str(i + 1) for i in range(count)]
+        assert not run.result.finalize_sha
+        if count == 1:
+            assert run.result.evidence_status.value == "partial"
+            assert any(item.obligation.id == "edit1" for item in run.result.debt)

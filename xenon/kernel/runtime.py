@@ -928,7 +928,10 @@ class LoopRuntime:
                     accepted=False, evidence=EvidenceStatus.UNVERIFIED
                 )
 
-            veto = self._check_policies(view, action)
+            # A fixed plan cannot choose an alternative to a refused action.
+            veto = self._check_policies(
+                view, action, can_adapt=getattr(strategy, "fixed_plan", None) is None
+            )
             if veto is _POLICY_REFUSED:
                 continue
             if veto is not None:
@@ -1464,9 +1467,18 @@ class LoopRuntime:
         # Identical repetition is knowable before the call, so it is refused
         # before the call: there is nothing to learn from executing it again.
         repeat = self._stuck.note_call(
-            binding.call.spec_name, binding.call.params
+            binding.call.spec_name, binding.call.params,
+            observes_workspace=action.intent.capability in (
+                Capability.READ, Capability.SEARCH, Capability.VERIFY
+            ),
         )
         if repeat is not None:
+            self._note_refusal("identical_call", binding.call.spec_name)
+            step = self._active_step
+            if step is not None and step.intent == action.intent:
+                # The bound action cannot repair itself. Leave the gap visible
+                # and let the next step or a new plan supply different work.
+                return self._release_active_step(repeat.detail)
             result = self._on_loop_signal(
                 repeat.kind,
                 repeat.detail,
@@ -1474,10 +1486,11 @@ class LoopRuntime:
                 repeat.reason,
                 repeat,
             )
-            if result is _SKIP_ACTION:
-                return None  # do not execute: the model must answer instead
-            if result is not None:
-                return result
+            # Teaching is a request for a different proposal, not permission
+            # to dispatch the very call that just exceeded the limit.
+            if result is None or result is _SKIP_ACTION:
+                return None
+            return result
 
         self._transition(TaskPhase.TOOL_CALL, binding.call.spec_name)
         call = (
@@ -1705,7 +1718,6 @@ class LoopRuntime:
         )
         self._last_closed_step = step
         self._last_closed_verdicts = verdicts
-        self._advance_step()
         exhausted = self._record_attempts(verdicts)
         self._sync_debt(verdicts)
         if exhausted:
@@ -1713,6 +1725,7 @@ class LoopRuntime:
                 exhausted, "repair budget exhausted"
             )
             return None
+        self._advance_step()
         if any(
             item.status is VerdictStatus.VIOLATED for item in verdicts
         ):
@@ -2978,7 +2991,9 @@ class LoopRuntime:
                 },
             )
 
-    def _check_policies(self, view: Any, action: Action) -> Any:
+    def _check_policies(
+        self, view: Any, action: Action, *, can_adapt: bool = True
+    ) -> Any:
         for policy in self._policies:
             decision = policy.check(view, action)
             if decision.kind is PolicyDecisionKind.ALLOW:
@@ -3078,6 +3093,7 @@ class LoopRuntime:
                     action,
                     approval_reason or "approval denied",
                     EventSource.USER,
+                    can_adapt=can_adapt,
                     cause="needs_approver",
                 )
                 return _POLICY_REFUSED if blocked is None else blocked
@@ -3105,6 +3121,7 @@ class LoopRuntime:
                 action,
                 decision.reason or "policy blocked",
                 EventSource.GATE,
+                can_adapt=can_adapt,
                 cause=decision.cause or "permission_denied",
             )
             return _POLICY_REFUSED if blocked is None else blocked
@@ -3116,6 +3133,7 @@ class LoopRuntime:
         reason: str,
         source: EventSource,
         *,
+        can_adapt: bool = True,
         advice: str = "",
         cause: str = "",
     ) -> TaskResult | None:
@@ -3158,7 +3176,7 @@ class LoopRuntime:
                 "decision": "refuse",
                 "reason": reason,
                 "scope": [capability],
-                "continued": count < _MAX_POLICY_REFUSALS,
+                "continued": can_adapt and count < _MAX_POLICY_REFUSALS,
                 "refusal_count": count,
                 # The code is chosen where the cause is known; a caller that has
                 # to parse `reason` is one rewording away from being wrong.
@@ -3166,7 +3184,7 @@ class LoopRuntime:
             },
             step_id=self._current_step_id(),
         )
-        if count < _MAX_POLICY_REFUSALS:
+        if can_adapt and count < _MAX_POLICY_REFUSALS:
             return None
         self._transition(
             TaskPhase.BLOCKED,
