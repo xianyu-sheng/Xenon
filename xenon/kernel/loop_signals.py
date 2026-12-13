@@ -88,6 +88,8 @@ def progress_key(receipt: Any) -> str:
         single = getattr(effect, "path", "")
         if single:
             parts.append(f"{type(effect).__name__}:path={single}")
+            if digest := getattr(effect, "content_hash", ""):
+                parts.append(f"content={digest}")
         for path in getattr(effect, "paths", ()) or ():
             parts.append(f"{type(effect).__name__}:path={path}:{bool(changed)}")
         target = getattr(effect, "target", "")

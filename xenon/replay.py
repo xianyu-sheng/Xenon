@@ -13,6 +13,7 @@ has been cleaned up.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -370,12 +371,46 @@ def timeline(
     return rows
 
 
+def _observation_key(effect: dict[str, Any]) -> tuple | None:
+    """Advisory matches only. Similar pytest invocations can use different environments."""
+    kind = effect.get("type")
+    if kind == "read" and effect.get("path") and effect.get("content_hash"):
+        return kind, str(effect["path"]), str(effect["content_hash"])
+    if kind != "test_run" or effect.get("framework") != "pytest":
+        return None
+    count = effect.get("tests_run")
+    if (
+        not isinstance(count, int)
+        or count <= 0
+        or effect.get("exit_code") != 0
+        or effect.get("failed")
+        or effect.get("errors")
+    ):
+        return None
+    cmd = str(effect.get("command") or "")
+    if not re.fullmatch(
+        r"(?:pytest|(?:/[\w./-]+/)?python -m pytest)(?: [\w./:-]+)*", cmd
+    ):
+        return None
+    return (
+        kind,
+        cmd.removeprefix("python -m "),
+        str(effect.get("target") or ""),
+        count,
+        str(effect.get("passed")),
+        str(effect.get("skipped")),
+    )
+
+
 def metrics(events: Sequence[Any]) -> dict[str, Any]:
     """Deterministic totals: cost, work done, and where it stopped."""
 
     tokens = 0
     estimated_calls = 0
     model_calls = 0
+    seen: dict[tuple, int] = {}
+    repeats = []
+    reused = 0
     tool_calls = 0
     steps = 0
     compactions = 0
@@ -409,6 +444,30 @@ def metrics(events: Sequence[Any]) -> dict[str, Any]:
                 estimated_calls += 1
         elif kind == "tool_receipt":
             tool_calls += 1
+            receipt = payload.get("receipt")
+            effects = receipt.get("effects") if isinstance(receipt, dict) else None
+            seq = getattr(event, "seq", 0)
+            # Mixed or unknown effects may have changed the workspace.
+            if (
+                not isinstance(effects, list)
+                or len(effects) != 1
+                or not isinstance(effects[0], dict)
+                or receipt.get("status") != "ok"
+                or not seq
+                or not (key := _observation_key(effects[0]))
+            ):
+                seen.clear()
+                continue
+            if key in seen:
+                repeats.append({"kind": key[0], "previous_seq": seen[key], "seq": seq})
+            seen[key] = seq
+        elif kind == "workspace_probed":
+            seen.clear()
+        elif (
+            kind == "control_decision"
+            and payload.get("decision") == "reuse_verified_write"
+        ):
+            reused += 1
         elif kind == "step_started":
             steps += 1
         elif kind == "context_compacted":
@@ -450,6 +509,8 @@ def metrics(events: Sequence[Any]) -> dict[str, Any]:
         "tokens": tokens,
         "estimated_calls": estimated_calls,
         "tool_calls": tool_calls,
+        "repeat_observations": repeats,
+        "reused_writes": reused,
         "steps": steps,
         "compactions": compactions,
         "folded_events": foldings,
@@ -576,6 +637,9 @@ def render_metrics(data: dict[str, Any]) -> str:
         f"model calls   {data['model_calls']}  (estimated {data['estimated_calls']})",
         f"tokens        {data['tokens']}",
         f"tool calls    {data['tool_calls']}",
+        f"reused writes {data.get('reused_writes', 0)}",
+        f"possible repeats {len(data.get('repeat_observations', []))}",
+        *(f"  {r['kind']}  #{r['previous_seq']} -> #{r['seq']}" for r in data.get("repeat_observations", [])),
         f"steps         {data['steps']}",
         f"compactions   {data['compactions']}  (folded {data['folded_events']} events)",
         f"steering      {data['steering_inputs']}  approvals {data['approvals']}",

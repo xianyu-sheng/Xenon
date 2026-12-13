@@ -405,3 +405,52 @@ def test_blocking_reason_returns_empty_when_the_ledger_cannot_be_opened(monkeypa
     monkeypatch.setattr(store, "Ledger", _Boom)
 
     assert blocking_reason(tmp_path / "t.jsonl", task_id="t") == ""
+
+
+def test_repeat_observations_are_advisory_and_stop_at_mutations():
+    from xenon.ledger.events import EventKind, EventSource
+
+    ledger = Ledger.in_memory("repeats")
+
+    def record(tool, *effects):
+        return ledger.append(
+            EventKind.TOOL_RECEIPT,
+            EventSource.TOOL,
+            {"receipt": {"tool": tool, "status": "ok", "effects": list(effects)}},
+        ).seq
+
+    read = dict(type="read", path="private", content_hash="one")
+    test = dict(
+        type="test_run",
+        framework="pytest",
+        tests_run=1,
+        exit_code=0,
+        command="pytest -q",
+    )
+    a = record("read", read)
+    b = record("inspect", read)
+    record("read", dict(read, content_hash="two"))
+    c = record("test", test)
+    d = record("shell", dict(test, command="python -m pytest -q"))
+    record("test", dict(test, command="pytest -x"))
+    record("test", dict(test, command="pytest -q && echo hello"))
+    record("test", dict(test, tests_run=0))
+    record("test", test)
+    record("edit", dict(type="fs_write", changed=True))
+    record("test", test)
+    record("shell")
+    record("test", test)
+    ledger.append(
+        EventKind.CONTROL_DECISION,
+        EventSource.RUNTIME,
+        {"decision": "reuse_verified_write"},
+    )
+    report = metrics(ledger.read())
+    assert report["tool_calls"] == 13
+    assert report["reused_writes"] == 1
+    assert report["repeat_observations"] == [
+        {"kind": "read", "previous_seq": a, "seq": b},
+        {"kind": "test_run", "previous_seq": c, "seq": d},
+    ]
+    assert f"#{a} -> #{b}" in render_metrics(report)
+    assert "private" not in render_metrics(report)

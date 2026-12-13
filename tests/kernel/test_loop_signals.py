@@ -387,3 +387,12 @@ def test_a_real_change_allows_the_same_test_again():
     tools = [e.payload["receipt"]["tool"] for e in ledger.read(EventKind.TOOL_RECEIPT)]
     assert tools == ["check"] * 3 + ["mutate", "check"]
     assert len(ledger.read(EventKind.LOOP_DETECTED)) == 1
+
+
+def test_read_progress_includes_content_hash():
+    from dataclasses import replace
+
+    a = replace(_read(), effects=(ReadFact(path="a", content_hash="one"),))
+    b = replace(a, effects=(ReadFact(path="a", content_hash="two"),))
+    assert progress_key(a) != progress_key(b)
+    assert progress_key(a) == progress_key(replace(a, tool="other"))

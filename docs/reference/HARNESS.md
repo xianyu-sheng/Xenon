@@ -58,8 +58,25 @@ the same command. A policy refusal stops a fixed plan immediately. Check
 Adaptive runs retain bounded retries. By default the fourth identical tool
 proposal within a step is skipped, including the first loop warning. A recorded
 file change resets identical-call counts for read, search and verify operations
-across the workspace. Other loop checks and budgets still apply. No historical
-result is substituted for an actual tool call.
+across the workspace. A new content hash on the same path counts as new information.
+
+An adaptive plan can close a repeated single-file replacement without another
+write when the only requirement is `file_changed`. The latest successful write
+for the path in this run must have changed it in an earlier plan round. Its
+SHA-256 must match both the requested bytes and the local file at check time.
+The step verifier must independently cite that fact. Look for
+`reuse_verified_write` and its original `receipt_seq` in the ledger. No new
+tool receipt is issued. If the earlier write changed nothing, Xenon releases
+the repeated step with its gap still open. Patches, batches, symlinks and
+custom executors do not use this shortcut.
+
+Use `xenon metrics LEDGER --json` to distinguish `reused_writes` from
+`repeat_observations`. The latter links pairs of actual receipt numbers for
+identical path/content hashes across tools or matching successful pytest runs.
+For simple commands, `python -m pytest -q` and `pytest -q` are grouped if the
+target and result counts match. Unknown or mixed effects, failed receipts and
+writes interrupt matching. These hints cannot establish identical environments
+or rule out external changes. They never suppress tests or reads.
 
 [Reproduce the fixed-plan comparison](../evidence/finish-runtime/)
 

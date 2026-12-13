@@ -263,6 +263,7 @@ class LegacyToolGateway:
         runtime: Any = None,
         catalog: Any = None,
     ) -> None:
+        self._local_writes = executor is None and runtime is None
         self._executor = executor or ToolExecutor()
         self._specs = {spec.name: spec for spec in specs}
         self._workspace = Path(workspace).resolve() if workspace else None
@@ -316,6 +317,48 @@ class LegacyToolGateway:
         from xenon.nodes.tool_node import shell_command_refusal
 
         return shell_command_refusal(command)
+
+    def matching_write(self, call: ToolCall, target: str) -> tuple[str, str] | None:
+        """Confirm a plain local replacement, never a patch, batch or remote write."""
+        root = self._workspace
+        if (
+            root is None
+            or not self._local_writes
+            or call.spec_name != "apply_patch"
+            or set(call.params) != {"files"}
+        ):
+            return None
+        files = call.params["files"]
+        if not isinstance(files, list) or len(files) != 1:
+            return None
+        item = files[0]
+        if not isinstance(item, dict) or set(item) != {"path", "content"}:
+            return None
+        content = item["content"]
+        if item["path"] != target or not isinstance(content, str):
+            return None
+        relative = Path(target)
+        if relative.anchor or not relative.parts or ".." in relative.parts:
+            return None
+        if self._policy is not None:
+            decision = self._policy.check_bound(self._specs.get(call.spec_name), call)
+            if decision.kind is not PolicyDecisionKind.ALLOW:
+                return None
+        path = root
+        try:
+            for part in relative.parts:
+                path /= part
+                if path.is_symlink():
+                    return None
+            data = content.encode("utf-8")
+            if not path.is_file() or path.stat().st_size != len(data):
+                return None
+            digest = hashlib.sha256(data).hexdigest()
+            if _sha256_file(path) == digest:
+                return str(path), digest
+        except (OSError, ValueError):
+            return None
+        return None
 
     def execute(self, call: ToolCall, services: Any) -> ToolReceipt:
         started = time.time()

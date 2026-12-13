@@ -56,6 +56,7 @@ from xenon.kernel.contracts import (
     TaskResult,
     TaskSpec,
     Think,
+    ToolCall,
     ToolReceipt,
     UpdatePlan,
     VcsCommit,
@@ -1440,6 +1441,74 @@ class LoopRuntime:
         key = f"{capability}:{reason.split(':')[0][:60]}"
         self._refusals[key] = self._refusals.get(key, 0) + 1
 
+    def _reuse_write(self, action: CallTool, call: ToolCall) -> bool:
+        """Reconcile repeated edits against this run's receipts and current bytes."""
+        step = self._active_step
+        if (
+            (self._plan_rounds < 2 and not self._repair_attempts)
+            or step is None
+            or step.intent != action.intent
+            or action.intent.capability is not Capability.EDIT
+            or len(step.expects) != 1
+        ):
+            return False
+        obligation = step.expects[0]
+        probe = getattr(self._gateway, "matching_write", None)
+        if obligation.kind is not PropositionKind.FILE_CHANGED or not callable(probe):
+            return False
+        workspace = self._spec.workspace if self._spec else ""
+        path = str(Path(workspace or ".") / obligation.target)
+        for fact in reversed(index_facts(self._ledger)):
+            effect = fact.effect
+            if not isinstance(effect, (FsWrite, FsDelete)):
+                continue
+            key = next(
+                (p for p in effect.paths if p in (path, obligation.target)), None
+            )
+            if key is None:
+                continue
+            if fact.seq <= self._run_start_seq or not isinstance(effect, FsWrite):
+                return False
+            match = probe(call, obligation.target)
+            if (
+                not match
+                or key not in (match[0], obligation.target)
+                or effect.hashes.get(key) != match[1]
+            ):
+                return False
+            if not effect.changed:
+                # A no-op does not prove a change. Preserve the gap and
+                # let the planner propose a different action.
+                self._release_active_step(f"unchanged file matches no-op #{fact.seq}")
+                return True
+            if fact.seq > self._plan_since_seq:
+                return False
+            verdicts = self._controller.close_step(
+                step, self._readonly, since_seq=self._plan_since_seq
+            )
+            if not verdicts or any(
+                v.status is not VerdictStatus.SATISFIED
+                or v.from_proposal
+                or fact.fact_id not in v.fact_ids
+                for v in verdicts
+            ):
+                return False
+            self._append(
+                EventKind.CONTROL_DECISION,
+                EventSource.RUNTIME,
+                {
+                    "decision": "reuse_verified_write",
+                    "receipt_seq": fact.seq,
+                    "reason": f"unchanged file matches earlier write #{fact.seq}",
+                },
+                step_id=str(step.id),
+            )
+            self._close_step(step, verdicts=verdicts)
+            self._sync_debt(verdicts)
+            self._advance_step()
+            return True
+        return False
+
     def _call_tool_once(self, action: CallTool) -> TaskResult | None:
         binding = self._catalog.bind(action.intent)
         if binding.status is not BindingStatus.BOUND or binding.call is None:
@@ -1462,6 +1531,9 @@ class LoopRuntime:
                 self._note_replan_cap("no deterministic binding")
             self._transition(TaskPhase.REPLANNING, "no deterministic binding")
             self._transition(TaskPhase.RUNNING, "replan after binding failure")
+            return None
+
+        if self._reuse_write(action, binding.call):
             return None
 
         # Identical repetition is knowable before the call, so it is refused
@@ -1831,10 +1903,13 @@ class LoopRuntime:
             self._advance_step()
         return verdicts
 
-    def _close_step(self, step: StepContract) -> tuple[Verdict, ...]:
-        verdicts = self._controller.close_step(
-            step, self._readonly, since_seq=self._plan_since_seq
-        )
+    def _close_step(
+        self, step: StepContract, *, verdicts: tuple[Verdict, ...] | None = None
+    ) -> tuple[Verdict, ...]:
+        if verdicts is None:
+            verdicts = self._controller.close_step(
+                step, self._readonly, since_seq=self._plan_since_seq
+            )
         for verdict in verdicts:
             self._verdicts.append(verdict)
             self._append(

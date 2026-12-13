@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from xenon.catalog.catalog import build_catalog
 from xenon.catalog.gateway import LegacyToolGateway
 from xenon.harness.plan import parse_plan
@@ -27,13 +29,21 @@ from xenon.kernel.strategies import LoopProfile, LoopStrategy
 from xenon.ledger.store import Ledger
 
 
-def test_three_rounds_then_deliver_with_gaps(tmp_path: Path) -> None:
-    (tmp_path / "a.py").write_text("x = 0\n", encoding="utf-8")
+@pytest.mark.parametrize(
+    ("case", "writes"),
+    [("different", 3), ("same", 1), ("external", 2), ("baseline", 1)],
+)
+def test_three_rounds_then_deliver_with_gaps(tmp_path: Path, case, writes) -> None:
+    (tmp_path / "a.py").write_text(
+        "x = 1\n" if case == "baseline" else "x = 0\n", encoding="utf-8"
+    )
 
     rounds = {"planner": 0}
 
     def planner(view):  # noqa: ANN001 - protocol shape
         rounds["planner"] += 1
+        if case == "external" and rounds["planner"] == 2:
+            (tmp_path / "a.py").write_text("external\n")
         return parse_plan(
             {
                 "objective": "edit a.py",
@@ -46,7 +56,7 @@ def test_three_rounds_then_deliver_with_gaps(tmp_path: Path) -> None:
                             "files": [
                                 {
                                     "path": "a.py",
-                                    "content": f"x = {rounds['planner']}\n",
+                                    "content": f"x = {rounds['planner'] if case == 'different' else 1}\n",
                                 }
                             ]
                         },
@@ -71,9 +81,7 @@ def test_three_rounds_then_deliver_with_gaps(tmp_path: Path) -> None:
     ledger = Ledger.in_memory("rounds")
     runtime = LoopRuntime(
         catalog=catalog,
-        gateway=LegacyToolGateway(
-            specs=catalog.specs(), workspace=tmp_path
-        ),
+        gateway=LegacyToolGateway(specs=catalog.specs(), workspace=tmp_path),
         controller=VerificationController(),
         ledger=ledger,
         finalize=None,
@@ -113,6 +121,19 @@ def test_three_rounds_then_deliver_with_gaps(tmp_path: Path) -> None:
         if event.kind.value == "control_decision"
     ]
     assert decisions.count("start_next_plan_round") == 2
+    events = ledger.read()
+    assert ledger.verify().valid
+    assert sum(e.kind.value == "tool_started" for e in events) == writes
+    receipts = [e for e in events if e.kind.value == "tool_receipt"]
+    assert len(receipts) == writes
+    if case == "baseline":
+        assert "reuse_verified_write" not in decisions
+        assert any(item.obligation.id == "o-a" for item in result.debt)
+        return
+    assert decisions.count("reuse_verified_write") == 3 - writes
+    for event in events:
+        if event.payload.get("decision") == "reuse_verified_write":
+            assert event.payload["receipt_seq"] == receipts[-1].seq < event.seq
 
 
 def test_a_later_round_credits_an_earlier_write(tmp_path: Path) -> None:
@@ -556,3 +577,30 @@ def test_a_dropped_file_created_is_retired_when_the_file_was_changed(
         "a carried-forward gap that is still unmet is a hard failure, not a "
         "soft acceptable gap"
     )
+
+
+def test_write_probe_only_accepts_plain_local_replacements(tmp_path):
+    from unittest.mock import Mock
+
+    from xenon.kernel.contracts import ToolCall
+
+    gateway = LegacyToolGateway(workspace=tmp_path)
+    target = tmp_path / "file"
+    target.write_text("one")
+    (tmp_path / "link").symlink_to(target)
+
+    def write(path):
+        return ToolCall("apply_patch", {"files": [{"path": path, "content": "one"}]})
+
+    assert gateway.matching_write(write("file"), "file")
+    for path in ("../file", "link", "missing", str(target), "bad\0name"):
+        assert gateway.matching_write(write(path), path) is None
+    assert gateway.matching_write(write("file"), "other") is None
+    for files in ([], [{}], [{"path": "file", "content": "two"}]):
+        assert (
+            gateway.matching_write(ToolCall("apply_patch", {"files": files}), "file")
+            is None
+        )
+    for kwargs in ({"executor": Mock()}, {"runtime": Mock()}, {"policy": Mock()}):
+        custom = LegacyToolGateway(workspace=tmp_path, **kwargs)
+        assert custom.matching_write(write("file"), "file") is None

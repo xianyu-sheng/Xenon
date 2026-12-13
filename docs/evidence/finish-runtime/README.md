@@ -56,3 +56,23 @@ diff -u "$src/docs/evidence/finish-runtime/results.jsonl" "$lab/base.jsonl"
 diff -u "$src/docs/evidence/finish-runtime/after-dedup.jsonl" "$lab/current.jsonl"
 cat "$lab/current.jsonl"
 ```
+
+## 三轮自适应计划中的重复写入
+
+另用 7658182 和本次构建的 wheel 做了四组对照。任务要求修改 a.py 和 b.py，
+确定性规划函数每轮只提交 a.py 的完整内容，实际执行本地工具并校验账本。
+下表统计写入工具调用次数。四组最终都是 partial，缺口始终包含 b.py。
+
+| a.py 的状态 | 7658182 | 本次 | 结果 |
+|---|---:|---:|---|
+| 每轮请求相同内容 | 3 | 1 | 后两轮引用首次写入回执 |
+| 每轮请求不同内容 | 3 | 3 | 三次均执行 |
+| 第二轮前外部改动 | 3 | 2 | 第二轮重新写入 |
+| 任务开始前已符合目标 | 9 | 1 | 首次无变化，a.py 仍有缺口 |
+
+运行以下用例可核对当前实现。这里测量的是已知规划输入下的工具调用，
+没有调用模型，也没有测量真实 Agent 的重复率。
+
+```bash
+python -m pytest -q tests/kernel/test_plan_rounds.py::test_three_rounds_then_deliver_with_gaps
+```
