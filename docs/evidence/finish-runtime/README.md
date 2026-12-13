@@ -127,3 +127,15 @@ python -m pytest -q tests/kernel/test_plan_rounds.py::test_three_rounds_then_del
 ToolNode 保留直接调用接口，执行器仍依据实际调用的工具名构建结构化结果。
 失败建议复用本次回执，事实编号从回执内已序列化的效果生成。步骤正常完成和
 带缺口结束共用事件写入逻辑，保留不同的状态与缺口处理规则。
+
+## 审计事件与交付
+
+以 557e1d4 为基线，对两个独立安装的 wheel 运行当前的 run.py 并加上
+`--profile`。两份 JSONL 均与 after-dedup.jsonl 相同。判定序列化函数
+从 runtime 中的 `_verdict_payload` 移到 event_payloads 中的 `verdict_payload`，
+正确实现每次任务调用 11 → 9 次，错误实现 10 → 8 次。工具调用次数不变。
+
+预检中，每条要求的判定同时写入审计报告和步骤事件，两处共用一次转换。
+最终审计中，`coverage` 仍按要求记录，`verdicts` 只记录交付声明的核验结果。
+这份固定计划没有显式交付声明，因此最终的 `verdicts` 为空。
+[带声明的回归测试](../../../tests/kernel/test_audit.py) 使用不同的要求编号和声明编号来检查两者。

@@ -447,3 +447,30 @@ def test_a_declared_obligation_is_audited_even_when_violated():
     )
 
     assert "task" in {item.id for item in runtime._audit_obligations()}
+
+
+def test_retry_refreshes_existing_debt_and_closes_it_only_once():
+    ledger = Ledger.in_memory("task-1")
+    runtime = _runtime(ledger)
+    runtime._spec = _spec()
+    gap = Verdict("task", VerificationStage.V2, VerdictStatus.UNVERIFIABLE)
+    failed = Verdict(
+        "task", VerificationStage.V2, VerdictStatus.VIOLATED, reason="failed"
+    )
+    fixed = Verdict(
+        "task", VerificationStage.V2, VerdictStatus.SATISFIED, fact_ids=("f",)
+    )
+    runtime._sync_debt((gap,))
+    runtime._record_attempts((gap, failed))
+    runtime._sync_debt((gap, failed))
+    (debt,) = runtime._debt
+    assert debt.reason == "failed" and not debt.acceptable
+    assert debt.attempts == 1
+    runtime._sync_debt((failed, fixed))
+    runtime._sync_debt((fixed,))
+    assert not runtime._debt
+    assert [e.kind for e in ledger.read() if e.kind.value.startswith("debt_")] == [
+        EventKind.DEBT_OPENED,
+        EventKind.DEBT_CLOSED,
+    ]
+    assert ledger.verify().valid

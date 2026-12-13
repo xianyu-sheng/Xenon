@@ -7,7 +7,6 @@ The session file stores a pointer to the ledger, not a copy of the ledger.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +22,7 @@ from xenon.kernel.contracts import (
     StepKind,
     ToolIntent,
 )
-from xenon.ledger.events import Event, EventKind
+from xenon.ledger.events import Event, EventKind, canonical_digest
 from xenon.ledger.projections import project_evidence, project_task_state
 from xenon.ledger.store import IntegrityReport, Ledger
 
@@ -303,24 +302,13 @@ def planned_plan(evidence: KernelEvidence) -> ExtractedPlan | None:
         proposal = _parse_plan(raw)
     except (TypeError, ValueError, KeyError):
         return None
-    digest = _plan_digest(raw)
+    digest = canonical_digest(raw)
     return ExtractedPlan(
         task_id=evidence.task_id,
         ledger_path=evidence.ledger_path,
         plan=proposal,
         digest=digest,
     )
-
-
-def _plan_digest(raw: Mapping[str, Any]) -> str:
-    return hashlib.sha256(
-        json.dumps(
-            raw,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    ).hexdigest()
 
 
 def accepted_plan_digest(evidence: KernelEvidence) -> str:
@@ -331,7 +319,7 @@ def accepted_plan_digest(evidence: KernelEvidence) -> str:
     raw = evidence.task_state.get("plan")
     if not isinstance(raw, Mapping):
         return ""
-    return _plan_digest(raw)
+    return canonical_digest(raw)
 
 
 @dataclass(frozen=True, slots=True)

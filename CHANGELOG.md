@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+- Runtime 复用预检、声明解析和交付事件中的序列化结果，统一计划恢复和账本的摘要计算。
+  重试时每批只遍历一次已有证据缺口。[实测对照](docs/evidence/finish-runtime/)
+
 - Gateway 统一解析退出码，修复仅提供非零 returncode 时测试记录错误显示为 0 的问题。
   工具重试遇到异常不再带入前一次的输出。合并步骤关闭逻辑，复用回执与判定的序列化结果。
   [实测调用次数](docs/evidence/finish-runtime/)

@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from xenon.kernel import event_payloads as payloads
 from xenon.kernel.audit import AuditCoordinator
 from xenon.kernel.cancel import ModelCancelled
 from xenon.kernel.contracts import (
@@ -89,7 +90,7 @@ from xenon.kernel.view import build_model_view
 from xenon.ledger.events import (
     EventKind,
     EventSource,
-    canonical_json,
+    canonical_digest,
     receipt_event_payload,
     receipt_from_payload,
 )
@@ -191,10 +192,6 @@ class _RuntimeServices:
 
     def is_cancelled(self) -> bool:
         return self._runtime._cancelled
-
-
-def _payload_digest(value: Any) -> str:
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
 def _ledger_phase(events: Sequence[Any]) -> TaskPhase:
@@ -703,7 +700,7 @@ class LoopRuntime:
         raw_plan = accepted_event.payload.get("plan")
         if not isinstance(raw_plan, Mapping):
             raise ValueError("accepted plan payload is not an object")
-        stored_digest = _payload_digest(raw_plan)
+        stored_digest = canonical_digest(raw_plan)
         if plan_digest != stored_digest:
             raise ValueError("approved plan digest does not match the ledger")
         if _ledger_phase(events) is not TaskPhase.PLANNED:
@@ -755,7 +752,7 @@ class LoopRuntime:
         self._append(
             EventKind.STEP_STARTED,
             EventSource.RUNTIME,
-            self._step_payload(self._active_step),
+            payloads.step(self._active_step, task_id=self._task_id()),
             step_id=self._current_step_id(),
         )
         self._run_start_seq = self._ledger.watermark()
@@ -1038,7 +1035,7 @@ class LoopRuntime:
                 self._append(
                     EventKind.CLAIM_PROPOSED,
                     EventSource.LLM,
-                    _claim_payload(self._baseline_claim(action.claim)),
+                    payloads.claim(self._baseline_claim(action.claim)),
                 )
                 continue
 
@@ -1240,7 +1237,7 @@ class LoopRuntime:
         self._validate_steps(raw_steps)
         self._plan_since_seq = self._ledger.watermark()
         steps = tuple(self._baseline_step(step) for step in raw_steps)
-        payload = {"plan": _plan_payload(plan, steps=steps)}
+        payload = {"plan": payloads.plan(plan, steps=steps)}
         if updated:
             self._append(EventKind.PLAN_UPDATED, EventSource.RUNTIME, payload)
         else:
@@ -1265,7 +1262,7 @@ class LoopRuntime:
             self._append(
                 EventKind.STEP_STARTED,
                 EventSource.RUNTIME,
-                self._step_payload(self._active_step),
+                payloads.step(self._active_step, task_id=self._task_id()),
                 step_id=self._current_step_id(),
             )
 
@@ -1709,7 +1706,7 @@ class LoopRuntime:
         self._append(
             EventKind.STEP_VERDICT,
             EventSource.GATE,
-            _verdict_payload(verdict),
+            payloads.verdict_payload(verdict),
             step_id=self._current_step_id(),
         )
         self._note_step_verdict(self._current_step_id(), verdict)
@@ -1826,7 +1823,7 @@ class LoopRuntime:
             self._append(
                 EventKind.STEP_VERDICT,
                 EventSource.GATE,
-                _verdict_payload(verdict),
+                payloads.verdict_payload(verdict),
                 step_id=str(step_id),
             )
         self._sync_debt(verdicts)
@@ -1890,7 +1887,7 @@ class LoopRuntime:
         rows = []
         for verdict in verdicts:
             self._verdicts.append(verdict)
-            row = _verdict_payload(verdict)
+            row = payloads.verdict_payload(verdict)
             rows.append(row)
             self._append(
                 EventKind.STEP_VERDICT, EventSource.GATE, row, step_id=str(step.id)
@@ -1923,7 +1920,7 @@ class LoopRuntime:
             self._append(
                 EventKind.STEP_STARTED,
                 EventSource.RUNTIME,
-                self._step_payload(self._active_step),
+                payloads.step(self._active_step, task_id=self._task_id()),
                 step_id=self._current_step_id(),
             )
 
@@ -1954,9 +1951,6 @@ class LoopRuntime:
             self._sync_debt(self._close_step(step))
         if all(step.id in self._closed_steps for step in self._plan_steps):
             self._active_step = None
-
-    def _step_payload(self, step: StepContract) -> dict[str, Any]:
-        return _serialize_step(step, task_id=self._task_id())
 
     def _task_id(self) -> str:
         return self._spec.task_id if self._spec is not None else ""
@@ -2102,12 +2096,9 @@ class LoopRuntime:
             )
         self._audit_rounds += 1
         claims = tuple(self._baseline_claim(item) for item in action.claims)
-        for claim in claims:
-            self._append(
-                EventKind.CLAIM_PROPOSED,
-                EventSource.LLM,
-                _claim_payload(claim),
-            )
+        claim_rows = [payloads.claim(item) for item in claims]
+        for row in claim_rows:
+            self._append(EventKind.CLAIM_PROPOSED, EventSource.LLM, row)
 
         self._close_implicit_step()
         # A Finish is also the last chance to close a plan.  Unexecuted steps
@@ -2124,17 +2115,18 @@ class LoopRuntime:
             proposal=proposal,
             defer_commit=True,
         )
-        self._append_audit_report(preflight_audit, claims, scope="preflight")
+        preflight_rows = [payloads.verdict_payload(item) for item in preflight_audit.verdicts]
+        self._append(
+            EventKind.AUDIT_REPORTED,
+            EventSource.GATE,
+            payloads.audit(
+                "preflight", claims=claim_rows, verdicts=preflight_rows,
+                report=preflight_audit, debt=self._debt,
+            ),
+        )
         self._verdicts.extend(preflight_audit.verdicts)
-        for verdict in preflight_audit.verdicts:
-            # Every level writes the same event shape, so `/evidence` and a
-            # replay can answer "were all three levels run?" without digging
-            # into audit payloads (#420).
-            self._append(
-                EventKind.STEP_VERDICT,
-                EventSource.GATE,
-                _verdict_payload(verdict),
-            )
+        for row in preflight_rows:
+            self._append(EventKind.STEP_VERDICT, EventSource.GATE, row)
         # #420: a task-level gap is the discrepancy the self-evolution layer
         # exists for.  ``_sync_debt`` opens a DEBT_OPENED event for every
         # unsatisfied verdict, and that is the lesson source (the proposer has
@@ -2146,6 +2138,7 @@ class LoopRuntime:
         self._close_remaining_steps()
         self._sync_debt(self._verdicts)
 
+        conversational = self._answered_without_actions()
         if (
             self._spec is not None
             and self._spec.mode is not TaskMode.CHAT
@@ -2155,7 +2148,7 @@ class LoopRuntime:
             # A task that never needed a tool is a conversation, not a failed
             # delivery: the plan came back empty and the model answered.  The
             # answer is still UNVERIFIED; there is simply no receipt to demand.
-            and not self._answered_without_actions()
+            and not conversational
         ):
             no_evidence = Verdict(
                 obligation_id="task-evidence",
@@ -2165,93 +2158,9 @@ class LoopRuntime:
             )
             self._verdicts.append(no_evidence)
             self._sync_debt((no_evidence,))
-            # A run that did nothing has nothing to stand behind: finish
-            # normally with an UNVERIFIED label.  "No evidence" is a finding,
-            # not a reason to leave the turn half-finished.
-            self._transition(TaskPhase.AUDITING, no_evidence.reason)
-            self._append(
-                EventKind.AUDIT_REPORTED,
-                EventSource.GATE,
-                {
-                    "scope": "final",
-                    "verdicts": [_verdict_payload(no_evidence)],
-                    "claims": [_claim_payload(item) for item in claims],
-                    "resolutions": [],
-                    "coverage": [],
-                    "gaps": [],
-                    "debt": [item.obligation.id for item in self._debt],
-                },
-            )
-            self._append(
-                EventKind.DELIVERED,
-                EventSource.RUNTIME,
-                {
-                    "answer": action.answer,
-                    "claims": [_claim_payload(item) for item in claims],
-                    "verdicts": [_verdict_payload(no_evidence)],
-                    "finalize": {"commit": None, "verified_paths": []},
-                    "reason": no_evidence.reason,
-                },
-            )
-            self._transition(TaskPhase.DELIVERING, no_evidence.reason)
-            self._transition(TaskPhase.DELIVERED, "finished without evidence")
-            self._append(
-                EventKind.FINALIZED,
-                EventSource.RUNTIME,
-                {"commit": None, "evidence_status": "unverified"},
-            )
-            self._transition(TaskPhase.FINALIZED, "finalized")
-            return self._result(
-                accepted=True,
-                evidence=EvidenceStatus.UNVERIFIED,
-                answer=action.answer,
-                claims=claims,
-            )
-
-        conversational = self._answered_without_actions() and bool(action.answer)
-        if conversational:
-            # Nothing to verify because nothing was asked to happen.  Deliver
-            # the answer with UNVERIFIED evidence: the conversation happened,
-            # and no receipt is missing because none was ever needed.
-            self._transition(TaskPhase.AUDITING, "conversational answer")
-            self._append(
-                EventKind.AUDIT_REPORTED,
-                EventSource.GATE,
-                {
-                    "scope": "final",
-                    "verdicts": [],
-                    "claims": [],
-                    "resolutions": [],
-                    "coverage": [],
-                    "gaps": [],
-                    "debt": [],
-                    "reason": "no tool work was required",
-                },
-            )
-            self._append(
-                EventKind.DELIVERED,
-                EventSource.RUNTIME,
-                {
-                    "answer": action.answer,
-                    "claims": [],
-                    "verdicts": [],
-                    "finalize": {"commit": None, "verified_paths": []},
-                },
-            )
-            self._transition(TaskPhase.DELIVERING, "conversational answer")
-            self._transition(TaskPhase.DELIVERED, "conversational answer")
-            self._append(
-                EventKind.FINALIZED,
-                EventSource.RUNTIME,
-                {"commit": None, "evidence_status": "unverified"},
-            )
-            self._transition(TaskPhase.FINALIZED, "finalized")
-            return self._result(
-                accepted=True,
-                evidence=EvidenceStatus.UNVERIFIED,
-                answer=action.answer,
-                claims=claims,
-            )
+            return self._deliver_unverified(action.answer, claims, no_evidence)
+        if conversational and action.answer:
+            return self._deliver_unverified(action.answer, claims)
 
         self._transition(TaskPhase.AUDITING, "finish requested")
         # Empty claims produce no synthetic task verdict. V1 and coverage
@@ -2267,12 +2176,9 @@ class LoopRuntime:
                 self._controller.resolve(claim, self._readonly) for claim in claims
             )
         self._verdicts.extend(checks)
-        for resolution in resolutions:
-            self._append(
-                EventKind.CLAIM_RESOLVED,
-                EventSource.GATE,
-                _resolution_payload(resolution),
-            )
+        resolution_rows = [payloads.resolution(item) for item in resolutions]
+        for row in resolution_rows:
+            self._append(EventKind.CLAIM_RESOLVED, EventSource.GATE, row)
 
         self._sync_debt(self._verdicts)
         final_audit = self._audit.audit(
@@ -2281,20 +2187,14 @@ class LoopRuntime:
         self._verdicts.extend(final_audit.verdicts)
         self._sync_debt(final_audit.verdicts)
         self._finalize_decision = self._run_finalize()
+        check_rows = [payloads.verdict_payload(item) for item in checks]
         self._append(
             EventKind.AUDIT_REPORTED,
             EventSource.GATE,
-            {
-                "scope": "final",
-                "verdicts": [_verdict_payload(item) for item in checks],
-                "claims": [_claim_payload(item) for item in claims],
-                "resolutions": [
-                    _resolution_payload(item) for item in resolutions
-                ],
-                "coverage": _coverage_payload(final_audit.coverage),
-                "gaps": _gaps_payload(final_audit.gaps),
-                "debt": [item.obligation.id for item in self._debt],
-            },
+            payloads.audit(
+                "final", claims=claim_rows, verdicts=check_rows, resolutions=resolution_rows,
+                report=final_audit, debt=self._debt,
+            ),
         )
 
         latest = _latest_verdict_map(self._verdicts)
@@ -2325,6 +2225,7 @@ class LoopRuntime:
             self._start_next_round(strategy, actionable, decision.reason)
             return None
 
+        delivery = {"answer": action.answer, "claims": claim_rows, "verdicts": check_rows}
         if decision.kind is not ControlDecisionKind.DELIVER:
             finalize = self._finalize_decision
             # Roll back only for *integrity*: a commit containing a path that
@@ -2343,7 +2244,7 @@ class LoopRuntime:
             # the gaps are recorded; the turn ends normally and the answer is
             # returned with its evidence status.  Only execution brakes (loop,
             # timeout, cancel) stop a run below.
-            return self._deliver_with_gaps(action, claims, resolutions, checks, decision)
+            return self._deliver_with_gaps(delivery, claims, resolutions, checks, decision)
 
         assert self._spec is not None
         finalize = self._finalize_decision
@@ -2353,9 +2254,7 @@ class LoopRuntime:
             EventKind.DELIVERED,
             EventSource.RUNTIME,
             {
-                "answer": action.answer,
-                "claims": [_claim_payload(item) for item in claims],
-                "verdicts": [_verdict_payload(item) for item in checks],
+                **delivery,
                 "finalize": {
                     "commit": finalize.commit_sha,
                     "verified_paths": list(finalize.verified_paths),
@@ -2382,9 +2281,45 @@ class LoopRuntime:
             finalize_sha=sha,
         )
 
+    def _deliver_unverified(
+        self, answer: str, claims: Sequence[Claim], missing: Verdict | None = None
+    ) -> TaskResult:
+        """Keep a missing receipt distinct from a turn that needed no tools."""
+        reason = missing.reason if missing else "conversational answer"
+        self._transition(TaskPhase.AUDITING, reason)
+        rows = [payloads.verdict_payload(missing)] if missing else []
+        audit = payloads.audit(
+            "final", claims=[], verdicts=rows, debt=self._debt if missing else (),
+        )
+        delivery = {
+            "answer": answer,
+            "claims": [],
+            "verdicts": rows,
+            "finalize": {"commit": None, "verified_paths": []},
+        }
+        if missing:
+            delivery["reason"] = reason
+        else:
+            audit["reason"] = "no tool work was required"
+        self._append(EventKind.AUDIT_REPORTED, EventSource.GATE, audit)
+        self._append(EventKind.DELIVERED, EventSource.RUNTIME, delivery)
+        self._transition(TaskPhase.DELIVERING, reason)
+        self._transition(
+            TaskPhase.DELIVERED, "finished without evidence" if missing else reason
+        )
+        self._append(
+            EventKind.FINALIZED,
+            EventSource.RUNTIME,
+            {"commit": None, "evidence_status": "unverified"},
+        )
+        self._transition(TaskPhase.FINALIZED, "finalized")
+        return self._result(
+            accepted=True, evidence=EvidenceStatus.UNVERIFIED, answer=answer, claims=claims,
+        )
+
     def _deliver_with_gaps(
         self,
-        action: Finish,
+        delivery: dict[str, Any],
         claims: Sequence[Claim],
         resolutions: Sequence[Resolution],
         checks: Sequence[Verdict],
@@ -2402,9 +2337,7 @@ class LoopRuntime:
             EventKind.DELIVERED,
             EventSource.RUNTIME,
             {
-                "answer": action.answer,
-                "claims": [_claim_payload(item) for item in claims],
-                "verdicts": [_verdict_payload(item) for item in checks],
+                **delivery,
                 "finalize": {
                     "commit": None,
                     "verified_paths": [],
@@ -2433,7 +2366,7 @@ class LoopRuntime:
         return self._result(
             accepted=True,
             evidence=evidence,
-            answer=action.answer,
+            answer=delivery["answer"],
             claims=claims,
             resolutions=resolutions,
         )
@@ -2506,7 +2439,7 @@ class LoopRuntime:
         self._append(
             EventKind.STEP_VERDICT,
             EventSource.GATE,
-            _verdict_payload(satisfied),
+            payloads.verdict_payload(satisfied),
         )
         if outcome.created and outcome.commit_sha:
             files = tuple(outcome.files)
@@ -2650,40 +2583,9 @@ class LoopRuntime:
         self._append(
             EventKind.AUDIT_PROPOSED,
             EventSource.LLM,
-            {
-                "status": "proposed",
-                "coverage": [
-                    {
-                        "obligation_id": item.obligation_id,
-                        "artifact_paths": list(item.artifact_paths),
-                        "test_targets": list(item.test_targets),
-                        "rationale": item.rationale,
-                    }
-                    for item in proposal.coverage
-                ],
-                "gaps": _gaps_payload(proposal.gaps),
-                "rationale": proposal.rationale,
-            },
+            payloads.proposal(proposal),
         )
         return proposal
-
-    def _append_audit_report(
-        self, report: Any, claims: Sequence[Claim], *, scope: str
-    ) -> None:
-        self._append(
-            EventKind.AUDIT_REPORTED,
-            EventSource.GATE,
-            {
-                "scope": scope,
-                "claims": [_claim_payload(item) for item in claims],
-                "verdicts": [
-                    _verdict_payload(item) for item in report.verdicts
-                ],
-                "coverage": _coverage_payload(report.coverage),
-                "gaps": _gaps_payload(report.gaps),
-                "debt": [item.obligation.id for item in self._debt],
-            },
-        )
 
     def _audit_obligations(self) -> tuple[Obligation, ...]:
         """All obligations V2 must cover, in deterministic order."""
@@ -2780,7 +2682,7 @@ class LoopRuntime:
             {
                 "step_id": step.id,
                 "status": "satisfied" if satisfied else "unmet",
-                "verdicts": [_verdict_payload(item) for item in verdicts],
+                "verdicts": [payloads.verdict_payload(item) for item in verdicts],
             },
             step_id=str(step.id),
         )
@@ -4084,11 +3986,12 @@ class LoopRuntime:
                 continue
             count = self._repair_attempts.get(obligation_id, 0) + 1
             self._repair_attempts[obligation_id] = count
-            for index, debt in enumerate(self._debt):
-                if debt.obligation.id == obligation_id:
-                    self._debt[index] = replace(debt, attempts=count)
             if count > self._max_repairs():
                 exhausted.append(obligation_id)
+        for index, debt in enumerate(self._debt):
+            oid = debt.obligation.id
+            if oid in latest and latest[oid].status is not VerdictStatus.SATISFIED:
+                self._debt[index] = replace(debt, attempts=self._repair_attempts[oid])
         return tuple(exhausted)
 
     def _max_repairs(self) -> int:
@@ -4281,9 +4184,9 @@ class LoopRuntime:
         if not latest:
             return
         remaining: list[Debt] = []
-        existing: set[str] = set()
+        # Consume existing gaps first. Only unmatched verdicts can open debt.
         for debt in self._debt:
-            verdict = latest.get(debt.obligation.id)
+            verdict = latest.pop(debt.obligation.id, None)
             if verdict is not None and verdict.status is VerdictStatus.SATISFIED:
                 self._append(
                     EventKind.DEBT_CLOSED,
@@ -4311,23 +4214,15 @@ class LoopRuntime:
                     acceptable=verdict.status is not VerdictStatus.VIOLATED,
                 )
             remaining.append(debt)
-            existing.add(debt.obligation.id)
         self._debt = remaining
 
         for obligation_id, verdict in latest.items():
             if verdict.status is VerdictStatus.SATISFIED:
                 continue
-            if (
-                verdict.stage is VerificationStage.V0
-                and self._find_obligation(obligation_id, verdict) is None
-            ):
-                # A failed exploratory tool call is not an obligation.  It is
-                # still recorded as a receipt/verdict; only plan/claim
-                # obligations can block delivery permanently.
+            obligation = self._find_obligation(obligation_id)
+            if obligation is None and verdict.stage is VerificationStage.V0:
+                # An exploratory failure stays on the ledger without creating debt.
                 continue
-            if obligation_id in existing:
-                continue
-            obligation = self._find_obligation(obligation_id, verdict)
             if obligation is None:
                 obligation = Obligation(
                     id=obligation_id,
@@ -4345,7 +4240,6 @@ class LoopRuntime:
                 user_accepted=bool(self._accept_debt) and acceptable,
             )
             self._debt.append(debt)
-            existing.add(obligation_id)
             if debt.user_accepted:
                 self._append(
                     EventKind.DEBT_ACCEPTED,
@@ -4444,9 +4338,7 @@ class LoopRuntime:
             },
         )
 
-    def _find_obligation(
-        self, obligation_id: str, verdict: Verdict
-    ) -> Obligation | None:
+    def _find_obligation(self, obligation_id: str) -> Obligation | None:
         if self._spec is not None:
             for obligation in self._spec.obligations:
                 if obligation.id == obligation_id:
@@ -4650,50 +4542,6 @@ def _assert_acyclic(steps: Sequence[StepContract]) -> None:
             pending.remove(step)
 
 
-def _serialize_step(step: StepContract, *, task_id: str = "") -> dict[str, Any]:
-    intent = step.intent
-    return {
-        "step_id": step.id,
-        "task": task_id,
-        "kind": step.kind.value,
-        "targets": list(step.targets),
-        "depends_on": list(step.depends_on),
-        "prefer": step.prefer,
-        "intent": (
-            None
-            if intent is None
-            else {
-                "capability": intent.capability.value,
-                "params": dict(intent.params),
-                "targets": list(intent.targets),
-                "prefer": intent.prefer,
-            }
-        ),
-        "expects": [
-            {
-                "id": item.id,
-                "kind": item.kind.value,
-                "target": item.target,
-                "expect": dict(item.expect),
-                "since_seq": item.since_seq,
-            }
-            for item in step.expects
-        ],
-    }
-
-
-def _plan_payload(
-    plan: Any, *, steps: Sequence[StepContract] | None = None
-) -> dict[str, Any]:
-    selected = tuple(steps) if steps is not None else tuple(
-        getattr(plan, "steps", ())
-    )
-    return {
-        "analysis": getattr(plan, "analysis", ""),
-        "steps": [_serialize_step(step) for step in selected],
-    }
-
-
 def _actionable_plan_gaps(
     decision: ControlDecision,
     latest: Mapping[str, Verdict],
@@ -4727,61 +4575,3 @@ def _latest_verdict_map(
 
 def _latest_verdicts(verdicts: Sequence[Verdict]) -> tuple[Verdict, ...]:
     return tuple(_latest_verdict_map(verdicts).values())
-
-
-def _resolution_payload(resolution: Resolution) -> dict[str, Any]:
-    return {
-        "claim_id": resolution.claim_id,
-        "status": resolution.status.value,
-        "fact_ids": list(resolution.fact_ids),
-        "reason": resolution.reason,
-        "candidates": list(resolution.candidates),
-    }
-
-
-def _claim_payload(claim: Claim) -> dict[str, Any]:
-    return {
-        "claim_id": claim.id,
-        "kind": claim.kind.value,
-        "target": claim.target,
-        "expect": dict(claim.expect),
-        "source": claim.source.value,
-        "since_seq": claim.since_seq,
-    }
-
-
-def _verdict_payload(verdict: Verdict) -> dict[str, Any]:
-    return {
-        "obligation_id": verdict.obligation_id,
-        "stage": verdict.stage.value,
-        "status": verdict.status.value,
-        "fact_ids": list(verdict.fact_ids),
-        "reason": verdict.reason,
-    }
-
-
-def _coverage_payload(rows: Sequence[Any]) -> list[dict[str, Any]]:
-    return [
-        {
-            "obligation_id": row.obligation_id,
-            "kind": row.kind.value,
-            "target": row.target,
-            "status": row.status.value,
-            "fact_ids": list(row.fact_ids),
-            "reason": row.reason,
-            "next_action": row.next_action,
-            "source": row.source,
-        }
-        for row in rows
-    ]
-
-
-def _gaps_payload(gaps: Sequence[Any]) -> list[dict[str, Any]]:
-    return [
-        {
-            "obligation_id": gap.obligation_id,
-            "reason": gap.reason,
-            "next_action": gap.next_action,
-        }
-        for gap in gaps
-    ]

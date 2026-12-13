@@ -192,12 +192,12 @@ def canonical_json(value: Any) -> str:
     )
 
 
-def _digest(value: Any) -> str:
+def canonical_digest(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
 def _content_id(prefix: str, value: Any) -> str:
-    return f"{prefix}-{_digest(value)[:16]}"
+    return f"{prefix}-{canonical_digest(value)[:16]}"
 
 
 def fact_id(value: Any) -> str:
@@ -501,7 +501,7 @@ class Event:
             "payload": frozen_payload,
             "prev_hash": prev_hash,
         }
-        digest = _digest(body)
+        digest = canonical_digest(body)
         mac = ""
         if hmac_key:
             mac = hmac_lib.new(
@@ -534,7 +534,7 @@ class Event:
         }
 
     def verify_hash(self) -> bool:
-        return self.hash == _digest(self._hash_body())
+        return self.hash == canonical_digest(self._hash_body())
 
     def verify_mac(self, hmac_key: bytes) -> bool:
         expected = hmac_lib.new(

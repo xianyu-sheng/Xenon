@@ -8,6 +8,7 @@ from xenon.kernel.contracts import (
     AuditProposal,
     CallTool,
     Capability,
+    Claim,
     CoverageClaim,
     Finish,
     FsWrite,
@@ -429,3 +430,39 @@ def test_custom_resolver_remains_authoritative_for_batches():
     assert VerificationController(resolver).obligation_verdicts([item], ledger)[
         0
     ].fact_ids == ("custom",)
+
+
+def test_audit_keeps_obligation_verdicts_separate_from_finish_claims(tmp_path):
+    ledger = Ledger.in_memory("task-1")
+    kind = PropositionKind.FILE_CHANGED
+    path = "calc/add.py"
+    spec = TaskSpec(
+        task_id="task-1",
+        objective="edit",
+        workspace=str(tmp_path),
+        obligations=(Obligation(id="required", kind=kind, target=path),),
+    )
+    _runtime(ledger).run(
+        spec,
+        ScriptedStrategy(
+            [
+                CallTool(ToolIntent(capability=Capability.EDIT)),
+                Finish("done", claims=(Claim("reported", kind, path),)),
+            ]
+        ),
+    )
+    preflight, final = [e.payload for e in ledger.read(EventKind.AUDIT_REPORTED)]
+    (delivered,) = [e.payload for e in ledger.read(EventKind.DELIVERED)]
+    assert preflight["scope"] == "preflight" and "resolutions" not in preflight
+    assert preflight["verdicts"][0]["obligation_id"] == "required"
+    assert final["scope"] == "final"
+    assert final["coverage"][0]["obligation_id"] == "required"
+    assert final["verdicts"][0]["obligation_id"] == "reported"
+    assert final["resolutions"] == [
+        e.payload for e in ledger.read(EventKind.CLAIM_RESOLVED)
+    ]
+    assert final["resolutions"][0]["fact_ids"] == final["coverage"][0]["fact_ids"]
+    assert final["verdicts"] == delivered["verdicts"]
+    assert preflight["claims"] == final["claims"] == delivered["claims"]
+    assert final["claims"] == [e.payload for e in ledger.read(EventKind.CLAIM_PROPOSED)]
+    assert ledger.verify().valid
