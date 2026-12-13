@@ -6,38 +6,15 @@ and typed receipts.  It is deterministic and uses no network.
 
 from __future__ import annotations
 
-import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from tests.platform_utils import require_git
+from tests.catalog.fakes import Services
+from tests.platform_utils import git, init_git
 from xenon.catalog.gateway import LegacyToolGateway
 from xenon.catalog.specs import CORE_SPECS, LEGACY_SPECS
 from xenon.kernel.contracts import TestRun, ToolCall, VcsCommit
-
-
-@pytest.fixture(autouse=True)
-def _require_git():
-    require_git()
-
-
-@dataclass
-class Services:
-    workspace: str
-    task_id: str = "t1"
-    current_step_id: str | None = "s1"
-
-
-def _git(root: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", *args],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
 
 
 @pytest.mark.e2e
@@ -46,10 +23,8 @@ def test_real_bash_pytest_and_commit_become_facts(tmp_path: Path) -> None:
     (tmp_path / "tests" / "test_a.py").write_text(
         "def test_ok():\n    assert 1 == 1\n", encoding="utf-8"
     )
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "config", "user.email", "test@example.com")
-    _git(tmp_path, "config", "user.name", "Test")
-    _git(tmp_path, "add", ".")
+    init_git(tmp_path)
+    git(tmp_path, "add", ".")
 
     gateway = LegacyToolGateway(
         specs=CORE_SPECS + LEGACY_SPECS,

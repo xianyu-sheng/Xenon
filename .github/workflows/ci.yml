@@ -98,9 +98,9 @@ jobs:
           python -m xenon metrics docs/evidence/eval-kernel-runner/ledger.jsonl
           python -m xenon replay docs/evidence/child-runtime/ledger.jsonl | head -20
 
-      - name: Deterministic CLI end-to-end + merged coverage
+      - name: Offline end-to-end tests + merged coverage
         run: |
-          python -m pytest tests/e2e -m e2e \
+          python -m pytest tests -m "e2e and not live" \
             -q --tb=short --timeout=60 \
             --cov=xenon --cov-append --cov-report=xml
 
@@ -231,6 +231,16 @@ jobs:
           assert expected in names, f"{expected} missing from {wheel}"
           print(f"ok: {expected} is in {wheel}")
           PY
+
+      - name: Exercise installed CLI and MCP against real Git and pytest
+        run: |
+          cd "$RUNNER_TEMP"
+          unset PYTHONPATH
+          python -m venv wheel-env
+          bin="$RUNNER_TEMP/wheel-env/bin"
+          "$bin/python" -m pip install "$GITHUB_WORKSPACE"/dist/*.whl pytest
+          "$bin/xenon" --version
+          "$bin/python" -I "$GITHUB_WORKSPACE/docs/evidence/finish-runtime/run.py" --check-mcp
 
   platform-smoke:
     name: Platform smoke (${{ matrix.os }})

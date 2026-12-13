@@ -32,6 +32,20 @@
 trace_sha256 按顺序摘要事件类型、scope、kind、decision、status、to、工具名和工具状态。
 它忽略时间、临时路径、提交 ID 等运行间变化的字段，不代表两份原始账本逐字相同。
 
+## 安装包与 MCP 联合检查
+
+CI 的 package 作业在源码目录外创建独立环境，安装本次构建的 wheel 和 pytest。
+两种固定计划分别使用临时 Git 仓库。脚本独立复测、检查提交和回放，再通过同一安装包的
+MCP 客户端启动只读 stdio 服务。`xenon_evidence` 和 `xenon_blocking_reason`
+读回刚生成的账本，核对哈希、事件数、交付与证据状态、测试结果、工具调用次数和未解决缺口。
+成功任务必须提交一次，失败任务必须保留缺口且不能提交。检查不要求固定的账本总行数。
+
+在下方复现命令创建的新版环境中可单独运行这一步。
+
+```bash
+(cd "$lab" && "$lab/current-env/bin/python" -I "$src/docs/evidence/finish-runtime/run.py" --check-mcp)
+```
+
 ## 复现
 
 在 Linux 的仓库根目录运行。需要 Python 3.12、Git 和 uv。下列命令将基线源码从 Git 导出，

@@ -750,11 +750,15 @@ class LegacyToolGateway:
         params = call.params
         effects: list[Any] = []
         changed_paths = _as_list(meta.get("changed_paths"))
-        targets = _targets(params)
         write_tool = call.spec_name in _WRITE_TOOLS
-        if changed_paths or (write_tool and targets):
-            paths = tuple(changed_paths or targets)
+        # A failed request names intended targets, not observed writes.
+        # Keep explicitly reported changes even on partial failure.
+        paths = tuple(changed_paths)
+        if not paths and write_tool and result.success:
+            paths = tuple(_targets(params))
+        if paths:
             changed = bool(meta.get("changed", True))
+
             def _absent(path: str) -> bool:
                 if path in before:
                     return before[path] is False
@@ -768,7 +772,7 @@ class LegacyToolGateway:
                 for path in _as_list(meta.get("created_paths"))
                 if _absent(path)
             ]
-            if write_tool and not created:
+            if result.success and changed and write_tool and not created:
                 created = [path for path in paths if _absent(path)]
             hashes = {}
             for path in paths:

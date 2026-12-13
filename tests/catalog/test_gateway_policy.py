@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
+from tests.catalog.fakes import FakeExecutor, Services
 from xenon.catalog.gateway import LegacyToolGateway
 from xenon.kernel.contracts import (
     Capability,
@@ -16,31 +15,6 @@ from xenon.kernel.contracts import (
     ToolSpec,
 )
 from xenon.kernel.policies import PermissionPolicy
-from xenon.nodes.tool_executor import ToolExecuteResult
-
-
-class FakeExecutor:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def execute(
-        self, tool: str, params: dict[str, Any], context: Any, tracker: Any
-    ) -> ToolExecuteResult:
-        self.calls += 1
-        return ToolExecuteResult(
-            tool_name=tool,
-            success=True,
-            observation="ok",
-            raw={"success": True, "content": "hello"},
-        )
-
-
-@dataclass
-class Services:
-    workspace: str
-    task_id: str = "t1"
-    current_step_id: str | None = None
-
 
 READ = ToolSpec(
     name="read",
@@ -83,7 +57,7 @@ BASH = ToolSpec(
 
 
 def _gateway(tmp_path: Path, specs: tuple[ToolSpec, ...]) -> tuple[LegacyToolGateway, FakeExecutor]:
-    executor = FakeExecutor()
+    executor = FakeExecutor({"success": True, "content": "hello"})
     gateway = LegacyToolGateway(
         executor=executor,
         specs=specs,

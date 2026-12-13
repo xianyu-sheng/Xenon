@@ -5,31 +5,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import pytest
-
-from tests.platform_utils import require_git
+from tests.platform_utils import git as _git
+from tests.platform_utils import init_git as _repo
 from xenon.catalog.finalizer import GitFinalizer
-
-
-@pytest.fixture(autouse=True)
-def _require_git():
-    require_git()
-
-
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
-def _repo(tmp_path: Path) -> None:
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "config", "user.email", "t@example.com")
-    _git(tmp_path, "config", "user.name", "T")
 
 
 def _head(root: Path) -> str:

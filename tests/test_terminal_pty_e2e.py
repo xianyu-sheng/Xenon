@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import re
 import select
-import shutil
 import struct
 from pathlib import Path
 
@@ -18,8 +17,6 @@ import subprocess  # noqa: E402
 import sys  # noqa: E402
 import termios  # noqa: E402
 import time  # noqa: E402
-
-import pytest  # noqa: E402
 
 pytestmark = pytest.mark.e2e
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -51,9 +48,8 @@ class _PtyProcess:
         )
         self.master = master
         self.output = bytearray()
-        python = shutil.which("python3") or sys.executable
         self.process = subprocess.Popen(
-            [python, "-c", script],
+            [sys.executable, "-c", script],
             cwd=_REPO_ROOT,
             env=env,
             stdin=slave,
@@ -67,10 +63,11 @@ class _PtyProcess:
     def send(self, data: bytes) -> None:
         os.write(self.master, data)
 
-    def wait_for(self, needle: str, timeout: float = 5.0) -> str:
+    def wait_for(self, needle: str, timeout: float = 5.0, *, after: bytes = b"") -> str:
+        start = self.output.index(after) + len(after)
         target = needle.encode()
         deadline = time.monotonic() + timeout
-        while target not in self.output and time.monotonic() < deadline:
+        while self.output.find(target, start) < 0 and time.monotonic() < deadline:
             readable, _, _ = select.select([self.master], [], [], 0.05)
             if readable:
                 try:
@@ -81,7 +78,7 @@ class _PtyProcess:
             elif self.process.poll() is not None:
                 break
         rendered = self.output.decode("utf-8", errors="replace")
-        assert needle in rendered, (
+        assert self.output.find(target, start) >= 0, (
             f"PTY output did not contain {needle!r}; "
             f"exit={self.process.poll()}, tail={rendered[-1200:]!r}"
         )
@@ -162,7 +159,7 @@ def test_permission_prompt_shows_keys_and_accepts_real_tty_input(
     prompt = _plain_terminal_text(child.wait_for("选择"))
     assert "命令: find /tmp -type f" in prompt
     assert "模型请求执行 command" in prompt
-    assert "[y/n/a/q]" in prompt
+    assert "[y/t/a/n/q]" in prompt
     child.send(answer)
     output = child.finish()
 
@@ -180,7 +177,6 @@ def test_ctrl_o_long_output_redraws_prompt_and_ctrl_c_remains_responsive(
         "repl._captured_log = '\\n'.join(\n"
         "    f'PTY-LOG-{i:03d} ' + '星' * 100 for i in range(120)\n"
         ")\n"
-        "print('PTY-READY', flush=True)\n"
         "try:\n"
         "    first = repl._read_input()\n"
         "    print(f'FIRST={first}', flush=True)\n"
@@ -190,8 +186,8 @@ def test_ctrl_o_long_output_redraws_prompt_and_ctrl_c_remains_responsive(
         "    print('CTRL-C-INTERRUPTED', flush=True)\n"
     )
 
-    child.wait_for("PTY-READY")
-    child.send(b"\x0f")  # Ctrl+O while prompt_toolkit owns the PTY.
+    child.wait_for("You")
+    child.send(b"\x0f")  # Send only after the PTY has switched to raw mode.
     expanded = child.wait_for("思考过程已展开", timeout=8)
     assert "PTY-MODE-SENTINEL" in expanded
     assert "思考过程已展开" in expanded
@@ -199,7 +195,7 @@ def test_ctrl_o_long_output_redraws_prompt_and_ctrl_c_remains_responsive(
     child.send(b"done\n")
     child.wait_for("FIRST=done")
     child.wait_for("SECOND-PROMPT-READY")
-    time.sleep(0.2)
+    child.wait_for("You", after=b"SECOND-PROMPT-READY")
     child.send(b"\x03")  # Ctrl+C on the next real prompt.
     output = child.finish()
 
@@ -237,7 +233,7 @@ def test_ctrl_o_opens_the_execution_details(pty_child):
     [b"\x1b[13;2u", b"\x1b[27;2;13~", b"\x1b\r"],
     ids=["kitty-shift-enter", "xterm-shift-enter", "alt-enter"],
 )
-def test_prompt_toolkit_modified_enter_inserts_newline_and_enter_submits(
+def test_unix_modified_enter_inserts_newline_and_enter_submits(
     pty_child,
     newline_key,
 ):
@@ -247,7 +243,7 @@ def test_prompt_toolkit_modified_enter_inserts_newline_and_enter_submits(
         "print(f'RESULT={value!r}', flush=True)\n"
     )
 
-    child.wait_for("❯")
+    child.wait_for("You")
     child.send(b"first" + newline_key + b"second\r")
     output = child.finish()
 
@@ -255,7 +251,7 @@ def test_prompt_toolkit_modified_enter_inserts_newline_and_enter_submits(
     assert "Traceback" not in output
 
 
-def test_prompt_toolkit_long_paste_is_folded_but_returns_full_text(pty_child):
+def test_unix_long_paste_is_folded_but_returns_full_text(pty_child):
     child = pty_child(
         "import hashlib\n"
         "from xenon.repl.repl import REPL\n"
@@ -267,7 +263,7 @@ def test_prompt_toolkit_long_paste_is_folded_but_returns_full_text(pty_child):
     expected = "BEGIN\n" + "x" * 1200 + "\nEND"
     expected_digest = __import__("hashlib").sha256(expected.encode()).hexdigest()
 
-    child.wait_for("❯")
+    child.wait_for("You")
     child.send(b"\x1b[200~" + payload + b"\x1b[201~")
     visible = child.wait_for("[Pasted #1 +1,210 chars]")
     assert "BEGIN" not in _plain_terminal_text(visible)
@@ -278,7 +274,7 @@ def test_prompt_toolkit_long_paste_is_folded_but_returns_full_text(pty_child):
     assert "Traceback" not in output
 
 
-def test_unix_fallback_long_paste_and_xterm_shift_enter(pty_child):
+def test_unix_multibyte_long_paste_and_xterm_shift_enter(pty_child):
     child = pty_child(
         "import hashlib, os\n"
         "from xenon.repl.repl import REPL\n"
@@ -287,7 +283,7 @@ def test_unix_fallback_long_paste_and_xterm_shift_enter(pty_child):
         "print(f'RESULT={value.count(chr(10))}:{len(value)}:{digest}', flush=True)\n"
     )
     # Multibyte input exercises the fd-level incremental decoder as well as
-    # the fallback paste compactor.
+    # the paste compactor.
     pasted = "中" * 1100
     expected = f"first\n{pasted}tail\nlast"
     expected_digest = __import__("hashlib").sha256(expected.encode()).hexdigest()

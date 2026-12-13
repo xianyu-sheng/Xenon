@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import subprocess
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pytest
 
+from tests.kernel.fakes import ScriptedStrategy
+from tests.platform_utils import git, init_git
 from xenon.catalog.catalog import ToolCatalog
 from xenon.catalog.finalizer import GitFinalizer
 from xenon.catalog.gateway import LegacyToolGateway
@@ -28,44 +27,11 @@ from xenon.ledger.events import EventKind
 from xenon.ledger.store import Ledger
 
 
-@dataclass
-class Services:
-    workspace: str
-    task_id: str = "t1"
-    current_step_id: str | None = None
-
-    @property
-    def is_cancelled(self) -> bool:
-        return False
-
-
-class Script:
-    def __init__(self, actions: list[Any]) -> None:
-        self._actions = list(actions)
-
-    def propose(self, view: Any) -> Any:
-        if not self._actions:
-            return Finish("unexpected extra step")
-        return self._actions.pop(0)
-
-
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
 @pytest.mark.e2e
 def test_real_calc_task_is_delivered_with_facts(tmp_path: Path) -> None:
     (tmp_path / "calc").mkdir()
     (tmp_path / "tests").mkdir()
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "config", "user.email", "test@example.com")
-    _git(tmp_path, "config", "user.name", "Test")
+    init_git(tmp_path)
 
     ledger = Ledger.in_memory("t1")
     runtime = LoopRuntime(
@@ -85,7 +51,7 @@ def test_real_calc_task_is_delivered_with_facts(tmp_path: Path) -> None:
         workspace=str(tmp_path),
         budget=Budget(max_steps=10),
     )
-    script = Script(
+    script = ScriptedStrategy(
         [
             CallTool(
                 ToolIntent(
@@ -145,9 +111,7 @@ def test_real_calc_task_is_delivered_with_facts(tmp_path: Path) -> None:
 def test_true_finalizer_creates_the_verified_commit(tmp_path: Path) -> None:
     (tmp_path / "calc").mkdir()
     (tmp_path / "tests").mkdir()
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "config", "user.email", "test@example.com")
-    _git(tmp_path, "config", "user.name", "Test")
+    init_git(tmp_path)
 
     ledger = Ledger.in_memory("t1")
     policy = PermissionPolicy(workspace=str(tmp_path))
@@ -180,7 +144,7 @@ def test_true_finalizer_creates_the_verified_commit(tmp_path: Path) -> None:
             "    assert add(1, 2) == 3",
         ]
     ) + chr(10)
-    script = Script(
+    script = ScriptedStrategy(
         [
             CallTool(
                 ToolIntent(
@@ -210,5 +174,5 @@ def test_true_finalizer_creates_the_verified_commit(tmp_path: Path) -> None:
 
     assert result.accepted is True
     assert result.finalize_sha
-    assert _git(tmp_path, "status", "--porcelain").stdout.strip() == ""
-    assert "xenon:" in _git(tmp_path, "log", "-1", "--pretty=%s").stdout
+    assert git(tmp_path, "status", "--porcelain").stdout.strip() == ""
+    assert "xenon:" in git(tmp_path, "log", "-1", "--pretty=%s").stdout

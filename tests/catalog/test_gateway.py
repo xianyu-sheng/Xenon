@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 from typing import Any
 
+from tests.catalog.fakes import FakeExecutor, Services
 from xenon.catalog.gateway import LegacyToolGateway
 from xenon.catalog.specs import CORE_SPECS, LEGACY_SPECS
 from xenon.kernel.contracts import (
@@ -18,36 +19,11 @@ from xenon.kernel.contracts import (
     ToolCall,
     VcsCommit,
 )
-from xenon.nodes.tool_executor import ToolExecuteResult
+from xenon.nodes.tool_executor import ToolExecutor
 
 
-class FakeExecutor:
-    def __init__(self, raw: dict[str, Any], *, error: str | None = None) -> None:
-        self.raw = raw
-        self.error = error
-
-    def execute(
-        self,
-        tool: str,
-        params: dict[str, Any],
-        context: Any,
-        tracker: Any,
-    ) -> ToolExecuteResult:
-        if self.error:
-            raise RuntimeError(self.error)
-        return ToolExecuteResult(
-            tool_name=tool,
-            success=bool(self.raw.get("success", True)),
-            observation="ok",
-            raw=self.raw,
-        )
-
-
-@dataclass
-class Services:
-    workspace: str
-    task_id: str = "t1"
-    current_step_id: str | None = "s1"
+def _local(tmp_path: Path) -> LegacyToolGateway:
+    return LegacyToolGateway(specs=CORE_SPECS + LEGACY_SPECS, workspace=tmp_path)
 
 
 def _gateway(
@@ -63,7 +39,8 @@ def _gateway(
 def test_the_gateway_honours_a_runtime_minted_call_id(tmp_path: Path) -> None:
     """The receipt must carry the id ``tool_started`` already recorded."""
 
-    gateway = _gateway(tmp_path, {"success": True})
+    (tmp_path / "x.txt").write_text("x")
+    gateway = _local(tmp_path)
     call = ToolCall(
         spec_name="read",
         params={"file_path": str(tmp_path / "x.txt")},
@@ -72,6 +49,7 @@ def test_the_gateway_honours_a_runtime_minted_call_id(tmp_path: Path) -> None:
 
     receipt = gateway.execute(call, Services(workspace=str(tmp_path)))
 
+    assert receipt.status is ReceiptStatus.OK
     assert receipt.call_id == "call-abc"
 
 
@@ -97,39 +75,93 @@ def test_apply_patch_becomes_fs_write_with_created_path(tmp_path: Path) -> None:
     assert EffectKind.FS_WRITE in receipt.observed_effects
 
 
-def test_apply_patch_created_path_accepts_absolute_changed_path(
-    tmp_path: Path,
-) -> None:
-    target = str(tmp_path / "a.py")
-    gateway = _gateway(
-        tmp_path,
-        {"success": True, "changed": True, "changed_paths": [target]},
+def test_local_write_records_creation_then_noop(tmp_path: Path) -> None:
+    gateway = _local(tmp_path)
+    services = Services(str(tmp_path))
+    target = tmp_path / "a.py"
+    call = ToolCall(
+        spec_name="apply_patch", params={"files": [{"path": "a.py", "content": "x"}]}
     )
-    receipt = gateway.execute(
+    first = gateway.execute(call, services)
+    assert first.status is ReceiptStatus.OK
+    assert target.read_bytes() == b"x"
+    (write,) = first.effects
+    assert isinstance(write, FsWrite) and write.changed
+    assert write.created_paths == (str(target),)
+    assert write.hashes[str(target)] == hashlib.sha256(b"x").hexdigest()
+
+    second = gateway.execute(call, services)
+    assert second.status is ReceiptStatus.OK
+    (noop,) = second.effects
+    assert isinstance(noop, FsWrite) and not noop.changed and not noop.created_paths
+
+
+def test_missing_content_cancels_the_batch_but_empty_string_is_a_write(tmp_path: Path):
+    gateway = _local(tmp_path)
+    services = Services(str(tmp_path))
+    target = tmp_path / "existing.py"
+    target.write_text("original")
+    files = [{"path": "new.py", "content": "x"}, {"path": target.name}]
+    rejected = gateway.execute(
+        ToolCall(spec_name="apply_patch", params={"files": files}), services
+    )
+    assert rejected.status is ReceiptStatus.FAILED
+    assert target.read_text() == "original" and not (tmp_path / "new.py").exists()
+    assert EffectKind.FS_WRITE not in rejected.observed_effects
+
+    cleared = gateway.execute(
         ToolCall(
             spec_name="apply_patch",
-            params={"files": [{"path": "a.py", "content": "x"}]},
+            params={"files": [{"path": target.name, "content": ""}]},
         ),
-        Services(workspace=str(tmp_path)),
+        services,
     )
-
-    write = receipt.effects[0]
-    assert isinstance(write, FsWrite)
-    assert write.created_paths == (target,)
+    assert cleared.status is ReceiptStatus.OK and target.read_bytes() == b""
+    assert EffectKind.FS_WRITE in cleared.observed_effects
 
 
-def test_noop_write_stays_a_noop_fact(tmp_path: Path) -> None:
-    gateway = _gateway(
-        tmp_path,
-        {"success": True, "changed": False, "changed_paths": ["a.py"]},
+def test_batch_edit_requires_an_explicit_replacement(tmp_path: Path):
+    gateway = _local(tmp_path)
+    services = Services(str(tmp_path))
+    target = tmp_path / "a.py"
+    target.write_text("keep me")
+    edit = {"file_path": target.name, "old_text": " me"}
+    rejected = gateway.execute(
+        ToolCall(spec_name="apply_patch", params={"edits": [edit]}), services
     )
+    assert rejected.status is ReceiptStatus.FAILED and target.read_text() == "keep me"
+    assert EffectKind.FS_WRITE not in rejected.observed_effects
+
+    deleted = gateway.execute(
+        ToolCall(spec_name="apply_patch", params={"edits": [dict(edit, new_text="")]}),
+        services,
+    )
+    assert deleted.status is ReceiptStatus.OK and target.read_text() == "keep"
+
+
+def test_failed_edit_cannot_create_a_file_fact(tmp_path: Path):
+    edit = {"file_path": "missing.py", "old_text": "x", "new_text": "y"}
+    receipt = _local(tmp_path).execute(
+        ToolCall(spec_name="apply_patch", params={"edits": [edit]}),
+        Services(str(tmp_path)),
+    )
+    assert receipt.status is ReceiptStatus.FAILED
+    assert not (tmp_path / "missing.py").exists()
+    assert EffectKind.FS_WRITE in receipt.declared_effects
+    assert EffectKind.FS_WRITE not in receipt.observed_effects
+
+
+def test_partial_failure_preserves_only_explicit_changes(tmp_path: Path):
+    gateway = _gateway(tmp_path, {"success": False, "changed_paths": ["a.py"]})
+    files = [{"path": name, "content": "x"} for name in ("a.py", "b.py")]
     receipt = gateway.execute(
-        ToolCall(spec_name="apply_patch", params={"file_path": "a.py"}),
-        Services(workspace=str(tmp_path)),
+        ToolCall(spec_name="apply_patch", params={"files": files}),
+        Services(str(tmp_path)),
     )
-    write = receipt.effects[0]
-    assert isinstance(write, FsWrite)
-    assert write.changed is False
+    assert receipt.status is ReceiptStatus.FAILED
+    (write,) = receipt.effects
+    assert isinstance(write, FsWrite) and write.paths == ("a.py",)
+    assert not write.created_paths
 
 
 def test_bash_pytest_becomes_test_run_with_real_target(tmp_path: Path) -> None:
@@ -192,15 +224,16 @@ def test_git_status_is_not_a_commit(tmp_path: Path) -> None:
 
 
 def test_read_becomes_read_fact_with_content_hash(tmp_path: Path) -> None:
-    gateway = _gateway(tmp_path, {"success": True, "content": "hello"})
+    (tmp_path / "a.py").write_text("hello")
+    gateway = _local(tmp_path)
     receipt = gateway.execute(
         ToolCall(spec_name="read", params={"file_path": "a.py"}),
         Services(workspace=str(tmp_path)),
     )
     reads = [item for item in receipt.effects if isinstance(item, ReadFact)]
     assert len(reads) == 1
-    assert reads[0].path == "a.py"
-    assert reads[0].content_hash
+    assert Path(reads[0].path) == tmp_path / "a.py"
+    assert reads[0].content_hash == hashlib.sha256(b"hello").hexdigest()
     assert reads[0].content == "hello"
 
 
@@ -239,23 +272,11 @@ def test_legacy_run_tests_receipt_uses_structured_target(tmp_path: Path) -> None
 def test_injected_runtime_wins_over_the_host_default(tmp_path: Path) -> None:
     """An eval sandbox must be able to say *where* tools run."""
 
-    from xenon.catalog.gateway import LegacyToolGateway
-
-    class RecordingExecutor:
-        def __init__(self) -> None:
-            self.runtime = None
-
-        def set_runtime(self, runtime) -> None:
-            self.runtime = runtime
-
-        def execute(self, name, params, context):  # pragma: no cover - unused
-            raise AssertionError("not executed")
-
-    executor = RecordingExecutor()
+    executor = ToolExecutor()
     injected = object()
 
     LegacyToolGateway(
-        executor=executor,  # type: ignore[arg-type]
+        executor=executor,
         workspace=tmp_path,
         runtime=injected,
     )
@@ -264,18 +285,8 @@ def test_injected_runtime_wins_over_the_host_default(tmp_path: Path) -> None:
 
 
 def test_gateway_without_injection_binds_a_host_runtime(tmp_path: Path) -> None:
-    from xenon.catalog.gateway import LegacyToolGateway
-
-    class RecordingExecutor:
-        def __init__(self) -> None:
-            self.runtime = None
-
-        def set_runtime(self, runtime) -> None:
-            self.runtime = runtime
-
-    executor = RecordingExecutor()
-
-    LegacyToolGateway(executor=executor, workspace=tmp_path)  # type: ignore[arg-type]
+    executor = ToolExecutor()
+    LegacyToolGateway(executor=executor, workspace=tmp_path)
 
     assert executor.runtime is not None
     assert getattr(executor.runtime, "workspace_root", None) == tmp_path.resolve()
@@ -328,15 +339,8 @@ def test_search_results_become_a_typed_fact(tmp_path: Path) -> None:
 def test_search_fact_survives_the_ledger_payload(tmp_path: Path) -> None:
     from xenon.ledger.events import effect_from_payload, effect_to_payload
 
-    gateway = _gateway(
-        tmp_path,
-        {
-            "success": True,
-            "matches": [{"file": "a.json", "line": 1, "content": "hit"}],
-            "match_count": 1,
-            "files_scanned": 3,
-        },
-    )
+    (tmp_path / "a.json").write_text("hit")
+    gateway = _local(tmp_path)
     receipt = gateway.execute(
         ToolCall(spec_name="search", params={"pattern": "hit"}),
         Services(workspace=str(tmp_path)),
@@ -345,22 +349,16 @@ def test_search_fact_survives_the_ledger_payload(tmp_path: Path) -> None:
 
     restored = effect_from_payload(effect_to_payload(fact))
 
+    assert fact.count == 1 and fact.matches[0]["content"] == "hit"
     assert restored == fact
 
 
 def test_search_without_a_pattern_is_a_listing_fact(tmp_path: Path) -> None:
     """``search`` degrades to a directory listing; the count still matters."""
 
-    gateway = _gateway(
-        tmp_path,
-        {
-            "success": True,
-            "action_type": "list_files",
-            "path": str(tmp_path),
-            "files": ["a.py", "b.py"],
-            "count": 2,
-        },
-    )
+    for name in ("a.py", "b.py"):
+        (tmp_path / name).touch()
+    gateway = _local(tmp_path)
     receipt = gateway.execute(
         ToolCall(spec_name="search", params={"path": "."}),
         Services(workspace=str(tmp_path)),
@@ -368,20 +366,16 @@ def test_search_without_a_pattern_is_a_listing_fact(tmp_path: Path) -> None:
 
     fact = next(item for item in receipt.effects if isinstance(item, SearchFact))
     assert fact.count == 2
-    assert [hit["file"] for hit in fact.matches] == ["a.py", "b.py"]
+    assert [Path(hit["file"]) for hit in fact.matches] == [
+        tmp_path / "a.py",
+        tmp_path / "b.py",
+    ]
     assert "listing" in fact.note
 
 
 def test_a_search_that_found_nothing_still_receipts_a_zero(tmp_path: Path) -> None:
-    gateway = _gateway(
-        tmp_path,
-        {
-            "success": True,
-            "matches": [],
-            "match_count": 0,
-            "files_scanned": 4,
-        },
-    )
+    (tmp_path / "a.py").write_text("hello")
+    gateway = _local(tmp_path)
     receipt = gateway.execute(
         ToolCall(spec_name="search", params={"pattern": "nope"}),
         Services(workspace=str(tmp_path)),

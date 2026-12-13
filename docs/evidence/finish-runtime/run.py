@@ -8,10 +8,65 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 from xenon.kernel import runtime
 from xenon.ledger.store import Ledger
+
+
+def check_mcp(path, result, integrity, calls, broken):
+    """Read the actual CLI ledger through the installed stdio server."""
+    from xenon.mcp.client import MCPClient
+
+    def read(tool):
+        response = client.call_tool(tool, {"ledger": str(path)})
+        assert not response.get("isError"), response
+        return json.loads(response["content"][0]["text"])
+
+    args = [
+        "-I",
+        "-m",
+        "xenon",
+        "mcp-serve",
+        "--permission",
+        "read-only",
+        "--workspace",
+        str(path.parent.parent),
+        "--ledger-dir",
+        str(path.parent),
+    ]
+    with closing(MCPClient.from_command(sys.executable, args)) as client:
+        report = read("xenon_evidence")
+        diagnosis = read("xenon_blocking_reason")
+
+    assert report["task"]["id"] == result["task_id"]
+    assert report["integrity"]["valid"]
+    assert report["integrity"]["last_hash"] == integrity.last_hash
+    assert report["scope"]["events"] == integrity.events == diagnosis["events"]
+    status = report["status"]
+    assert status["accepted"] == result["accepted"]
+    assert status["delivered"] == diagnosis["delivered"] is True
+    assert status["phase"] == result["phase"] == diagnosis["final_phase"]
+    assert (
+        status["evidence_status"]
+        == result["evidence_status"]
+        == diagnosis["evidence_status"]
+    )
+    assert status["commit"] == (result["finalize_sha"] or "")
+    assert bool(diagnosis["open_debt"]) == broken
+    expected = {"apply_patch": 1, "test": 1}
+    if not broken:
+        expected["finalizer"] = 1
+    assert report["tools"]["by_tool"] == dict(calls) == expected
+    (test,) = report["tools"]["tests"]
+    assert test["target"] == "tests/test_add.py"
+    assert (test["passed"], test["failed"], test["exit_code"]) == (
+        int(not broken),
+        int(broken),
+        int(broken),
+    )
+    print("CLI and MCP agree", status["evidence_status"], dict(calls), file=sys.stderr)
 
 
 def exercise(root, broken):
@@ -77,7 +132,8 @@ def exercise(root, broken):
         assert not run("git", "status", "--porcelain")
     path = root / "ledger" / "finish.jsonl"
     ledger = Ledger(path, "finish")
-    assert ledger.verify().valid
+    integrity = ledger.verify()
+    assert integrity.valid, integrity.reason
     assert json.loads(run(*cli, "replay", path, "--json"))
     trace = []
     calls = Counter()
@@ -98,6 +154,8 @@ def exercise(root, broken):
                 receipt.get("status"),
             ]
         )
+    if "--check-mcp" in sys.argv:
+        check_mcp(path, result, integrity, calls, broken)
     digest = hashlib.sha256(json.dumps(trace, sort_keys=True).encode()).hexdigest()
     if flags:
         counts = {

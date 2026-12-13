@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -41,3 +42,17 @@ def assert_posix_mode(path: Path, expected: int) -> None:
     if os.name == "nt":
         return
     assert stat.S_IMODE(path.stat().st_mode) == expected
+
+
+def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=root, check=True, capture_output=True, text=True
+    )
+
+
+def init_git(root: Path) -> None:
+    """Initialize a test repository with a local identity and no commits."""
+    require_git()
+    git(root, "init", "-q")
+    git(root, "config", "user.email", "test@example.invalid")
+    git(root, "config", "user.name", "Test")

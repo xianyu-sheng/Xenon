@@ -365,7 +365,7 @@ class FileMutationToolsMixin:
                 error = "文件描述必须是对象"
             else:
                 path_str = file_spec.get("path") or file_spec.get("file_path", "")
-                content = file_spec.get("content", "")
+                content = file_spec.get("content")
                 if not path_str:
                     error = "缺少 path"
                 elif not isinstance(content, str):
@@ -486,7 +486,7 @@ class FileMutationToolsMixin:
             else:
                 file_path = edit_spec.get("file_path", "")
                 old_text = edit_spec.get("old_text", "")
-                new_text = edit_spec.get("new_text", "")
+                new_text = edit_spec.get("new_text")
                 if not file_path or not old_text:
                     error = "缺少 file_path 或 old_text"
                 elif not isinstance(old_text, str) or not isinstance(new_text, str):
