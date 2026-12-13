@@ -268,7 +268,8 @@ def test_a_default_child_runs_in_its_own_process(tmp_path: Path, monkeypatch) ->
     assert outcome.accepted is True and outcome.tool_calls == 2
 
 
-def _blocking_base_url() -> tuple[str, object]:
+@pytest.fixture
+def blocking_model(loopback_only):
     """A local socket that accepts the request and never answers.
 
     A timeout test must not depend on the child being slow: on a fast machine
@@ -279,36 +280,33 @@ def _blocking_base_url() -> tuple[str, object]:
 
     import socket
 
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("127.0.0.1", 0))
-    server.listen(4)
-    port = server.getsockname()[1]
-    return f"http://127.0.0.1:{port}/v1", server
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(4)
+        port = server.getsockname()[1]
+        yield ModelConfig(
+            model_id="deepseek/test", base_url=f"http://127.0.0.1:{port}/v1", api_key="sk-test"
+        )
 
 
-def test_a_timeout_kills_the_process_group(tmp_path: Path) -> None:
+def test_a_timeout_kills_the_process_group(
+    tmp_path: Path, blocking_model: ModelConfig
+) -> None:
     """The child is killed, not abandoned: nothing survives to write later."""
 
     import time
 
-    base_url, server = _blocking_base_url()
-    try:
-        ws = _worktree(tmp_path)
-        started = time.time()
-        outcome = run_child_task(
-            objective="read calc.py and report its function",
-            workspace=ws,
-            model=ModelConfig(
-                model_id="deepseek/test", base_url=base_url, api_key="sk-test"
-            ),
-            profile="react",
-            ledger_dir=tmp_path / "children",
-            timeout=3.0,
-        )
-        elapsed = time.time() - started
-    finally:
-        server.close()
+    ws = _worktree(tmp_path)
+    started = time.time()
+    outcome = run_child_task(
+        objective="read calc.py and report its function",
+        workspace=ws,
+        model=blocking_model,
+        profile="react",
+        ledger_dir=tmp_path / "children",
+        timeout=3.0,
+    )
+    elapsed = time.time() - started
 
     assert outcome.killed is True, f"child was not killed: {outcome.error!r}"
     assert outcome.phase == "killed"
@@ -331,27 +329,23 @@ def test_an_unknown_profile_is_rejected_before_spawning(tmp_path: Path) -> None:
         )
 
 
-def test_a_killed_child_leaves_no_process_behind(tmp_path: Path) -> None:
+def test_a_killed_child_leaves_no_process_behind(
+    tmp_path: Path, blocking_model: ModelConfig
+) -> None:
     """`ps` shows nothing: the pid is gone once the call returns."""
 
     import os
     import subprocess
     import sys
 
-    base_url, server = _blocking_base_url()
-    try:
-        outcome = run_child_task(
-            objective="read calc.py",
-            workspace=_worktree(tmp_path),
-            model=ModelConfig(
-                model_id="deepseek/test", base_url=base_url, api_key="sk-test"
-            ),
-            profile="react",
-            ledger_dir=tmp_path / "children",
-            timeout=3.0,
-        )
-    finally:
-        server.close()
+    outcome = run_child_task(
+        objective="read calc.py",
+        workspace=_worktree(tmp_path),
+        model=blocking_model,
+        profile="react",
+        ledger_dir=tmp_path / "children",
+        timeout=3.0,
+    )
 
     assert outcome.killed is True, f"child was not killed: {outcome.error!r}"
     pid = outcome.pid
@@ -839,7 +833,9 @@ def test_a_successful_child_leaves_started_then_finished(tmp_path: Path) -> None
     assert "child_interrupted" not in kinds
 
 
-def test_a_failed_child_opens_a_debt_in_the_parent(tmp_path: Path) -> None:
+def test_a_failed_child_opens_a_debt_in_the_parent(
+    tmp_path: Path, blocking_model: ModelConfig
+) -> None:
     """A real timeout is one of the two interruption causes.
 
     The in-process path cannot kill, so it reports ``error``; only a real
@@ -848,24 +844,18 @@ def test_a_failed_child_opens_a_debt_in_the_parent(tmp_path: Path) -> None:
     about which test seam happened to run.
     """
 
-    base_url, server = _blocking_base_url()
-    try:
-        ledger_dir = tmp_path / "children"
-        parent = _parent_ledger(ledger_dir, "parent-fail", tmp_path)
+    ledger_dir = tmp_path / "children"
+    parent = _parent_ledger(ledger_dir, "parent-fail", tmp_path)
 
-        outcome = run_child_task(
-            objective="read calc.py and report its function",
-            workspace=_worktree(tmp_path),
-            model=ModelConfig(
-                model_id="deepseek/test", base_url=base_url, api_key="sk-test"
-            ),
-            profile="react",
-            parent_task_id="parent-fail",
-            ledger_dir=ledger_dir,
-            timeout=3.0,
-        )
-    finally:
-        server.close()
+    outcome = run_child_task(
+        objective="read calc.py and report its function",
+        workspace=_worktree(tmp_path),
+        model=blocking_model,
+        profile="react",
+        parent_task_id="parent-fail",
+        ledger_dir=ledger_dir,
+        timeout=3.0,
+    )
 
     assert not outcome.delivered
     assert outcome.killed is True

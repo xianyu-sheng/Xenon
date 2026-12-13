@@ -203,3 +203,46 @@ class TestNoOpEditDetection:
         result = tool._edit_file(AgentContext())
         assert result["success"] is True
         assert target.read_text(encoding="utf-8") == "value = 2\n"
+
+
+def test_failed_unlink_records_surviving_creation(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    target = tmp_path / "new"
+    unlink = Path.unlink
+
+    def keep_target(path, **kwargs):
+        if path == target:
+            raise PermissionError("busy")
+        return unlink(path, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", keep_target)
+    monkeypatch.setattr(ToolNode, "_verify_write", lambda *_: "bad")
+    result = ToolNode(
+        "write", action_type="write_file", file_path=str(target), content="new"
+    ).execute(AgentContext())
+    assert target.read_text() == "new"
+    assert not result["success"] and not result["rolled_back"]
+    assert result["changed_paths"] == result["created_paths"] == [str(target)]
+
+
+def test_restore_error_does_not_prove_a_change(tmp_path, monkeypatch):
+    from xenon.nodes.tool_families import file_mutation
+
+    target = tmp_path / "same"
+    target.write_text("old")
+    node = ToolNode("write", action_type="write_file")
+    snapshots = {target: node._snapshot_path(target)}
+
+    def fail(*args, **kwargs):
+        raise OSError("disk error")
+
+    monkeypatch.setattr(file_mutation, "atomic_write_bytes", fail)
+    result = node._rollback_paths([target], snapshots)
+    assert not result["rolled_back"] and result["changed"] is False
+    assert not result["changed_paths"]
+
+    monkeypatch.setattr(ToolNode, "_snapshot_path", fail)
+    result = node._rollback_paths([target], snapshots)
+    assert result["unverified_paths"] == [str(target)]
+    assert not result["changed_paths"] and "changed" not in result

@@ -132,16 +132,19 @@ class FileMutationToolsMixin:
             raise IsADirectoryError(f"目标不是普通文件: {path}")
         return path.read_bytes(), path.stat().st_mode & 0o7777
 
-    @staticmethod
     def _rollback_paths(
+        self,
         paths: list[Path],
         snapshots: dict[Path, tuple[bytes, int] | None],
-    ) -> list[str]:
-        """Restore written paths in reverse order and report rollback failures."""
+    ) -> dict[str, Any]:
+        """Restore in reverse order. Recheck failed restores against their snapshots."""
+        changed: list[str] = []
+        created: list[str] = []
+        unknown: list[str] = []
         errors: list[str] = []
         for path in reversed(paths):
+            snapshot = snapshots[path]
             try:
-                snapshot = snapshots[path]
                 if snapshot is None:
                     path.unlink(missing_ok=True)
                 else:
@@ -149,7 +152,50 @@ class FileMutationToolsMixin:
                     atomic_write_bytes(path, content, mode=mode)
             except Exception as exc:  # noqa: BLE001 - report every rollback error
                 errors.append(f"{path}: {exc}")
-        return errors
+                try:
+                    current = self._snapshot_path(path)
+                except OSError as read_error:
+                    unknown.append(str(path))
+                    errors.append(f"{path}: 回滚后复查失败: {read_error}")
+                    continue
+                if current != snapshot:
+                    changed.append(str(path))
+                    if snapshot is None:
+                        created.append(str(path))
+        report: dict[str, Any] = {
+            "rolled_back": not errors,
+            "rollback_errors": errors,
+            "changed_paths": changed,
+            "created_paths": created,
+        }
+        if unknown:
+            report["unverified_paths"] = unknown
+        if changed or not unknown:
+            report["changed"] = bool(changed)
+        return report
+
+    def _batch_failure(
+        self,
+        action: str,
+        error: Exception,
+        results: list[dict[str, Any]],
+        written: list[Path],
+        snapshots: dict[Path, tuple[bytes, int] | None],
+    ) -> dict[str, Any]:
+        report = self._rollback_paths(written, snapshots)
+        state = "已回滚" if report["rolled_back"] else "回滚发生错误"
+        for result in results:
+            result.update(success=False, error=f"事务执行失败，{state}")
+        label = "批量写入" if action == "batch_write" else "批量编辑"
+        return {
+            "action_type": action,
+            "total": len(results),
+            "success_count": 0,
+            "success": False,
+            "error": f"{label}失败: {error}，{state}",
+            "results": results,
+            **report,
+        }
 
     def _write_file(self, context: AgentContext) -> dict[str, Any]:
         """将内容写入文件。"""
@@ -197,15 +243,13 @@ class FileMutationToolsMixin:
         verify_error = self._verify_write(path, content, self.append)
         if verify_error:
             logger.error("[%s] 写入验证失败: %s", self.id, verify_error)
-            rollback_errors = self._rollback_paths([path], {path: snapshot})
             return {
                 "action_type": "write_file",
                 "file_path": str(path),
                 "bytes_written": 0,
                 "success": False,
                 "error": verify_error,
-                "rolled_back": not rollback_errors,
-                "rollback_errors": rollback_errors,
+                **self._rollback_paths([path], {path: snapshot}),
             }
 
         changed = snapshot is None or snapshot[0] != final_content.encode(self.encoding)
@@ -287,24 +331,20 @@ class FileMutationToolsMixin:
         try:
             actual = path.read_text(encoding=self.encoding)
             if actual != new_content:
-                rollback_errors = self._rollback_paths([path], {path: snapshot})
                 return {
                     "file": str(path),
                     "replacements": 0,
                     "success": False,
                     "error": "编辑验证失败: 文件内容与预期不一致",
-                    "rolled_back": not rollback_errors,
-                    "rollback_errors": rollback_errors,
+                    **self._rollback_paths([path], {path: snapshot}),
                 }
         except Exception as exc:  # noqa: BLE001 - rollback and report
-            rollback_errors = self._rollback_paths([path], {path: snapshot})
             return {
                 "file": str(path),
                 "replacements": 0,
                 "success": False,
                 "error": f"编辑后验证读取失败: {exc}",
-                "rolled_back": not rollback_errors,
-                "rollback_errors": rollback_errors,
+                **self._rollback_paths([path], {path: snapshot}),
             }
 
         result = {"file": str(path), "replacements": 1, "success": True}
@@ -433,20 +473,9 @@ class FileMutationToolsMixin:
                     "bytes": content_bytes,
                 }
         except Exception as exc:  # noqa: BLE001 - rollback and report
-            rollback_errors = self._rollback_paths(written_paths, snapshots)
-            for result in results:
-                result["success"] = False
-                result["error"] = "事务执行失败，已回滚"
-            return {
-                "action_type": "batch_write",
-                "total": len(self.files),
-                "success_count": 0,
-                "success": False,
-                "rolled_back": not rollback_errors,
-                "rollback_errors": rollback_errors,
-                "error": f"批量写入失败: {exc}",
-                "results": results,
-            }
+            return self._batch_failure(
+                "batch_write", exc, results, written_paths, snapshots
+            )
         changed_paths = [
             str(path)
             for _, path, content, _ in prepared
@@ -554,19 +583,9 @@ class FileMutationToolsMixin:
                 if verify_error:
                     raise OSError(verify_error)
         except Exception as exc:  # noqa: BLE001 - rollback and report
-            rollback_errors = self._rollback_paths(written_paths, snapshots)
-            for result in results:
-                result["error"] = "事务执行失败，已回滚"
-            return {
-                "action_type": "batch_edit",
-                "total": len(self.edits),
-                "success_count": 0,
-                "success": False,
-                "rolled_back": not rollback_errors,
-                "rollback_errors": rollback_errors,
-                "error": f"批量编辑失败: {exc}",
-                "results": results,
-            }
+            return self._batch_failure(
+                "batch_edit", exc, results, written_paths, snapshots
+            )
 
         for result in results:
             result["success"] = True

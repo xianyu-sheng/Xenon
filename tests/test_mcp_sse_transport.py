@@ -21,13 +21,7 @@ import pytest
 
 from xenon.mcp.transport import SSETransport
 
-
-@pytest.fixture(autouse=True)
-def _local_transport(monkeypatch):
-    # All endpoints in this module are loopback HTTP servers.
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-        monkeypatch.delenv(name, raising=False)
-        monkeypatch.delenv(name.lower(), raising=False)
+pytestmark = pytest.mark.usefixtures("loopback_only")
 
 
 class _SSEServer:

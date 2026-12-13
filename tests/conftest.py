@@ -80,3 +80,11 @@ def tool_script(monkeypatch):
 
     monkeypatch.setattr(ToolNode, "_dispatch", dispatch)
     return results
+
+
+@pytest.fixture
+def loopback_only(monkeypatch):
+    """Keep local test servers independent of inherited proxy settings."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)

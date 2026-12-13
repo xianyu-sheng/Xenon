@@ -6,6 +6,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.catalog.fakes import FakeExecutor, Services
 from xenon.catalog.gateway import LegacyToolGateway
 from xenon.catalog.specs import CORE_SPECS, LEGACY_SPECS
@@ -471,3 +473,41 @@ def test_returncode_only_cannot_turn_a_failing_test_into_passing_evidence(tmp_pa
     claim = Claim(id="pass", kind=PropositionKind.TEST_PASSED, target=test.target)
     assert controller.resolve(claim, ledger).status is ResolutionStatus.UNRESOLVED
     assert ledger.verify().valid
+
+
+@pytest.mark.parametrize("kind", ["files", "edits"])
+def test_failed_rollback_only_reports_residual_changes(tmp_path, monkeypatch, kind):
+    from xenon.nodes.tool_families import file_mutation
+
+    left, restored = tmp_path / "a", tmp_path / "b"
+    for path in (left, restored):
+        path.write_text("old")
+    restore = file_mutation.atomic_write_bytes
+
+    def fail_first(path, *args, **kwargs):
+        if path == left:
+            raise OSError("restore failed")
+        return restore(path, *args, **kwargs)
+
+    monkeypatch.setattr(file_mutation, "atomic_write_bytes", fail_first)
+    monkeypatch.setattr(
+        file_mutation.FileMutationToolsMixin, "_verify_write",
+        lambda self, path, *_: "bad" if path == restored else None,
+    )
+    items = [
+        {"path": path.name, "content": "new"} if kind == "files" else
+        {"file_path": path.name, "old_text": "old", "new_text": "new"}
+        for path in (left, restored)
+    ]
+    receipt = _local(tmp_path).execute(
+        ToolCall(spec_name="apply_patch", params={kind: items}),
+        Services(workspace=str(tmp_path)),
+    )
+    assert receipt.status is ReceiptStatus.FAILED
+    assert restored.read_text() == "old"
+    assert left.read_text() == "new"
+    (write,) = receipt.effects
+    assert isinstance(write, FsWrite)
+    assert write.paths == (str(left),)
+    assert write.hashes == {str(left): hashlib.sha256(b"new").hexdigest()}
+    assert not write.created_paths
