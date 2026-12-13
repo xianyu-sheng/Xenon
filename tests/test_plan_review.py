@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 
 from xenon.engine.context import AgentContext
-from xenon.nodes import tool_executor as te_mod
 from xenon.nodes.tool_executor import ToolExecutor
 from xenon.repl.model_registry import ModelRegistry
 from xenon.repl.repl import REPL
@@ -43,38 +42,30 @@ def test_confirm_plan_reject_keeps_plan_mode(monkeypatch, tmp_path):
     assert repl._plan_mode_active is True
 
 
-class _FakeNode:
-    def __init__(self, name, action_type=None, **params):
-        pass
-
-    @staticmethod
-    def normalize_params(p):
-        return p
-
-    def execute(self, context):
-        return {"success": True}
-
-
-def test_executor_submit_plan_approved_and_rejected(monkeypatch):
-    monkeypatch.setattr(te_mod, "ToolNode", _FakeNode)
-
+def test_executor_submit_plan_approved_and_rejected():
     ctx = AgentContext()
-    ctx.set_plan_callback(lambda plan: {"approved": True, "feedback": ""})
+    seen = []
+
+    def approve(plan):
+        seen.append(plan)
+        return {"approved": True, "feedback": ""}
+
+    ctx.set_plan_callback(approve)
     result = ToolExecutor(retry_attempts=1).execute(
         "submit_plan", {"plan": "步骤1"}, ctx, tools={"submit_plan": {}}
     )
     assert result.success is True
+    assert seen == ["步骤1"]
 
     ctx.set_plan_callback(lambda plan: {"approved": False, "feedback": "重做"})
     result = ToolExecutor(retry_attempts=1).execute(
-        "submit_plan", {"plan": "步骤1"}, ctx, tools={"submit_plan": {}}
+        "submit_plan", {"content": "步骤1"}, ctx, tools={"submit_plan": {}}
     )
     assert result.success is False
     assert "重做" in result.observation
 
 
-def test_executor_submit_plan_fails_closed_without_channel(monkeypatch):
-    monkeypatch.setattr(te_mod, "ToolNode", _FakeNode)
+def test_executor_submit_plan_fails_closed_without_channel():
     ctx = AgentContext()
     result = ToolExecutor(retry_attempts=1).execute(
         "submit_plan", {"plan": "步骤1"}, ctx, tools={"submit_plan": {}}

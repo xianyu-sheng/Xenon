@@ -52,7 +52,9 @@ class ToolResult:
     schema_version: str = TOOL_RESULT_SCHEMA_VERSION
 
     @classmethod
-    def from_raw(cls, tool_name: str, raw: dict[str, Any] | None) -> "ToolResult":
+    def from_raw(
+        cls, tool_name: str, raw: dict[str, Any] | None, *, executor_view: bool = False
+    ) -> "ToolResult":
         """Build a structured result without changing legacy fields."""
         payload = raw if isinstance(raw, dict) else {}
         action_type = str(payload.get("action_type") or tool_name)
@@ -154,8 +156,15 @@ class ToolResult:
         metadata = {
             key: value
             for key, value in payload.items()
-            if key not in known and key != "success"
+            if key not in known
         }
+        if executor_view:
+            # Executor receipts historically included the normalized kind in
+            # metadata and used the resolved source for provenance. Preserve
+            # both without serializing and re-reading the whole result.
+            metadata.setdefault("kind", kind)
+            if "source" not in payload and source is not None:
+                payload = {**payload, "source": str(source)}
         # The invoked tool name is authoritative. A plugin-controlled payload
         # must not be able to impersonate another action type.
         provenance = provenance_for_tool(tool_name, payload)
@@ -238,7 +247,7 @@ def enrich_tool_result(
 
 
 def prepare_tool_result(
-    tool_name: str, raw: dict[str, Any] | None
+    tool_name: str, raw: dict[str, Any] | None, *, executor_view: bool = False
 ) -> tuple[dict[str, Any], ToolResult]:
     """Produce both representations from the same locally derived result."""
     result = (
@@ -249,7 +258,7 @@ def prepare_tool_result(
             "error": "工具没有返回字典结果",
         }
     )
-    structured = ToolResult.from_raw(tool_name, result)
+    structured = ToolResult.from_raw(tool_name, result, executor_view=executor_view)
     canonical = structured.to_dict()
     result["schema_version"] = TOOL_RESULT_SCHEMA_VERSION
     result["tool_result"] = canonical

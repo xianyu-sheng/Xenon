@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+- 工具执行器每次处理器返回后只转换一次结果，保留旧版字典和来源信息。
+  修复写入结果缓存失败后重复执行已成功工具的问题，以及 submit_plan 的 plan 参数
+  在审批前被过滤的问题。[实测对照](docs/evidence/finish-runtime/)
+
 - Runtime 复用预检、声明解析和交付事件中的序列化结果，统一计划恢复和账本的摘要计算。
   重试时每批只遍历一次已有证据缺口。[实测对照](docs/evidence/finish-runtime/)
 

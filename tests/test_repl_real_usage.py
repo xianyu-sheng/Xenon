@@ -260,10 +260,10 @@ class TestWriteCodeReal:
         call_count = [0]
         write_file_called: list[dict] = []
 
-        # mock write_file 工具执行 — ToolNode.execute(self, context)
+        # mock write_file 工具执行 — ToolNode._dispatch(self, context)
         from xenon.nodes.tool_node import ToolNode
 
-        orig_execute = ToolNode.execute
+        orig_execute = ToolNode._dispatch
 
         def mock_execute(self, context):
             # 通过 self.action_type 区分
@@ -289,7 +289,7 @@ class TestWriteCodeReal:
                 return {"success": False, "error": "no path"}
             return orig_execute(self, context)
 
-        ToolNode.execute = mock_execute
+        ToolNode._dispatch = mock_execute
         try:
 
             def responder(ctx):
@@ -331,7 +331,7 @@ class TestWriteCodeReal:
                     f"\n[场景3] write_code 创建文件成功: {hello_py}, 内容: {content!r}"
                 )
         finally:
-            ToolNode.execute = orig_execute
+            ToolNode._dispatch = orig_execute
 
 
 # ── 场景 4：多轮对话 context 累积 ─────────────────────────
@@ -780,10 +780,10 @@ class TestE2EProjectTask:
 
         call_log: list[dict] = []
 
-        # 模拟工具执行 — ToolNode.execute(self, context)
+        # 模拟工具执行 — ToolNode._dispatch(self, context)
         from xenon.nodes.tool_node import ToolNode
 
-        orig_execute = ToolNode.execute
+        orig_execute = ToolNode._dispatch
 
         def mock_execute(self, context):
             call_log.append(
@@ -812,7 +812,7 @@ class TestE2EProjectTask:
                 return {"success": True, "stdout": "1 passed in 0.01s"}
             return orig_execute(self, context)
 
-        ToolNode.execute = mock_execute
+        ToolNode._dispatch = mock_execute
 
         # 准备 mock LLM
         call_count = [0]
@@ -880,7 +880,7 @@ class TestE2EProjectTask:
                 finally:
                     _restore_repl(repl)
         finally:
-            ToolNode.execute = orig_execute
+            ToolNode._dispatch = orig_execute
 
         # 验证：code_file 和 test_file 都被创建
         assert code_file.exists(), f"code_file 未创建: {code_file}"
@@ -906,7 +906,7 @@ class TestRealLLMWriteFile:
         """真实 LLM 写 hello.py，验证文件真的被创建。"""
         from xenon.nodes.tool_node import ToolNode
 
-        orig_execute = ToolNode.execute
+        orig_execute = ToolNode._dispatch
 
         file_written: list[Path] = []
 
@@ -928,7 +928,7 @@ class TestRealLLMWriteFile:
                 return {"success": False, "error": "no path"}
             return orig_execute(self, context)
 
-        ToolNode.execute = mock_execute
+        ToolNode._dispatch = mock_execute
         try:
             with _quiet_console():
                 repl = _make_repl_real(max_tokens=1024)
@@ -963,7 +963,7 @@ class TestRealLLMWriteFile:
                     print("\n[真实 LLM 写文件] LLM 回复了但未实际写文件")
                     print(f"  LLM 回复: {last_asst.content[:300]}")
         finally:
-            ToolNode.execute = orig_execute
+            ToolNode._dispatch = orig_execute
 
 
 # ── 真实 LLM 多轮对话连贯性测试 ─────────────────

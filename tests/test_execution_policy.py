@@ -459,14 +459,7 @@ def test_scoped_negation_allows_other_writes_and_keeps_target_intact(
     assert out.read_text(encoding="utf-8") == "TOKEN" + chr(10)
 
 
-def test_tool_executor_blocks_protected_path_before_toolnode(monkeypatch):
-    executed: list[str] = []
-
-    def fake_execute(self, context):
-        executed.append(self.action_type)
-        return {"success": True, "content": "unexpected"}
-
-    monkeypatch.setattr("xenon.nodes.tool_executor.ToolNode.execute", fake_execute)
+def test_tool_executor_blocks_protected_path_before_toolnode(tool_script):
     context = AgentContext(
         {
             "_execution_level": 3,
@@ -481,7 +474,7 @@ def test_tool_executor_blocks_protected_path_before_toolnode(monkeypatch):
     )
 
     assert result.success is False
-    assert executed == []
+    assert result.attempts == 0
     assert "受保护" in (result.error or "")
 
 
@@ -523,14 +516,7 @@ def test_protected_path_denies_apply_patch_touching_the_target():
     )
 
 
-def test_tool_executor_blocks_write_before_toolnode(monkeypatch):
-    executed: list[str] = []
-
-    def fake_execute(self, context):
-        executed.append(self.action_type)
-        return {"success": True, "content": "unexpected"}
-
-    monkeypatch.setattr("xenon.nodes.tool_executor.ToolNode.execute", fake_execute)
+def test_tool_executor_blocks_write_before_toolnode(tool_script):
     context = AgentContext({"_execution_level": 1})
     tracker = ToolExecutionTracker()
 
@@ -544,10 +530,10 @@ def test_tool_executor_blocks_write_before_toolnode(monkeypatch):
 
     assert result.success is False
     assert "本轮执行策略" in result.observation
-    assert executed == []
+    assert result.attempts == 0
 
 
-def test_kernel_adjudicated_call_skips_turn_level_boundary(monkeypatch):
+def test_kernel_adjudicated_call_skips_turn_level_boundary(tool_script):
     """Defect 2: a kernel-ruled call must not be re-decided here.
 
     The kernel's PermissionPolicy rules with grants/rules/mode the executor
@@ -556,13 +542,7 @@ def test_kernel_adjudicated_call_skips_turn_level_boundary(monkeypatch):
     points, different information, opposite verdicts.
     """
 
-    executed: list[str] = []
-
-    def fake_execute(self, context):
-        executed.append(self.action_type)
-        return {"success": True, "content": "ok"}
-
-    monkeypatch.setattr("xenon.nodes.tool_executor.ToolNode.execute", fake_execute)
+    tool_script.append({"success": True, "content": "ok"})
     context = AgentContext({"_execution_level": 1, "_kernel_adjudicated": True})
 
     result = ToolExecutor().execute(
@@ -573,21 +553,14 @@ def test_kernel_adjudicated_call_skips_turn_level_boundary(monkeypatch):
         tools={"write_file": {"name": "write_file"}},
     )
 
-    assert executed == ["write_file"]
+    assert result.success and result.tool_name == "write_file" and not tool_script
     assert "本轮执行策略" not in (result.observation or "")
 
 
-def test_kernel_adjudicated_still_enforces_protected_paths(monkeypatch):
+def test_kernel_adjudicated_still_enforces_protected_paths(tool_script):
     """The user's "don't touch this" constraint is not a permission decision
     and stays enforced even for kernel-ruled calls."""
 
-    executed: list[str] = []
-
-    def fake_execute(self, context):
-        executed.append(self.action_type)
-        return {"success": True, "content": "unexpected"}
-
-    monkeypatch.setattr("xenon.nodes.tool_executor.ToolNode.execute", fake_execute)
     context = AgentContext(
         {
             "_execution_level": 3,
@@ -604,7 +577,7 @@ def test_kernel_adjudicated_still_enforces_protected_paths(monkeypatch):
     )
 
     assert result.success is False
-    assert executed == []
+    assert result.attempts == 0
     assert "受保护" in (result.error or "")
 
 
@@ -633,14 +606,7 @@ def test_enforce_level_false_keeps_protected_path_denial():
     )
 
 
-def test_read_only_research_hides_and_blocks_clone_repo(monkeypatch):
-    executed: list[str] = []
-
-    def fake_execute(self, context):
-        executed.append(self.action_type)
-        return {"success": True, "content": "unexpected"}
-
-    monkeypatch.setattr("xenon.nodes.tool_executor.ToolNode.execute", fake_execute)
+def test_read_only_research_hides_and_blocks_clone_repo(tool_script):
     context = AgentContext({"_execution_level": int(ExecutionLevel.READ_ONLY)})
     result = ToolExecutor().execute(
         "clone_repo",
@@ -651,7 +617,7 @@ def test_read_only_research_hides_and_blocks_clone_repo(monkeypatch):
 
     assert result.success is False
     assert "只读" in result.observation
-    assert executed == []
+    assert result.attempts == 0
 
     # The engine's schema filter is gone; the same invariant now lives in the
     # per-tool policy, which is what actually stops the call.

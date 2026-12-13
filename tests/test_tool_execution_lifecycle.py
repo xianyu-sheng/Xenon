@@ -5,9 +5,10 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
+
 from xenon.engine.context import AgentContext
 from xenon.engine.tool_tracker import ToolExecutionTracker
-from xenon.nodes import tool_executor as executor_module
 from xenon.nodes.tool_executor import (
     ToolExecutionState,
     ToolExecutor,
@@ -16,37 +17,12 @@ from xenon.nodes.tool_executor import (
 )
 
 
-class _ScriptedNode:
-    script: list[object] = []
-
-    def __init__(self, _name, action_type=None, **_params):
-        self.action_type = action_type
-
-    @staticmethod
-    def normalize_params(params):
-        return params
-
-    def execute(self, _context):
-        result = self.script.pop(0)
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-
-def _executor(monkeypatch, script, *, retries=2):
-    _ScriptedNode.script = list(script)
-    monkeypatch.setattr(executor_module, "ToolNode", _ScriptedNode)
-    return ToolExecutor(retry_attempts=retries)
-
-
-def test_read_only_retry_has_observable_state_transitions(monkeypatch):
-    executor = _executor(
-        monkeypatch,
-        [
-            {"success": False, "error": "connection timeout"},
-            {"success": True, "content": "ok"},
-        ],
-    )
+def test_read_only_retry_has_observable_state_transitions(tool_script):
+    tool_script[:] = [
+        {"success": False, "error": "connection timeout"},
+        {"success": True, "content": "ok"},
+    ]
+    executor = ToolExecutor()
     context = AgentContext()
     tracker = ToolExecutionTracker()
 
@@ -113,15 +89,12 @@ def test_read_only_mcp_call_does_not_request_write_confirmation(monkeypatch):
     assert classify_tool("mcp_call", {"tool_name": "train_query"}) == "INFO"
 
 
-def test_stateful_timeout_is_not_replayed_or_marked_recoverable(monkeypatch):
-    executor = _executor(
-        monkeypatch,
-        [
-            {"success": False, "error": "命令执行超时 (1s): destructive-command"},
-            {"success": True, "content": "must not run"},
-        ],
-        retries=3,
-    )
+def test_stateful_timeout_is_not_replayed_or_marked_recoverable(tool_script):
+    tool_script[:] = [
+        {"success": False, "error": "命令执行超时 (1s): destructive-command"},
+        {"success": True, "content": "must not run"},
+    ]
+    executor = ToolExecutor(retry_attempts=3)
     context = AgentContext()
 
     result = executor.execute(
@@ -136,7 +109,7 @@ def test_stateful_timeout_is_not_replayed_or_marked_recoverable(monkeypatch):
     assert result.attempts == 1
     assert result.retryable is False
     assert result.recoverable is False
-    assert len(_ScriptedNode.script) == 1
+    assert len(tool_script) == 1
     checkpoint = context.get("_tool_execution_checkpoint")
     assert checkpoint["resume_action"] == "manual_verification"
     assert checkpoint["status_unknown"] is True
@@ -145,8 +118,9 @@ def test_stateful_timeout_is_not_replayed_or_marked_recoverable(monkeypatch):
     assert "destructive-command" not in str(checkpoint)
 
 
-def test_keyboard_interrupt_becomes_task_cancellation(monkeypatch):
-    executor = _executor(monkeypatch, [KeyboardInterrupt()])
+def test_keyboard_interrupt_becomes_task_cancellation(tool_script):
+    tool_script.append(KeyboardInterrupt())
+    executor = ToolExecutor()
     context = AgentContext()
 
     result = executor.execute(
@@ -161,16 +135,14 @@ def test_keyboard_interrupt_becomes_task_cancellation(monkeypatch):
     assert context.get("_task_cancelled") is True
 
 
-def test_checkpoint_callback_runs_during_execution_and_history_is_bounded(monkeypatch):
+def test_checkpoint_callback_runs_during_execution_and_history_is_bounded(tool_script):
     observed: list[str] = []
     context = AgentContext()
     context.set_tool_checkpoint_callback(
         lambda checkpoint: observed.append(checkpoint["state"])
     )
-    executor = _executor(
-        monkeypatch,
-        [{"success": True, "content": "ok"}],
-    )
+    tool_script.append({"success": True, "content": "ok"})
+    executor = ToolExecutor()
 
     executor.execute(
         "read_file",
@@ -307,6 +279,7 @@ def test_parallel_checkpoint_callbacks_are_serialized():
 
 
 def test_lifecycle_callback_persists_each_transition_to_session(
+    tool_script,
     monkeypatch,
     tmp_path,
 ):
@@ -321,10 +294,8 @@ def test_lifecycle_callback_persists_each_transition_to_session(
         session_module.auto_save([], context.to_dict(), {})
 
     context.set_tool_checkpoint_callback(persist)
-    executor = _executor(
-        monkeypatch,
-        [{"success": True, "content": "ok"}],
-    )
+    tool_script.append({"success": True, "content": "ok"})
+    executor = ToolExecutor()
     executor.execute(
         "read_file",
         {"file_path": "README.md"},
@@ -424,3 +395,29 @@ def test_resume_command_surfaces_interrupted_stateful_tool(
     assert repl.agent_context.get("_tool_execution_checkpoint")["state"] == (
         "interrupted"
     )
+
+
+def test_result_store_failure_does_not_repeat_successful_tool(tool_script):
+    from unittest.mock import Mock
+
+    tool_script.append({"success": True, "content": "ok"})
+    store = Mock()
+    store.record.side_effect = OSError("record failed")
+    context = AgentContext()
+    with pytest.raises(OSError, match="record failed"):
+        ToolExecutor(result_store=store).execute(
+            "read_file", {"file_path": "a.py"}, context
+        )
+    assert store.record.call_count == 1
+    assert context.get("_tool_execution_checkpoint")["state"] == "succeeded"
+
+
+def test_failed_assertions_are_not_retryable_tool_outages(tool_script):
+    tool_script.append(
+        {"success": False, "error_kind": "test_failure", "error": "1 failed"}
+    )
+    executor = ToolExecutor()
+    result = executor.execute("test", {"test_paths": ["test_add.py"]}, AgentContext())
+    assert not result.success and not result.retryable
+    assert result.attempts == 1
+    assert executor.breakers.get("test").failures == 0

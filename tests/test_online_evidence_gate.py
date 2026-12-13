@@ -13,24 +13,15 @@ from pathlib import Path
 from xenon.engine.context import AgentContext
 from xenon.engine.tool_tracker import ToolExecutionTracker
 from xenon.nodes.tool_executor import ToolExecutor
-from xenon.nodes.tool_node import ToolNode
 
 
 def test_execute_enforcement_blocks_before_toolnode(
-    monkeypatch, tmp_path: Path
+    tool_script, tmp_path: Path
 ) -> None:
     """真正 execute 路径必须在 ToolNode 运行前阻断盲编辑
     （关闭 auto-read 时，验证拦截本身）。"""
     target = tmp_path / "module.py"
     target.write_text("value = 1\n", encoding="utf-8")
-    invoked = False
-
-    def should_not_run(self, context):
-        nonlocal invoked
-        invoked = True
-        return {"success": True, "result": "unexpected"}
-
-    monkeypatch.setattr("xenon.nodes.tool_executor.ToolNode.execute", should_not_run)
     result = ToolExecutor(evidence_enforcement="enforce", evidence_auto_read=False).execute(
         "edit_file",
         {"file_path": str(target), "old_text": "value = 1", "new_text": "value = 2"},
@@ -39,20 +30,14 @@ def test_execute_enforcement_blocks_before_toolnode(
     )
     assert result.success is False
     assert result.error == "写入前缺少目标文件读取证据: " + str(target)
-    assert invoked is False
+    assert result.attempts == 0
 
 
-def test_execute_auto_read_remediates_blind_edit(monkeypatch, tmp_path: Path) -> None:
+def test_execute_auto_read_remediates_blind_edit(tmp_path: Path) -> None:
     """SWE-bench 实测修复（matplotlib-23562）：盲编辑被拦截后，
     自动补 read_file 再重试原工具 → 编辑成功。"""
     target = tmp_path / "module.py"
     target.write_text("value = 1\n", encoding="utf-8")
-    real_execute = ToolNode.execute
-
-    def real_tool(self, context):
-        return real_execute(self, context)
-
-    monkeypatch.setattr("xenon.nodes.tool_executor.ToolNode.execute", real_tool)
     tracker = ToolExecutionTracker()
     # enforce 才会拦截盲编辑并触发自动补读（默认 observe 直接放行）。
     result = ToolExecutor(evidence_enforcement="enforce").execute(

@@ -66,22 +66,17 @@ def _reset_provider_probe_cache():
 @pytest.fixture
 def tool_script(monkeypatch):
     """One result per expected execution, isolated from other tests."""
-    from xenon.nodes import tool_executor
+    from xenon.nodes.tool_node import ToolNode
 
     results = []
 
-    class ScriptedNode:
-        def __init__(self, name, action_type=None, **params):
-            self.action_type = action_type
+    def dispatch(node, context):
+        if not results:
+            pytest.fail(f"Unexpected tool execution: {node.action_type}")
+        result = results.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        return result
 
-        @staticmethod
-        def normalize_params(params, action_type=None):
-            return params
-
-        def execute(self, context):
-            if not results:
-                pytest.fail(f"Unexpected tool execution: {self.action_type}")
-            return results.pop(0)
-
-    monkeypatch.setattr(tool_executor, "ToolNode", ScriptedNode)
+    monkeypatch.setattr(ToolNode, "_dispatch", dispatch)
     return results

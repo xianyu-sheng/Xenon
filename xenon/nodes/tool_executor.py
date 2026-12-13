@@ -1171,17 +1171,9 @@ class ToolExecutor:
             )
 
         # ── Stage 5+6: 执行 + 重试 ──
-        last_error: str | None = None
-        attempts = 0
-        raw: dict[str, Any] | None = None
-        # A stateful or executing tool may have partially completed before a
-        # timeout.  Replaying it automatically can duplicate writes, commands,
-        # commits or long clones.  Only read-only INFO tools are retryable, and
-        # an individual tool result can explicitly opt out after doing its own
-        # fallback (for example GitHub API -> public HTML).
-        for attempt in range(1, max_attempts + 1):
-            attempts = attempt
-            raw = None  # An exception must not inherit the output from an earlier attempt.
+        attempt = 0
+        while True:
+            attempt += 1
             transition(ToolExecutionState.RUNNING, attempt=attempt)
             try:
                 node_params = self._runtime_params(params)
@@ -1195,87 +1187,10 @@ class ToolExecutor:
                         self.runtime.command_prefix,
                         self.runtime.command_prelude,
                     )
-                result, structured = prepare_tool_result(
-                    tool_name, node.execute(context)
-                )
-                raw = result
-                if result.get("success", False):
-                    breaker.record_success()
-                    summary = _extract_summary(
-                        result,
-                        str_cap=(
-                            12000
-                            if tool_name == "docs_fetch"
-                            or result.get("prefilter_applied")
-                            else 3000
-                        ),
-                    )
-                    return finish(
-                        True,
-                        summary,
-                        state=ToolExecutionState.SUCCEEDED,
-                        attempts=attempts,
-                        raw=raw,
-                        structured=structured,
-                    )
-                # 执行返回失败
-                last_error = str(result.get("error") or result)
-                terminal = is_terminal_error(last_error)
-                # 断路器度量的是「工具自身故障」（超时/网络/限流），不是
-                # 「工具正常运行、结果失败」。一个跑完但断言失败的测试正是
-                # 模型需要看到的反馈：把它计入熔断会在第三次失败后拒绝所有
-                # `test` 调用，模型改了代码却再也无法验证（#462 实测：三次
-                # 失败后断路器开启，之后 10+ 次 apply_patch 全部无法跑测试）。
-                test_failure = result.get("error_kind") == "test_failure"
-                if not terminal and not test_failure:
-                    # 终端错误（参数非法/文件不存在/安全拦截）是调用方
-                    # （LLM）的问题，重试同样的参数必然再失败——既不值得
-                    # 重试，也不应计入熔断，否则 LLM 连续几次参数幻觉后，
-                    # 后续的合法调用会被断路器一并拒绝（实测复现）。
-                    breaker.record_failure()
-                can_retry = (
-                    result.get("retryable") is not False
-                    and not terminal
-                    and not test_failure
-                    and attempt < max_attempts
-                )
-                if can_retry:
-                    transition(
-                        ToolExecutionState.RETRYING,
-                        attempt=attempt,
-                        retryable=True,
-                        error_kind=(
-                            "timeout" if is_timeout_error(last_error) else "transient"
-                        ),
-                    )
-                    logger.debug(
-                        f"工具 {tool_name} 第 {attempt} 次失败（瞬时）: "
-                        f"{last_error[:120]}"
-                    )
-                    continue
-                final_state = (
-                    ToolExecutionState.TIMED_OUT
-                    if is_timeout_error(last_error)
-                    else ToolExecutionState.FAILED
-                )
-                return finish(
-                    False,
-                    f"工具执行失败: {last_error}",
-                    state=final_state,
-                    error=last_error,
-                    attempts=attempts,
-                    raw=raw,
-                    structured=structured,
-                    retryable=(
-                        tool_class == "INFO"
-                        and result.get("retryable") is not False
-                        and not terminal
-                    ),
-                    error_kind=(
-                        "timeout"
-                        if final_state is ToolExecutionState.TIMED_OUT
-                        else ("terminal" if terminal else "transient")
-                    ),
+                # Legacy node adapters may expose only execute().
+                dispatch = getattr(node, "_dispatch", node.execute)
+                raw, structured = prepare_tool_result(
+                    tool_name, dispatch(context), executor_view=True
                 )
             except KeyboardInterrupt:
                 context.set("_task_cancelled", True)
@@ -1284,59 +1199,73 @@ class ToolExecutor:
                     "工具执行已由用户中断",
                     state=ToolExecutionState.CANCELLED,
                     error="用户取消任务",
-                    attempts=attempts,
-                    raw=raw,
+                    attempts=attempt,
                     error_kind="cancelled",
                 )
-            except Exception as e:  # noqa: BLE001 — 单次执行异常归为失败
-                last_error = f"{type(e).__name__}: {e}"
-                logger.error(f"{trace_p}工具 {tool_name} 执行异常: {e}")
-                terminal = is_terminal_error(last_error)
-                if not terminal:
-                    # 同上：终端错误（参数/权限/安全拦截）不计入断路器，
-                    # 避免调用方错误熔断掉后续合法调用。
-                    breaker.record_failure()
-                if not terminal and attempt < max_attempts:
-                    transition(
-                        ToolExecutionState.RETRYING,
-                        attempt=attempt,
-                        retryable=True,
-                        error_kind=(
-                            "timeout" if is_timeout_error(last_error) else "transient"
+            except Exception as exc:  # noqa: BLE001 — 单次执行异常归为失败
+                raw = structured = None
+                error = f"{type(exc).__name__}: {exc}"
+                logger.error(f"{trace_p}工具 {tool_name} 执行异常: {exc}")
+            else:
+                # Once the handler succeeded, recording its result must never
+                # send the operation back through the retry loop.
+                if structured.success:
+                    breaker.record_success()
+                    summary = _extract_summary(
+                        raw,
+                        str_cap=(
+                            12000
+                            if tool_name == "docs_fetch" or raw.get("prefilter_applied")
+                            else 3000
                         ),
                     )
-                    continue
-                final_state = (
-                    ToolExecutionState.TIMED_OUT
-                    if is_timeout_error(last_error)
-                    else ToolExecutionState.FAILED
-                )
-                return finish(
-                    False,
-                    f"工具执行失败: {last_error}",
-                    state=final_state,
-                    error=last_error,
-                    attempts=attempts,
-                    raw=raw,
-                    retryable=tool_class == "INFO" and not terminal,
-                    error_kind=(
-                        "timeout"
-                        if final_state is ToolExecutionState.TIMED_OUT
-                        else ("terminal" if terminal else "transient")
-                    ),
-                )
+                    return finish(
+                        True,
+                        summary,
+                        state=ToolExecutionState.SUCCEEDED,
+                        attempts=attempt,
+                        raw=raw,
+                        structured=structured,
+                    )
+                error = str(raw.get("error") or raw)
 
-        # Defensive fallback; each loop branch above returns explicitly.
-        obs = f"工具执行失败: {last_error}"
-        return finish(
-            False,
-            obs,
-            state=ToolExecutionState.FAILED,
-            error=str(last_error),
-            attempts=attempts,
-            raw=raw,
-            error_kind="unknown",
-        )
+            # A failed assertion is a completed test run (#462). Replaying
+            # it or counting it as a tool outage would hide the next repair.
+            terminal = is_terminal_error(error)
+            timed_out = is_timeout_error(error)
+            test_failure = raw is not None and raw.get("error_kind") == "test_failure"
+            if not terminal and not test_failure:
+                breaker.record_failure()
+            retryable = (
+                tool_class == "INFO"
+                and not terminal
+                and not test_failure
+                and (raw is None or raw.get("retryable") is not False)
+            )
+            error_kind = (
+                "timeout" if timed_out else ("terminal" if terminal else "transient")
+            )
+            if retryable and attempt < max_attempts:
+                transition(
+                    ToolExecutionState.RETRYING,
+                    attempt=attempt,
+                    retryable=True,
+                    error_kind=error_kind,
+                )
+                continue
+            return finish(
+                False,
+                f"工具执行失败: {error}",
+                state=ToolExecutionState.TIMED_OUT
+                if timed_out
+                else ToolExecutionState.FAILED,
+                error=error,
+                attempts=attempt,
+                raw=raw,
+                structured=structured,
+                retryable=retryable,
+                error_kind=error_kind,
+            )
 
     # ── 辅助 ──
     def _tool_exists(self, tool_name: str, tools: dict[str, Any] | None) -> bool:

@@ -132,17 +132,10 @@ def test_tool_node_inherits_time_constraint_from_query_context():
     assert "06:00\n昆山南" not in filtered
 
 
-def test_executor_keeps_full_bounded_prefiltered_observation(monkeypatch):
+def test_executor_keeps_full_bounded_prefiltered_observation(tool_script):
     filtered = "18:00 G7001\n" + ("晚间车次详情\n" * 600)
 
-    def fake_execute(self, _context):
-        return {
-            "success": True,
-            "content": filtered,
-            "prefilter_applied": True,
-        }
-
-    monkeypatch.setattr(ToolNode, "execute", fake_execute)
+    tool_script.append({"success": True, "content": filtered, "prefilter_applied": True})
     result = ToolExecutor().execute(
         "web_fetch",
         {"url": "https://example.com/trains"},

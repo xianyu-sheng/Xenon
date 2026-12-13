@@ -202,7 +202,7 @@ _FORBIDDEN_REGISTER_MODULES: frozenset[str] = frozenset(
 )
 
 # 内置 action_type 集合：动态工具注册时禁止重名（防内置工具名劫持）。
-# 注意：若新增内置 action_type，需同步本集合（与 ToolNode.execute 的 handlers 字典保持一致）。
+# 注意：若新增内置 action_type，需同步本集合（与内置工具注册表保持一致）。
 _BUILTIN_ACTION_TYPES: frozenset[str] = frozenset(BUILTIN_TOOL_METHODS)
 
 
@@ -866,6 +866,9 @@ class ToolNode(
         例: {"path": ".", "query": "foo", "start_line": 100} → {"file_path": ".", "search_pattern": "foo"}
         """
         result = dict(params)
+        # The inline approval panel accepts plan as well as legacy content.
+        if action_type == "submit_plan" and "plan" in result:
+            result["content"] = result.pop("plan") or result.get("content", "")
 
         # run_script 与 weather 都使用语言字段，但语义不同：
         # weather 的标准名是 lang，run_script 的标准名是 language。
@@ -1134,22 +1137,18 @@ class ToolNode(
                 )
 
     def execute(self, context: AgentContext) -> dict[str, Any]:
-        """根据注册表分发工具，保留旧的 ToolNode 调用契约。"""
-        handler = BUILTIN_TOOL_REGISTRY.bind(self.action_type, self)
-        if not handler:
-            # 尝试从动态工具注册表中查找
-            dynamic = _DYNAMIC_TOOLS.get(self.action_type)
-            if dynamic:
-                return enrich_tool_result(
-                    self.action_type, self._exec_dynamic_tool(dynamic, context)
-                )
-            raise ValueError(f"[{self.id}] 不支持的 action_type: {self.action_type}")
+        """直接调用保留历史字典和结构化视图。"""
+        return enrich_tool_result(self.action_type, self._dispatch(context))
 
-        # SecurityError 继续向上抛出：ToolExecutor 已把它归类为终端错误
-        # （_TERMINAL_PATTERNS 匹配「路径越界」等），不重试、不计入断路器。
-        # 在此吞成 success=False 的返回值反而会让直接调用 execute() 的调用方
-        # （含既有安全边界测试）失去「拦截」这一信号。
-        return enrich_tool_result(self.action_type, handler(context))
+    def _dispatch(self, context: AgentContext) -> dict[str, Any]:
+        """只执行一次处理器，调用方负责转换结果。异常交给调用方处理。"""
+        handler = BUILTIN_TOOL_REGISTRY.bind(self.action_type, self)
+        if handler:
+            return handler(context)
+        dynamic = _DYNAMIC_TOOLS.get(self.action_type)
+        if dynamic:
+            return self._exec_dynamic_tool(dynamic, context)
+        raise ValueError(f"[{self.id}] 不支持的 action_type: {self.action_type}")
 
     # ── 命令执行 ──────────────────────────────────────────
 

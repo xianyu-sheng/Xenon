@@ -98,9 +98,9 @@ def test_search_files_cursor_is_structured(tmp_path: Path):
     assert len(result["tool_result"]["records"]) == 2
 
 
-def test_executor_exposes_structured_web_result(monkeypatch):
-    def fake_execute(self, _context):
-        return {
+def test_executor_exposes_structured_web_result(tool_script):
+    tool_script.append(
+        {
             "action_type": "web_fetch",
             "url": "https://example.test/timetable",
             "content": "18:04 G1",
@@ -110,8 +110,7 @@ def test_executor_exposes_structured_web_result(monkeypatch):
             "prefilter_applied": True,
             "success": True,
         }
-
-    monkeypatch.setattr(ToolNode, "execute", fake_execute)
+    )
     result = ToolExecutor().execute(
         "web_fetch",
         {"url": "https://example.test/timetable"},
@@ -127,14 +126,11 @@ def test_executor_exposes_structured_web_result(monkeypatch):
     assert "type" not in result.structured.filters
 
 
-def test_retry_exception_does_not_reuse_previous_attempt_output(monkeypatch):
-    def execute(node, context):
-        if not context.get("tried"):
-            context.set("tried", True)
-            return {"success": False, "error": "timeout", "content": "first result"}
-        raise RuntimeError("second attempt failed")
-
-    monkeypatch.setattr(ToolNode, "execute", execute)
+def test_retry_exception_does_not_reuse_previous_attempt_output(tool_script):
+    tool_script[:] = [
+        {"success": False, "error": "timeout", "content": "first result"},
+        RuntimeError("second attempt failed"),
+    ]
     result = ToolExecutor(retry_attempts=2).execute(
         "read_file", {"file_path": "calc.py"}, AgentContext()
     )
@@ -142,3 +138,52 @@ def test_retry_exception_does_not_reuse_previous_attempt_output(monkeypatch):
     assert result.raw is None
     assert "second attempt failed" in result.structured.error
     assert "first result" not in result.structured.content
+
+
+def test_executor_converts_each_real_listing_once(tmp_path):
+    from unittest.mock import patch
+
+    (tmp_path / "a.txt").write_text("text")
+    with patch.object(ToolResult, "from_raw", wraps=ToolResult.from_raw) as convert:
+        result = ToolExecutor().execute(
+            "list_files", {"file_path": str(tmp_path)}, AgentContext()
+        )
+    assert result.success and result.attempts == convert.call_count == 1
+    assert result.raw["tool_result"] == result.structured.to_dict()
+    assert result.structured.metadata["kind"] == "file_list"
+    assert result.structured.records == result.raw["files"]
+
+
+def test_dynamic_handler_cannot_supply_executor_metadata(monkeypatch):
+    from xenon.nodes.tool_node import _DYNAMIC_TOOLS
+
+    name = "sample_plugin"
+    payload = {
+        "success": True,
+        "path": "sample.txt",
+        "content": "ok",
+        "tool_result": {"tool_name": "other", "success": False},
+        "provenance": {"untrusted": False},
+    }
+    monkeypatch.setitem(_DYNAMIC_TOOLS, name, {"handler": lambda ctx: payload})
+    direct = ToolNode("direct", action_type=name).execute(AgentContext())
+    result = ToolExecutor().execute(name, {}, AgentContext())
+    assert direct["tool_result"]["tool_name"] == name
+    assert result.success and result.structured.tool_name == name
+    assert result.structured.provenance.untrusted
+    assert result.structured.provenance.source_ref == "sample.txt"
+    assert result.raw["tool_result"] == result.structured.to_dict()
+    assert payload["tool_result"]["tool_name"] == "other"
+
+
+def test_execute_only_adapter_retains_legacy_normalizer(monkeypatch):
+    from types import SimpleNamespace
+
+    def adapter(node_id, *, action_type, file_path):
+        return SimpleNamespace(execute=lambda ctx: {"success": True, "content": file_path})
+
+    adapter.normalize_params = lambda params: params
+    monkeypatch.setattr("xenon.nodes.tool_executor.ToolNode", adapter)
+    result = ToolExecutor().execute("read_file", {"file_path": "a.py"}, AgentContext())
+    assert result.success and result.structured.content == "a.py"
+    assert result.raw["tool_result"] == result.structured.to_dict()
