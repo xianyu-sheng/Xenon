@@ -446,3 +446,34 @@ def test_search_note_carries_every_caveat_the_tool_reported(
     assert "stopped early" in fact.note
     assert "3 file(s) above the size limit" in fact.note
     assert "more matches exist" in fact.note
+
+
+def test_returncode_only_cannot_turn_a_failing_test_into_passing_evidence(tmp_path):
+    from xenon.kernel.contracts import (
+        Claim,
+        Opaque,
+        PropositionKind,
+        ResolutionStatus,
+        VerdictStatus,
+    )
+    from xenon.kernel.controller import VerificationController
+    from xenon.ledger.store import Ledger
+
+    # Some adapters report successful dispatch separately from process status.
+    gateway = _gateway(
+        tmp_path, dict(success=True, returncode="2", tests_run=1, tests_passed=1)
+    )
+    receipt = gateway.execute(
+        ToolCall(spec_name="bash", params={"command": "pytest -q"}),
+        Services(str(tmp_path)),
+    )
+    test, command = receipt.effects
+    assert isinstance(test, TestRun) and isinstance(command, Opaque)
+    assert test.exit_code == command.exit_code == receipt.exit_code == 2
+    controller = VerificationController()
+    assert controller.reconcile(None, receipt).status is VerdictStatus.VIOLATED
+    ledger = Ledger.in_memory("t1")
+    ledger.append_receipt(receipt)
+    claim = Claim(id="pass", kind=PropositionKind.TEST_PASSED, target=test.target)
+    assert controller.resolve(claim, ledger).status is ResolutionStatus.UNRESOLVED
+    assert ledger.verify().valid

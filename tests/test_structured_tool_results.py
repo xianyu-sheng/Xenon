@@ -125,3 +125,20 @@ def test_executor_exposes_structured_web_result(monkeypatch):
     assert result.structured.total == 10
     assert result.structured.matched == 1
     assert "type" not in result.structured.filters
+
+
+def test_retry_exception_does_not_reuse_previous_attempt_output(monkeypatch):
+    def execute(node, context):
+        if not context.get("tried"):
+            context.set("tried", True)
+            return {"success": False, "error": "timeout", "content": "first result"}
+        raise RuntimeError("second attempt failed")
+
+    monkeypatch.setattr(ToolNode, "execute", execute)
+    result = ToolExecutor(retry_attempts=2).execute(
+        "read_file", {"file_path": "calc.py"}, AgentContext()
+    )
+    assert not result.success and result.attempts == 2
+    assert result.raw is None
+    assert "second attempt failed" in result.structured.error
+    assert "first result" not in result.structured.content

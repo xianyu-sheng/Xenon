@@ -664,8 +664,18 @@ class LegacyToolGateway:
         before: Mapping[str, bool],
     ) -> ToolReceipt:
         meta = self._metadata(result)
+        exit_code = _as_int(meta.get("exit_code"))
+        if exit_code is None:
+            exit_code = _as_int(meta.get("returncode"))
         effects = tuple(
-            self._effects(call, result, meta, workspace=workspace, before=before)
+            self._effects(
+                call,
+                result,
+                meta,
+                workspace=workspace,
+                before=before,
+                exit_code=exit_code,
+            )
         )
         spec = self._specs.get(call.spec_name)
         declared = (
@@ -682,9 +692,6 @@ class LegacyToolGateway:
                 ReceiptStatus.OK if result.success else ReceiptStatus.FAILED
             )
         )
-        exit_code = _as_int(meta.get("exit_code"))
-        if exit_code is None:
-            exit_code = _as_int(meta.get("returncode"))
         # ``model_observation`` is the bounded, model-facing projection the
         # executor already builds (command header + output summary + the
         # result_id hint).  The kernel path used to drop it on the floor, so
@@ -738,6 +745,7 @@ class LegacyToolGateway:
         *,
         workspace: Path,
         before: Mapping[str, bool],
+        exit_code: int | None,
     ) -> list[Any]:
         params = call.params
         effects: list[Any] = []
@@ -779,6 +787,7 @@ class LegacyToolGateway:
                 )
             )
 
+        command = str(meta.get("command") or params.get("command") or "")
         tests_run = _as_int(meta.get("tests_run"))
         if tests_run is not None or call.spec_name in _TEST_TOOLS:
             target = _test_target(params, meta)
@@ -795,12 +804,11 @@ class LegacyToolGateway:
                     failed=int(_as_int(meta.get("tests_failed")) or 0),
                     errors=int(_as_int(meta.get("tests_errors")) or 0),
                     skipped=int(_as_int(meta.get("tests_skipped")) or 0),
-                    exit_code=int(_as_int(meta.get("exit_code")) or 0),
-                    command=str(meta.get("command") or params.get("command") or ""),
+                    exit_code=exit_code if exit_code is not None else 0,
+                    command=command,
                 )
             )
 
-        command = str(meta.get("command") or params.get("command") or "")
         committed_paths = _as_list(meta.get("committed_paths"))
         commit_like = bool(
             committed_paths or "commit" in command.lower()
@@ -936,7 +944,7 @@ class LegacyToolGateway:
             effects.append(
                 Opaque(
                     command=command,
-                    exit_code=int(_as_int(meta.get("exit_code")) or 0),
+                    exit_code=exit_code if exit_code is not None else 0,
                     workspace_delta=tuple(changed_paths),
                 )
             )

@@ -45,7 +45,7 @@ from xenon.nodes.tool_classify import (  # noqa: E402,F401 - 兼容导出
 from xenon.nodes.tool_node import _DYNAMIC_TOOLS, ToolNode
 from xenon.nodes.tool_output import build_model_observation
 from xenon.nodes.tool_registry import BUILTIN_TOOL_REGISTRY
-from xenon.nodes.tool_result import ToolResult, enrich_tool_result
+from xenon.nodes.tool_result import ToolResult, prepare_tool_result
 from xenon.nodes.tool_results import ToolResultStore
 from xenon.nodes.tool_security import format_advisory_warning, model_visible_content
 from xenon.repl.system_config import get_config
@@ -729,6 +729,7 @@ class ToolExecutor:
             error: str | None = None,
             attempts: int = 0,
             raw: dict[str, Any] | None = None,
+            structured: ToolResult | None = None,
             retryable: bool = False,
             error_kind: str | None = None,
         ) -> ToolExecuteResult:
@@ -826,6 +827,7 @@ class ToolExecutor:
                 tool_class=tool_class,
                 attempts=attempts,
                 raw=raw,
+                structured=structured,
                 cancelled=state is ToolExecutionState.CANCELLED,
                 state=state,
                 elapsed_seconds=float(checkpoint["elapsed_seconds"]),
@@ -1179,6 +1181,7 @@ class ToolExecutor:
         # fallback (for example GitHub API -> public HTML).
         for attempt in range(1, max_attempts + 1):
             attempts = attempt
+            raw = None  # An exception must not inherit the output from an earlier attempt.
             transition(ToolExecutionState.RUNNING, attempt=attempt)
             try:
                 node_params = self._runtime_params(params)
@@ -1192,7 +1195,9 @@ class ToolExecutor:
                         self.runtime.command_prefix,
                         self.runtime.command_prelude,
                     )
-                result = enrich_tool_result(tool_name, node.execute(context))
+                result, structured = prepare_tool_result(
+                    tool_name, node.execute(context)
+                )
                 raw = result
                 if result.get("success", False):
                     breaker.record_success()
@@ -1211,6 +1216,7 @@ class ToolExecutor:
                         state=ToolExecutionState.SUCCEEDED,
                         attempts=attempts,
                         raw=raw,
+                        structured=structured,
                     )
                 # 执行返回失败
                 last_error = str(result.get("error") or result)
@@ -1259,6 +1265,7 @@ class ToolExecutor:
                     error=last_error,
                     attempts=attempts,
                     raw=raw,
+                    structured=structured,
                     retryable=(
                         tool_class == "INFO"
                         and result.get("retryable") is not False

@@ -269,7 +269,7 @@ jobs:
       #   atomic writes   → test_atomic_tool_writes
       #   process/adapters → test_run_tests_adapter, test_git_tool_commands
       #   backend probes  → test_sandbox_backend_probe
-      # Measured locally on Windows: 145 passed, 3 skipped (symlink capability), 22s.
+      #   SSE shutdown    → pending request, idle reader and disconnected socket
       - name: Platform test subset
         run: >-
           python -m pytest tests/test_public_api.py tests/test_b1_command_quoted.py
@@ -278,6 +278,8 @@ jobs:
           tests/test_document_tools.py tests/test_credentials_io.py
           tests/test_run_tests_adapter.py tests/test_git_tool_commands.py
           tests/test_sandbox_backend_probe.py tests/test_docs_refs_guard.py
+          tests/test_mcp_sse_transport.py::test_close_fails_the_in_flight_request
+          tests/test_mcp_sse_transport.py::test_close_still_releases_http_client_when_socket_is_already_gone
           -q --timeout=120 -p no:cacheprovider -rs
 
   # The full offline suite on the platforms that are not the reference one.

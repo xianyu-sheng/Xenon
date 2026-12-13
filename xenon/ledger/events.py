@@ -451,9 +451,10 @@ def receipt_fact_ids(receipt: ToolReceipt) -> tuple[str, ...]:
 
 
 def receipt_event_payload(receipt: ToolReceipt) -> dict[str, Any]:
+    payload = receipt_to_payload(receipt)
     return {
-        "receipt": receipt_to_payload(receipt),
-        "fact_ids": list(receipt_fact_ids(receipt)),
+        "receipt": payload,
+        "fact_ids": [fact_id(effect) for effect in payload["effects"]],
     }
 
 

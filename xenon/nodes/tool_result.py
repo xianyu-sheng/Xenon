@@ -234,6 +234,13 @@ def enrich_tool_result(
     marker.  Older integrations can keep reading ``content``, ``files`` and
     ``count``.
     """
+    return prepare_tool_result(tool_name, raw)[0]
+
+
+def prepare_tool_result(
+    tool_name: str, raw: dict[str, Any] | None
+) -> tuple[dict[str, Any], ToolResult]:
+    """Produce both representations from the same locally derived result."""
     result = (
         dict(raw)
         if isinstance(raw, dict)
@@ -259,4 +266,4 @@ def enrich_tool_result(
         result.setdefault(key, canonical[key])
     result["provenance"] = canonical["provenance"]
     result["security_advisories"] = canonical["security_advisories"]
-    return result
+    return result, structured

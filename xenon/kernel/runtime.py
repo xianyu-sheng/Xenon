@@ -1606,10 +1606,11 @@ class LoopRuntime:
             return self._budget_block(
                 "tool execution failed", (binding.call.spec_name,)
             )
+        payload = receipt_event_payload(receipt)
         self._append(
             EventKind.TOOL_RECEIPT,
             EventSource.TOOL,
-            receipt_event_payload(receipt),
+            payload,
             step_id=self._current_step_id(),
         )
         if receipt.status is ReceiptStatus.OK:
@@ -1640,7 +1641,7 @@ class LoopRuntime:
             # repeating the same call (which is how a turn used to die).
             from xenon.kernel.failure_advice import advice_for_failure
 
-            advice = advice_for_failure(receipt_event_payload(receipt)["receipt"])
+            advice = advice_for_failure(payload["receipt"])
             if advice:
                 self._loop_notes.append(f"{receipt.tool}: {advice}")
                 del self._loop_notes[:-5]
@@ -1756,30 +1757,7 @@ class LoopRuntime:
         if step is None:
             return None
         verdicts = self._controller.close_step(step, self._readonly)
-        for verdict in verdicts:
-            self._verdicts.append(verdict)
-            self._append(
-                EventKind.STEP_VERDICT,
-                EventSource.GATE,
-                _verdict_payload(verdict),
-                step_id=str(step.id),
-            )
-            self._note_step_verdict(step.id, verdict)
-        self._closed_steps.add(step.id)
-        self._append_step_verified(step)
-        self._append(
-            EventKind.STEP_CLOSED,
-            EventSource.GATE,
-            {
-                "step_id": step.id,
-                "status": "released",
-                "reason": reason,
-                "verdicts": [_verdict_payload(item) for item in verdicts],
-            },
-            step_id=str(step.id),
-        )
-        self._last_closed_step = step
-        self._last_closed_verdicts = verdicts
+        self._close_step(step, verdicts=verdicts, release_reason=reason)
         exhausted = self._record_attempts(verdicts)
         self._sync_debt(verdicts)
         if exhausted:
@@ -1899,44 +1877,41 @@ class LoopRuntime:
         return verdicts
 
     def _close_step(
-        self, step: StepContract, *, verdicts: tuple[Verdict, ...] | None = None
+        self,
+        step: StepContract,
+        *,
+        verdicts: tuple[Verdict, ...] | None = None,
+        release_reason: str | None = None,
     ) -> tuple[Verdict, ...]:
         if verdicts is None:
             verdicts = self._controller.close_step(
                 step, self._readonly, since_seq=self._plan_since_seq
             )
+        rows = []
         for verdict in verdicts:
             self._verdicts.append(verdict)
+            row = _verdict_payload(verdict)
+            rows.append(row)
             self._append(
-                EventKind.STEP_VERDICT,
-                EventSource.GATE,
-                _verdict_payload(verdict),
-                step_id=str(step.id),
+                EventKind.STEP_VERDICT, EventSource.GATE, row, step_id=str(step.id)
             )
             self._note_step_verdict(step.id, verdict)
-        satisfied = all(
-            item.status is VerdictStatus.SATISFIED for item in verdicts
+        # Releasing retires the step even when evidence is missing. Its
+        # caller still records repair attempts and carries the debt forward.
+        if release_reason is None and any(
+            v.status is not VerdictStatus.SATISFIED for v in verdicts
+        ):
+            return verdicts
+        self._closed_steps.add(step.id)
+        self._append_step_verified(step)
+        payload = {"step_id": step.id, "status": "satisfied", "verdicts": rows}
+        if release_reason is not None:
+            payload.update(status="released", reason=release_reason)
+        self._append(
+            EventKind.STEP_CLOSED, EventSource.GATE, payload, step_id=str(step.id)
         )
-        if satisfied:
-            self._closed_steps.add(step.id)
-            self._append_step_verified(step)
-            self._append(
-                EventKind.STEP_CLOSED,
-                EventSource.GATE,
-                {
-                    "step_id": step.id,
-                    "status": "satisfied",
-                    "verdicts": [
-                        _verdict_payload(item) for item in verdicts
-                    ],
-                },
-                step_id=str(step.id),
-            )
-            # The step just closed deterministically.  Surface it (and its
-            # verdicts) to the strategy so the step reviewer can reflect on it
-            # before the next step's react begins.
-            self._last_closed_step = step
-            self._last_closed_verdicts = verdicts
+        self._last_closed_step = step
+        self._last_closed_verdicts = verdicts
         return verdicts
 
     def _advance_step(self) -> None:

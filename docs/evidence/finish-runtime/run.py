@@ -104,7 +104,10 @@ def exercise(root, broken):
             name: data[1]
             for (file, _, name), data in pstats.Stats(str(profile)).stats.items()
             if "/xenon/" in Path(file).as_posix()
-            and name in {"index_facts", "receipt_from_payload", "_preflight_delivery"}
+            and name in {
+                "index_facts", "receipt_from_payload", "_preflight_delivery",
+                "from_raw", "effect_to_payload", "receipt_event_payload", "_verdict_payload",
+            }
         }
         print(result["evidence_status"], json.dumps(counts, sort_keys=True), file=sys.stderr)
     return dict(
