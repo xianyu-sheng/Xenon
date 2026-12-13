@@ -235,3 +235,22 @@ def test_timeline_rejects_duplicate_and_malformed_reports(tmp_path):
         verify(server, operation=op, **args)
     result = verify(server, operation=dict(op, call_id="2"), **args)
     assert result["event"]["seq"] == 3
+
+
+def test_checkpoint_dependencies_load_on_demand(tmp_path):
+    import subprocess
+    import sys
+
+    code = """
+import sys
+from xenon.mcp.server import McpServer
+server = McpServer(workspace=sys.argv[1], ledger_dir=sys.argv[2])
+assert 'xenon.mcp.checkpoints' not in sys.modules
+server.dispatch('xenon_verify', dict(checkpoint='start',
+    claims=[dict(target='demo.txt', expected_text='ready')]))
+assert 'xenon.memory' not in sys.modules
+from xenon.memory.locking import InterProcessFileLock
+from xenon.utils.locking import InterProcessFileLock as shared
+assert InterProcessFileLock is shared
+"""
+    subprocess.run([sys.executable, "-c", code, tmp_path, tmp_path / "ledger"], check=True)

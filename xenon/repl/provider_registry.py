@@ -1020,7 +1020,7 @@ def save_mcp_server(
     path: Path | None = None,
 ) -> None:
     """持久化一个 MCP 服务器配置（新增或更新同名配置）。"""
-    from xenon.memory.locking import InterProcessFileLock
+    from xenon.utils.locking import InterProcessFileLock
 
     credentials_path = path or _get_credentials_path()
     with InterProcessFileLock(credentials_path.with_suffix(".lock")):
@@ -1045,7 +1045,7 @@ def save_mcp_server(
 
 def remove_mcp_server(name: str, *, path: Path | None = None) -> bool:
     """从持久化配置中移除一个 MCP 服务器。返回是否成功移除。"""
-    from xenon.memory.locking import InterProcessFileLock
+    from xenon.utils.locking import InterProcessFileLock
 
     credentials_path = path or _get_credentials_path()
     with InterProcessFileLock(credentials_path.with_suffix(".lock")):

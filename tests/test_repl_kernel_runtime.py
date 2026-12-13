@@ -1237,7 +1237,8 @@ def test_run_kernel_turn_denies_shell_approval(tmp_path: Path) -> None:
     assert repl.agent_context.values["_task_state"] is None
 
 
-def test_run_kernel_turn_reports_adapter_exception(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("where", ["context", "run"])
+def test_run_kernel_turn_reports_adapter_exception(tmp_path: Path, monkeypatch, where) -> None:
     import xenon.repl.runtime_adapter as adapter
 
     registry = ModelRegistry()
@@ -1247,7 +1248,11 @@ def test_run_kernel_turn_reports_adapter_exception(tmp_path: Path, monkeypatch) 
     def boom(self, *args, **kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(adapter.RuntimeAdapter, "run", boom)
+    if where == "context":
+        monkeypatch.setattr(adapter, "session_context_layers", boom)
+    else:
+        monkeypatch.setattr(adapter.RuntimeAdapter, "run", boom)
+    monkeypatch.setattr(repl, "_stop_log_capture", lambda: "captured")
     result = adapter.run_kernel_turn(
         repl,
         objective="do work",
@@ -1259,6 +1264,7 @@ def test_run_kernel_turn_reports_adapter_exception(tmp_path: Path, monkeypatch) 
     assert result is None
     assert repl.finished == []
     assert "boom" in repl.ctx_mgr.messages[-1][0]
+    assert repl._captured_log == "captured"
     assert repl.agent_context.values["_task_state"] is None
 
 
@@ -1846,3 +1852,28 @@ def test_a_stopped_run_is_never_titled_as_finished(tmp_path: Path) -> None:
     title = repl.rendered[-1][0]
     assert "已阻塞" in title
     assert "已验证" in title
+
+
+def test_turn_controls_restore_on_error(monkeypatch):
+    import signal
+    from unittest.mock import Mock
+
+    from xenon.repl import runtime_adapter as adapter
+
+    listener = Mock()
+    monkeypatch.setattr(adapter, "SteeringListener", lambda repl: listener)
+    repl = SimpleNamespace(
+        _turn_cancel_probe=lambda: True,
+        _stop_log_capture=lambda: "partial",
+    )
+    runtime = Mock()
+    previous = signal.getsignal(signal.SIGINT)
+    with pytest.raises(RuntimeError, match="turn failed"):
+        with adapter._turn_controls(repl) as attach:
+            attach(runtime)
+            runtime.request_cancel.assert_called_once_with()
+            assert repl._active_runtime is runtime
+            raise RuntimeError("turn failed")
+    listener.stop.assert_called_once_with()
+    assert signal.getsignal(signal.SIGINT) == previous
+    assert repl._active_runtime is None and repl._captured_log == "partial"

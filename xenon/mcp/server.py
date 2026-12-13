@@ -27,6 +27,7 @@ import json
 import sys
 import time
 import uuid
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -343,9 +344,12 @@ class McpServer:
         # began": its own start.  Anything earlier belongs to whoever started
         # the server; anything later is a guess.
         self._started_at = time.time()
+
+    @cached_property
+    def _checkpoints(self):
         from xenon.mcp.checkpoints import Checkpoints
 
-        self._checkpoints = Checkpoints(ledger_dir)
+        return Checkpoints(self.ledger_dir)
 
     # ── protocol ────────────────────────────────────────────────────
 

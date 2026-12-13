@@ -12,7 +12,7 @@ from typing import Any
 
 from xenon.ledger.events import EventKind
 from xenon.ledger.store import Ledger
-from xenon.memory.locking import InterProcessFileLock
+from xenon.utils.locking import InterProcessFileLock
 
 
 def workspace_id(root: Path) -> str:

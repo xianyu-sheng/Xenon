@@ -7,9 +7,9 @@ import os
 from pathlib import Path
 from typing import Callable, Protocol, TypeVar
 
-from xenon.memory.locking import InterProcessFileLock
 from xenon.memory.models import MemoryKind, MemoryRecord, MemoryScope, MemoryStatus
 from xenon.utils.atomic_write import atomic_write_text
+from xenon.utils.locking import InterProcessFileLock
 
 _MEMORY_LOCK_TIMEOUT_ENV = "XENON_MEMORY_LOCK_TIMEOUT"
 _DEFAULT_MEMORY_LOCK_TIMEOUT = 5.0

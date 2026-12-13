@@ -11,6 +11,7 @@ import logging
 import os
 import select
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -1575,6 +1576,63 @@ def _render_kernel_result(
     _clear_legacy_task_state(repl)
 
 
+def _prepare_turn(repl: Any, adapter: RuntimeAdapter) -> SessionToolContract | None:
+    """Reuse the session tool prefix, but consume grants for a fresh turn."""
+    tool_contract = _session_tool_contract(repl)
+    adapter.tool_contract = tool_contract
+    adapter.expanded_tools = (
+        tuple(tool_contract.expanded) if tool_contract is not None else ()
+    )
+    from xenon.kernel.session_grants import GrantBook
+
+    book = getattr(repl, "_grant_book", None)
+    if book is None:
+        book = GrantBook(workspace=str(adapter.workspace))
+        repl._grant_book = book
+    turn_id = f"repl-{uuid.uuid4().hex[:12]}"
+    repl._current_kernel_turn = turn_id
+    adapter.turn_id = turn_id
+    adapter.session_grants = tuple(
+        book.consume(str(adapter.workspace), turn=turn_id)
+    )
+    return tool_contract
+
+
+@contextmanager
+def _turn_controls(repl: Any):
+    """Scope log capture, steering and interruption to one fresh or resumed turn."""
+    start_capture = getattr(repl, "_start_log_capture", None)
+    if callable(start_capture):
+        start_capture()
+    listener = SteeringListener(repl)
+    guard = CancelOnInterrupt(None)
+
+    def _attach(runtime: Any) -> None:
+        # Catch a host cancellation that arrived before runtime attachment.
+        repl._active_runtime = runtime
+        runtime.attach_steering_source(lambda: drain_steering(repl))
+        guard._runtime = runtime
+        guard.__enter__()
+        probe = getattr(repl, "_turn_cancel_probe", None)
+        if callable(probe):
+            try:
+                if probe():
+                    runtime.request_cancel()
+            except Exception:  # noqa: BLE001 — a broken probe is not fatal
+                pass
+
+    try:
+        listener.start()
+        yield _attach
+    finally:
+        guard.__exit__()
+        listener.stop()
+        repl._active_runtime = None
+        stop_capture = getattr(repl, "_stop_log_capture", None)
+        if callable(stop_capture):
+            repl._captured_log = stop_capture()
+
+
 def resume_kernel_plan(
     repl: Any,
     *,
@@ -1602,31 +1660,8 @@ def resume_kernel_plan(
         client=client,
         ledger_dir=ledger_dir,
     )
-    # The approved plan executes in the session that planned it.  Carry the
-    # same tool contract and expanded schemas so its tool block is a cacheable
-    # extension of the planner's, not a rebuild that also loses MCP binding.
-    tool_contract = _session_tool_contract(repl)
-    adapter.tool_contract = tool_contract
-    adapter.expanded_tools = (
-        tuple(tool_contract.expanded) if tool_contract is not None else ()
-    )
-    # Same capabilities as a fresh kernel turn: the fold narrative and the
-    # session's remembered answers must also apply while executing an
-    # approved plan.  Without a fresh turn id, an "a" answer given during this
-    # execution would be stamped with the previous turn and dropped.
+    tool_contract = _prepare_turn(repl, adapter)
     adapter.summary_provider = _summarizer(adapter.model_config)
-    from xenon.kernel.session_grants import GrantBook
-
-    book = getattr(repl, "_grant_book", None)
-    if book is None:
-        book = GrantBook(workspace=str(adapter.workspace))
-        repl._grant_book = book
-    turn_id = f"repl-{uuid.uuid4().hex[:12]}"
-    repl._current_kernel_turn = turn_id
-    adapter.turn_id = turn_id
-    adapter.session_grants = tuple(
-        book.consume(str(adapter.workspace), turn=turn_id)
-    )
     sink = ReplEventSink(callback, getattr(repl, "ctx_mgr", None))
     agent_context = getattr(repl, "agent_context", None)
     setter = getattr(agent_context, "set", None)
@@ -1642,31 +1677,8 @@ def resume_kernel_plan(
         # READ_ONLY level that the legacy ToolExecutor still reads.
         setter("_execution_level", int(ExecutionLevel.EXECUTE))
         setter("_execution_reason", "approved plan execution")
-    start_capture = getattr(repl, "_start_log_capture", None)
-    if callable(start_capture):
-        start_capture()
-    listener = SteeringListener(repl)
-    listener.start()
-    guard = CancelOnInterrupt(None)
-
-    def _attach(runtime: Any) -> None:
-        # Same contract as a fresh turn: an approved plan is still a turn the
-        # operator may stop.  Ctrl+C and the host's cancel frame both find the
-        # runtime through ``repl._active_runtime``.
-        repl._active_runtime = runtime
-        runtime.attach_steering_source(lambda: drain_steering(repl))
-        guard._runtime = runtime
-        guard.__enter__()
-        probe = getattr(repl, "_turn_cancel_probe", None)
-        if callable(probe):
-            try:
-                if probe():
-                    runtime.request_cancel()
-            except Exception:  # noqa: BLE001 — a broken probe is not fatal
-                pass
-
     try:
-        try:
+        with _turn_controls(repl) as attach:
             run = adapter.resume(
                 task_id=task_id,
                 plan=plan,
@@ -1675,15 +1687,8 @@ def resume_kernel_plan(
                 objective=objective,
                 user_objective=user_objective,
                 sink=sink,
-                on_runtime=_attach,
+                on_runtime=attach,
             )
-        finally:
-            guard.__exit__()
-            listener.stop()
-            repl._active_runtime = None
-            stop_capture = getattr(repl, "_stop_log_capture", None)
-            if callable(stop_capture):
-                repl._captured_log = stop_capture()
     except Exception as exc:  # noqa: BLE001 — approval command must report failure
         _clear_legacy_task_state(repl)
         _console_for(repl).print(f"[red]Kernel plan execution failed: {exc}[/red]")
@@ -1774,40 +1779,9 @@ def run_kernel_turn(
             client=client,
             plan_only=plan_only,
         )
-        # One tool contract per session: the provider caches an exact prefix,
-        # so the MCP selection must append across tasks instead of being
-        # recomputed from scratch each turn.
-        tool_contract = _session_tool_contract(repl)
-        adapter.tool_contract = tool_contract
-        adapter.expanded_tools = (
-            tuple(tool_contract.expanded) if tool_contract is not None else ()
-        )
-        # #373 / §9: the front-end owns the session's remembered decisions.  A
-        # grant made in an earlier task must apply to this one, and this task's
-        # answer lands in the same book afterwards.  Memory only: nothing here
-        # reaches disk, so a restart re-asks.
-        from xenon.kernel.session_grants import GrantBook
-
-        book = getattr(repl, "_grant_book", None)
-        if book is None:
-            book = GrantBook(workspace=str(adapter.workspace))
-            repl._grant_book = book
-        # The turn id is what scopes "同一轮内不再问": an answer given now must
-        # not leak into the next turn.  It is generated here (the adapter would
-        # otherwise make its own) so the approval panel and the book agree.
-        turn_id = f"repl-{uuid.uuid4().hex[:12]}"
-        repl._current_kernel_turn = turn_id
-        adapter.turn_id = turn_id
-        # ``consume`` (not ``active``): one-shot answers are spent, and a
-        # turn-scoped answer from an earlier turn is dropped rather than
-        # inherited.
-        adapter.session_grants = tuple(
-            book.consume(str(adapter.workspace), turn=turn_id)
-        )
+        tool_contract = _prepare_turn(repl, adapter)
+        turn_id = adapter.turn_id
         sink = ReplEventSink(callback, getattr(repl, "ctx_mgr", None))
-        start_capture = getattr(repl, "_start_log_capture", None)
-        if callable(start_capture):
-            start_capture()
         # A host that owns its own output stream installs these before the turn
         # (the protocol host does: stray console writes would corrupt its NDJSON
         # stream).  Defaults reproduce the interactive console behaviour.
@@ -1831,68 +1805,42 @@ def run_kernel_turn(
         loop_setter = getattr(status_bar, "set_active_loop", None)
         if callable(loop_setter):
             loop_setter(None)
-        guard = CancelOnInterrupt(None)
+        with _turn_controls(repl) as attach:
+            stable_blocks, volatile_blocks = session_context_layers(repl, objective)
+            blocks = volatile_blocks + tuple(extra_blocks)
+            # Rewind/fork are new session ids now, not branch paths on a shared
+            # tree; the TurnTree that carried the branch path is retired (Phase C).
+            turn_path = ()
 
-        def _attach(runtime: Any) -> None:
-            repl._active_runtime = runtime
-            runtime.attach_steering_source(lambda: drain_steering(repl))
-            guard._runtime = runtime
-            guard.__enter__()
-            # A protocol host stops a turn with a flag, not SIGINT (the turn
-            # runs off the main thread).  A cancel that arrived while direct
-            # chat was still deciding, or before this run attached, must not be
-            # lost: the runtime hears it at its first limit check.
-            probe = getattr(repl, "_turn_cancel_probe", None)
-            if callable(probe):
-                try:
-                    if probe():
-                        runtime.request_cancel()
-                except Exception:  # noqa: BLE001 — a broken probe is not fatal
-                    pass
-
-        listener = SteeringListener(repl)
-        listener.start()
-        stable_blocks, volatile_blocks = session_context_layers(repl, objective)
-        blocks = volatile_blocks + tuple(extra_blocks)
-        # Rewind/fork are new session ids now, not branch paths on a shared
-        # tree; the TurnTree that carried the branch path is retired (Phase C).
-        turn_path = ()
-
-        try:
-            run = adapter.run(
-                objective,
-                user_objective=user_input,
-                sink=sink,
-                on_runtime=_attach,
-                context_blocks=blocks,
-                stable_context=stable_blocks,
-                turn_path=turn_path,
-                task_id=turn_id,
-                intent=intent,
-                intent_source=intent_source,
-                write_scope=_write_scope_from_policy(execution_policy),
-            )
-            if tool_contract is not None:
-                _remember_expanded_tools(tool_contract, run)
-            # Session memory belongs to the front-end's book alone: the panel
-            # already recorded "allow" answers when they were given (with the
-            # command text as the target).  Copying a second snapshot from the
-            # runtime kept only the last answer of a turn and duplicated the
-            # owner.
-        finally:
-            if callable(loop_setter):
-                loop_setter(None)
-            status_setter = getattr(status_bar, "set_kernel_status", None)
-            if callable(status_setter):
-                # #372 E1: no kernel turn is running; the bar must fall back
-                # to /mode config instead of showing a stale "last loop".
-                status_setter(None)
-            guard.__exit__()
-            listener.stop()
-            repl._active_runtime = None
-            stop_capture = getattr(repl, "_stop_log_capture", None)
-            if callable(stop_capture):
-                repl._captured_log = stop_capture()
+            try:
+                run = adapter.run(
+                    objective,
+                    user_objective=user_input,
+                    sink=sink,
+                    on_runtime=attach,
+                    context_blocks=blocks,
+                    stable_context=stable_blocks,
+                    turn_path=turn_path,
+                    task_id=turn_id,
+                    intent=intent,
+                    intent_source=intent_source,
+                    write_scope=_write_scope_from_policy(execution_policy),
+                )
+                if tool_contract is not None:
+                    _remember_expanded_tools(tool_contract, run)
+                # Session memory belongs to the front-end's book alone: the panel
+                # already recorded "allow" answers when they were given (with the
+                # command text as the target).  Copying a second snapshot from the
+                # runtime kept only the last answer of a turn and duplicated the
+                # owner.
+            finally:
+                if callable(loop_setter):
+                    loop_setter(None)
+                status_setter = getattr(status_bar, "set_kernel_status", None)
+                if callable(status_setter):
+                    # #372 E1: no kernel turn is running; the bar must fall back
+                    # to /mode config instead of showing a stale "last loop".
+                    status_setter(None)
     except KeyboardInterrupt:
         raise
     except Exception as exc:  # noqa: BLE001 — REPL must show an actionable error

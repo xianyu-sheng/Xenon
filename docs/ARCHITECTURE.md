@@ -1,6 +1,8 @@
 # Xenon 架构设计（v1.2.0）
 
 > 中文 | [English](ARCHITECTURE.en.md)
+[架构减负审查与复测方法](notes/architecture-review-79a7c21.md)
+
 
 > **设计哲学：证据我管、真伪你核。**
 >
