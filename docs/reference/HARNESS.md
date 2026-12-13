@@ -80,6 +80,19 @@ or rule out external changes. They never suppress tests or reads.
 
 [Reproduce the fixed-plan comparison](../evidence/finish-runtime/)
 
+### Repeated reads in model context
+
+Each read keeps its own receipt, fact IDs and result ID. For complete, successful
+single reads with matching path, hash and text (at least 32 characters), older
+entries can point to the newest visible body via `content_at_seq`. A matching
+tool observation adds no second copy. Failed, retracted and truncated reads keep
+their own output. A paired `debt_closed` entry points back to its opening via
+`opened_seq`. The ledger retains the original events.
+
+While the session cache is available, use `tool_result_read` with the original
+`result_id`, mode `range`, one-based `start_line` and `max_lines`. Pages use
+the cached text content or stdout followed by stderr. The raw cache is unchanged.
+
 ### 授权从哪来
 
 计划里每一步都写了 `capability` 与 `params`，所以「这条命令能不能跑」在**人写下这份文件时**就答过了。

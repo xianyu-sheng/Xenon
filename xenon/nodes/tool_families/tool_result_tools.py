@@ -2,10 +2,30 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
 _DEFAULT_MAX_CHARS = 4000
+
+
+def _result_text(raw: str) -> str:
+    """Page the logical lines of a cached tool result, not its one-line JSON."""
+    if not raw.lstrip().startswith("{"):
+        return raw
+    try:
+        result = json.loads(raw)
+    except (ValueError, RecursionError):
+        return raw
+    if isinstance(result.get("content"), str):
+        return result["content"]
+    stdout, stderr = result.get("stdout"), result.get("stderr")
+    if not isinstance(stdout, str) and not isinstance(stderr, str):
+        return raw
+    out = stdout if isinstance(stdout, str) else ""
+    err = stderr if isinstance(stderr, str) else ""
+    separator = "\n" if out and err and not out.endswith(("\r", "\n")) else ""
+    return out + separator + err
 
 
 class ToolResultToolsMixin:
@@ -59,12 +79,14 @@ class ToolResultToolsMixin:
                 }
             content = raw
             if mode in {"search", "grep"}:
-                content = self._search(raw, str(getattr(self, "query", "") or ""))
+                content = self._search(
+                    _result_text(raw), str(getattr(self, "query", "") or "")
+                )
             elif mode in {"range", "excerpt"}:
                 content = self._range(
-                    raw,
-                    start_line=getattr(self, "start_line", None),
-                    max_lines=getattr(self, "max_lines", None),
+                    _result_text(raw),
+                    start_line=self._extra_start_line,
+                    max_lines=self._extra_max_lines,
                 )
             if len(content) > _DEFAULT_MAX_CHARS:
                 content = content[:_DEFAULT_MAX_CHARS] + "\n…（按需读取已截断）"

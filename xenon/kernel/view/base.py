@@ -3,7 +3,7 @@
 Everything the model sees is generated from the task, catalog and ledger prefix.
 No prompt contains a hard-coded tool list: swapping catalogs changes the system
 prompt and schema with zero kernel edits.  The working set is a deterministic,
-budgeted summary; debt and failed receipts are never trimmed.
+budgeted summary; open debt and failed receipts are never trimmed.
 """
 
 from __future__ import annotations
@@ -405,7 +405,8 @@ def _summary(
         if receipt.get("error"):
             item["error"] = _clip(receipt["error"], 400)
         observation = str(receipt.get("observation") or "")
-        if observation:
+        body = _read_body(item)
+        if observation and observation not in (body, body.strip()):
             # The tool's bounded output.  A receipt without it told the model
             # only "git: ok" and made every git/shell/test answer guesswork.
             item["observation"] = _clip(observation, _RECEIPT_CONTENT_CHARS)
@@ -569,6 +570,48 @@ def _drop_duplicate_plans(
     ]
 
 
+def _merge_closed_debt(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pin one row per resolved gap. Preserve ambiguous or retracted history."""
+    opened: dict[str, dict[str, Any] | None] = {}
+    merged: set[int] = set()
+    for item in summaries:
+        if item["kind"] not in {"debt_opened", "debt_closed"}:
+            continue
+        key = item.get("obligation_id")
+        if not key or len(key) > 400:  # clipped identifiers can collide
+            continue
+        if item["kind"] == "debt_opened":
+            opened[key] = None if key in opened or item.get("superseded") else item
+            continue
+        prior = opened.pop(key, None)
+        if prior is None or item.get("superseded"):
+            continue
+        item["opened_seq"] = prior["seq"]
+        for field in ("target", "debt_kind"):
+            if field in prior:
+                item.setdefault(field, prior[field])
+        merged.add(prior["seq"])
+    return (
+        [row for row in summaries if row["seq"] not in merged] if merged else summaries
+    )
+
+
+def _read_body(item: Mapping[str, Any]) -> str:
+    """Only a complete, successful single read can stand in for another."""
+    if (
+        item.get("kind") != "tool_receipt"
+        or item.get("status") != "ok"
+        or item.get("superseded")
+        or item.get("error")
+        or len(item["effects"]) != 1
+    ):
+        return ""
+    effect = item["effects"][0]
+    if effect["type"] != "read" or effect.get("truncated"):
+        return ""
+    return effect.get("content", "")
+
+
 def _working_set(
     events: Sequence[Any],
     *,
@@ -608,7 +651,7 @@ def _working_set(
     # prompt for no information, and a replan added another pair.  The accepted
     # copy is the one that took effect, so a proposal immediately followed by
     # its acceptance is dropped.
-    summaries = _drop_duplicate_plans(summaries)
+    summaries = _merge_closed_debt(_drop_duplicate_plans(summaries))
     selected: dict[int, dict[str, Any]] = {}
     for item in summaries:
         if _priority(item):
@@ -617,12 +660,28 @@ def _working_set(
     max_chars = _context_chars(budget)
     used = sum(len(_canonical(item)) for item in selected.values())
     entries = [item for item in summaries if item["seq"] not in selected]
+    # Newest first: reference only a body that actually fit this view.
+    # Keep each receipt and result id, even across tools reading the same file.
+    bodies: dict[tuple[str, str, str], int] = {}
     for item in reversed(entries):
+        body = _read_body(item)
+        key = None
+        if len(body) >= 32:  # a seq reference also costs space
+            effect = item["effects"][0]
+            path, digest = effect.get("path"), effect.get("content_hash")
+            if isinstance(path, str) and path and isinstance(digest, str) and digest:
+                key = path, digest, body
+                if key in bodies:
+                    ref = dict(effect, content_at_seq=bodies[key])
+                    del ref["content"]
+                    item = dict(item, effects=[ref])
         size = len(_canonical(item))
         if used + size > max_chars:
             continue
         selected[item["seq"]] = item
         used += size
+        if key is not None:
+            bodies.setdefault(key, item["seq"])
 
     # Anything that never fit is *dropped*, not "unselected".  Measuring
     # pressure before the fill loop asked "is what I already had too big",

@@ -92,3 +92,21 @@ python -m pytest -q tests/kernel/test_plan_rounds.py::test_three_rounds_then_del
 两份 JSONL 均与 after-dedup.jsonl 比较。计数写入标准错误，独立复测和回放
 不计入。每批检查共用一次索引，下一批重新读取账本。提交前后可能有新证据，
 因此仍分别检查。这些数字仅反映这两个用例的内部调用次数。
+
+## 重复读取对上下文的影响
+
+用新版 wheel 的 `xenon exec` 连续执行 5 个独立读取步骤，目标均为 calc/add.py。
+测试文件由 120 行 `f"value_{i:03} = {i}\n"` 组成，i 从 0 开始，共 1,810 字符。
+将同一份 77 条事件的账本分别交给 886eb9c 和新版 wheel，调用
+`build_model_view`（core，max_tokens=50000，objective=inspect），用 cl100k_base
+统计各消息构建函数返回的最后一条用户消息。两版都保留了 38 条可见记录。
+
+| 消息 | 正文份数 | 旧版 token | 新版 token |
+|---|---:|---:|---:|
+| build_messages | 2 → 1 | 2,988 | 2,146 |
+| build_plan_messages | 10 → 1 | 11,692 | 4,135 |
+| build_finish_messages | 10 → 1 | 11,129 | 3,572 |
+
+每条消息单独计数。临时路径和回执编号会影响计数。该实验没有发送模型请求，
+不能据此估算整个任务的账单。另在 300 行文件上连续读取两次，使用第一次读取的
+结果 ID 请求第 100 行起的两行，实际只收到第 100、101 行。

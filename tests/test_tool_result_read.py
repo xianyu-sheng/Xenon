@@ -48,7 +48,7 @@ def test_tool_result_read_summary_range_and_search(tmp_path) -> None:
         params={"action": "pytest"},
         success=False,
         observation="tests failed",
-        raw={"stdout": "line1\nline2 FAILED test_x\nline3\n", "returncode": 1},
+        raw={"stdout": "line1\nline2 FAILED test_x\nline3\nline4\n", "returncode": 1},
         error="exit 1",
     )
     assert meta is not None
@@ -70,6 +70,7 @@ def test_tool_result_read_summary_range_and_search(tmp_path) -> None:
     assert ranged.success
     assert "line2 FAILED" in ranged.observation
     assert "line3" in ranged.observation
+    assert "line1" not in ranged.observation and "line4" not in ranged.observation
 
     searched = executor.execute(
         "tool_result_read",
@@ -78,6 +79,7 @@ def test_tool_result_read_summary_range_and_search(tmp_path) -> None:
     )
     assert searched.success
     assert "FAILED" in searched.observation
+    assert "line1" not in searched.observation and "line3" not in searched.observation
 
 
 def test_tool_result_read_rejects_unknown_or_path_like_id(tmp_path) -> None:
@@ -256,3 +258,13 @@ def test_edit_file_model_view_reports_error_directly() -> None:
 
     assert view is not None
     assert "未找到匹配文本" in view
+
+
+def test_cached_pages_use_logical_lines_without_changing_raw_text():
+    from xenon.nodes.tool_families.tool_result_tools import _result_text
+
+    for plain in ("alpha\nbeta", '{"content": "cut', '{"metadata": 1}'):
+        assert _result_text(plain) == plain
+    assert _result_text(json.dumps({"content": "one\ntwo"})) == "one\ntwo"
+    for stdout in ("one", "one\n"):
+        assert _result_text(json.dumps({"stdout": stdout, "stderr": "two"})) == "one\ntwo"

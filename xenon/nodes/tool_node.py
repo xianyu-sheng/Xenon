@@ -894,6 +894,7 @@ class ToolNode(
                 continue  # run_script 用 language，不能被 "lang" 标准名反向吞掉
             if std_name == "search_pattern" and action_type in {
                 "docs_fetch",
+                "tool_result_read",
                 "web_fetch",
                 "mcp_call",
             }:

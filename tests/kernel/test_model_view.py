@@ -375,3 +375,131 @@ def test_a_search_receipt_shows_what_it_found_and_how_much() -> None:
     assert search["truncated"] is True
     assert search["scanned"] == 42
     assert search["matches"][0]["file"] == "a.json"
+
+
+def _read(identifier, body, *, path="calc.py", digest="h", **kwargs):
+    return ToolReceipt(
+        receipt_id=identifier,
+        call_id=identifier,
+        raw_ref="result-" + identifier,
+        task_id="t1",
+        tool=kwargs.pop("tool", "inspect"),
+        status=kwargs.pop("status", ReceiptStatus.OK),
+        effects=(ReadFact(path=path, content=body, content_hash=digest),),
+        observation=kwargs.pop("observation", body.strip()),
+        **kwargs,
+    )
+
+
+def test_reads_share_latest_body_without_rewriting_evidence():
+    from xenon.harness.llm import (
+        build_finish_messages,
+        build_messages,
+        build_plan_messages,
+    )
+
+    ledger = Ledger.in_memory("t1")
+    body = "    unique_marker = 'retain indentation and newline'\n"
+    ledger.append_receipt(_read("r1", body))
+    ledger.append_receipt(_read("r2", body, tool="peek"))
+    ledger.append_receipt(_read("r3", body))
+    view = build_model_view(spec=_spec(), catalog=FakeCatalog(), ledger=ledger)
+    first, second, last = view.working_set
+    for row in (first, second):
+        effect = row["effects"][0]
+        assert effect["content_at_seq"] == last["seq"]
+        assert "content" not in effect and "observation" not in row
+        assert row["result_id"] == "result-" + row["receipt_id"]
+        assert row["fact_ids"]
+    assert last["effects"][0]["content"] == body
+    for render in (build_finish_messages, build_plan_messages, build_messages):
+        assert render(view)[-1]["content"].count("unique_marker") == 1
+    assert render_state(view, "events", {"limit": 2}).count("unique_marker") == 1
+    assert (
+        view.hash
+        == build_model_view(spec=_spec(), catalog=FakeCatalog(), ledger=ledger).hash
+    )
+    assert ledger.verify().valid
+    for event in ledger.read():
+        receipt = event.payload["receipt"]
+        assert receipt["effects"][0]["content"] == body
+        assert receipt["observation"] == body.strip()
+
+
+def test_read_references_require_a_visible_matching_body():
+    ledger = Ledger.in_memory("t1")
+    body = "original" * 12
+    for row in (
+        _read("a", body, observation="separate warning"),
+        _read("b", body, digest="other"),
+        _read("c", body, path="other.py"),
+        _read("d", body + "!"),
+        _read("e", body, status=ReceiptStatus.FAILED, error="failed"),
+        _read("f", body),
+        _read("g", body * 100),
+        _read("h", body * 100),
+        _read("i", body, digest=""),
+        _read("j", body, digest=""),
+    ):
+        ledger.append_receipt(row)
+    view = build_model_view(
+        spec=_spec(max_tokens=50000),
+        catalog=FakeCatalog(),
+        ledger=ledger,
+        superseded=(6,),
+    )
+    rows = view.working_set
+    assert len(rows) == 10
+    assert all("content" in row["effects"][0] for row in rows)
+    assert rows[0]["observation"] == "separate warning"
+    assert rows[4]["error"] == "failed" and rows[4]["observation"] == body
+    assert rows[5]["superseded"] and rows[5]["observation"] == body
+    assert rows[6]["effects"][0]["truncated"]["remaining_chars"] > 0
+
+
+def test_read_does_not_point_at_a_receipt_that_failed_to_fit():
+    ledger = Ledger.in_memory("t1")
+    body = "visible " * 24
+    ledger.append_receipt(_read("small", body))
+    ledger.append_receipt(_read("large", body, observation="warning " * 500))
+    view = build_model_view(
+        spec=_spec(max_tokens=550), catalog=FakeCatalog(), ledger=ledger
+    )
+    receipts = [r for r in view.working_set if r["kind"] == "tool_receipt"]
+    assert len(receipts) == 1 and receipts[0]["receipt_id"] == "small"
+    assert receipts[0]["effects"][0]["content"] == body
+
+
+def test_resolved_gap_keeps_closure_and_reopening_even_under_pressure():
+    ledger = Ledger.in_memory("t1")
+    opened = dict(
+        obligation_id="test", kind="test_passed", target="calc.py", reason="missing"
+    )
+    closed = dict(obligation_id="test", reason="verified by a later fact")
+    ledger.append(EventKind.DEBT_OPENED, EventSource.GATE, opened)
+    ledger.append(EventKind.DEBT_CLOSED, EventSource.GATE, closed)
+    ledger.append(EventKind.DEBT_OPENED, EventSource.GATE, opened)
+
+    def project(*superseded):
+        return build_model_view(
+            spec=_spec(max_tokens=1),
+            catalog=FakeCatalog(),
+            ledger=ledger,
+            superseded=superseded,
+        ).working_set
+
+    resolved, current = project()
+    assert resolved == dict(
+        closed,
+        seq=2,
+        kind="debt_closed",
+        opened_seq=1,
+        target="calc.py",
+        debt_kind="test_passed",
+    )
+    assert current["seq"] == 3 and current["reason"] == "missing"
+    assert len(project(1)) == len(project(2)) == 3
+    ledger.append(EventKind.DEBT_OPENED, EventSource.GATE, opened)
+    ledger.append(EventKind.DEBT_CLOSED, EventSource.GATE, closed)
+    assert [r["seq"] for r in project()] == [2, 3, 4, 5]
+    assert ledger.verify().valid and len(ledger.read()) == 5
