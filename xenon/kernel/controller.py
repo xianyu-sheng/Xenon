@@ -204,6 +204,17 @@ def _unique_facts(matches: Sequence[Fact]) -> tuple[Fact, ...]:
     return tuple(result)
 
 
+def obligation_claim(obligation: Obligation) -> Claim:
+    return Claim(
+        id=obligation.id,
+        kind=obligation.kind,
+        target=obligation.target,
+        expect=dict(obligation.expect),
+        source=ClaimSource.USER,
+        since_seq=obligation.since_seq,
+    )
+
+
 class ClaimResolver:
     """Bind a claim to facts; zero/multi matches are explicit, never guessed."""
 
@@ -213,7 +224,10 @@ class ClaimResolver:
         ledger: Any,
         up_to_seq: int | None = None,
     ) -> Resolution:
-        facts = index_facts(ledger, up_to_seq=up_to_seq)
+        return self.resolve_facts(claim, index_facts(ledger, up_to_seq=up_to_seq))
+
+    def resolve_facts(self, claim: Claim, facts: Sequence[Fact]) -> Resolution:
+        """Apply the same time window to standalone and batched checks."""
         if claim.since_seq and claim.kind is not PropositionKind.NO_STRAY_CHANGES:
             facts = tuple(item for item in facts if item.seq > claim.since_seq)
         # ``no_stray_changes`` is a *state* predicate: what matters is the
@@ -529,15 +543,16 @@ class VerificationController:
         "is there a fact for what you just did", never "was it the right thing".
         """
 
-        verdicts: list[Verdict] = []
-        for obligation in step.expects:
-            verdicts.append(self._obligation_verdict(obligation, ledger))
-        if verdicts:
-            return tuple(verdicts)
-        derived = _implied_obligations(step, since_seq=since_seq)
-        for obligation in derived:
-            verdicts.append(self._obligation_verdict(obligation, ledger))
-        return tuple(verdicts)
+        obligations = step.expects or _implied_obligations(step, since_seq=since_seq)
+        return self.obligation_verdicts(obligations, ledger)
+
+    def obligation_verdicts(
+        self, obligations: Sequence[Obligation], ledger: Any
+    ) -> tuple[Verdict, ...]:
+        claims = tuple(map(obligation_claim, obligations))
+        return self._verdicts_for(
+            claims, self.resolve_many(claims, ledger), VerificationStage.V1
+        )
 
     def resolve(self, claim: Claim, ledger: Any) -> Resolution:
         """Resolve one claim; callers use this to report resolutions honestly."""
@@ -547,37 +562,35 @@ class VerificationController:
     def resolve_many(
         self, claims: Sequence[Claim], ledger: Any
     ) -> tuple[Resolution, ...]:
-        """Resolve several claims against **one** index of the ledger.
-
-        ``resolve`` re-indexes the ledger per call, so resolving N claims that
-        way scans the ledger N times.  Coverage asks about every obligation
-        after every receipt, and obligations are uncapped (a 30-step plan has
-        30+ obligations), so that is the difference between one pass and
-        thirty.
-
-        The judgement is unchanged: each claim reaches ``ClaimResolver._resolve``
-        with exactly the facts ``resolve`` would have given it — the full list,
-        or the `since_seq` slice, per claim.  Only the indexing is shared.
-        """
-
+        """Share an index within one batch only. Custom resolvers own their reads."""
         if not claims:
             return ()
+        if type(self._resolver) is not ClaimResolver:
+            return tuple(self.resolve(claim, ledger) for claim in claims)
         facts = index_facts(ledger)
-        resolutions: list[Resolution] = []
-        for claim in claims:
-            window = facts
-            # Same rule as `ClaimResolver.resolve`: a state predicate like
-            # ``no_stray_changes`` describes now, not "since the obligation was
-            # declared", so it is judged against every observation.
-            if claim.since_seq and claim.kind is not PropositionKind.NO_STRAY_CHANGES:
-                window = tuple(item for item in facts if item.seq > claim.since_seq)
-            resolutions.append(self._resolver._resolve(claim, window))
-        return tuple(resolutions)
+        return tuple(self._resolver.resolve_facts(claim, facts) for claim in claims)
 
+    def _verdicts_for(
+        self,
+        claims: Sequence[Claim],
+        resolutions: Sequence[Resolution],
+        stage: VerificationStage,
+    ) -> tuple[Verdict, ...]:
+        return tuple(
+            self._resolution_verdict(claim.id, resolution, stage)
+            for claim, resolution in zip(claims, resolutions, strict=True)
+        )
 
-    def audit(
-        self, claim: Claim | None, ledger: Any, debt: Sequence[Debt]
-    ) -> Verdict:
+    def audit_many(
+        self, claims: Sequence[Claim], ledger: Any
+    ) -> tuple[tuple[Verdict, ...], tuple[Resolution, ...]]:
+        """Emit final verdicts and their supporting resolutions from the same pass."""
+        resolutions = self.resolve_many(claims, ledger)
+        return self._verdicts_for(
+            claims, resolutions, VerificationStage.V2
+        ), resolutions
+
+    def audit(self, claim: Claim | None, ledger: Any, debt: Sequence[Debt]) -> Verdict:
         if claim is None:
             # No claim means nothing was asserted, so there is nothing to
             # confirm.  This used to return SATISFIED, which made a task that
@@ -662,18 +675,7 @@ class VerificationController:
     def _obligation_verdict(
         self, obligation: Obligation, ledger: Any
     ) -> Verdict:
-        claim = Claim(
-            id=obligation.id,
-            kind=obligation.kind,
-            target=obligation.target,
-            expect=dict(obligation.expect),
-            source=ClaimSource.USER,
-            since_seq=obligation.since_seq,
-        )
-        resolution = self._resolver.resolve(claim, ledger)
-        return self._resolution_verdict(
-            obligation.id, resolution, VerificationStage.V1
-        )
+        return self.obligation_verdicts((obligation,), ledger)[0]
 
     @staticmethod
     def _resolution_verdict(

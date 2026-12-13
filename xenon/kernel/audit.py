@@ -13,8 +13,6 @@ from typing import Any, Sequence
 from xenon.kernel.contracts import (
     AuditProposal,
     AuditReport,
-    Claim,
-    ClaimSource,
     CoverageClaim,
     CoverageRow,
     FsWrite,
@@ -33,6 +31,7 @@ from xenon.kernel.controller import (
     Fact,
     _path_match,
     index_facts,
+    obligation_claim,
 )
 
 
@@ -54,15 +53,11 @@ class CoverageBinder:
         if obligation.kind is PropositionKind.PUSHED:
             return self._bind_push(obligation, facts)
 
-        claim = Claim(
-            id=obligation.id,
-            kind=obligation.kind,
-            target=obligation.target,
-            expect=dict(obligation.expect),
-            source=ClaimSource.USER,
-            since_seq=obligation.since_seq,
-        )
-        resolution = self._resolver.resolve(claim, ledger)
+        claim = obligation_claim(obligation)
+        if type(self._resolver) is ClaimResolver:
+            resolution = self._resolver.resolve_facts(claim, facts)
+        else:
+            resolution = self._resolver.resolve(claim, ledger)
         if resolution.status is not ResolutionStatus.ABSTAINED:
             return CoverageRow(
                 obligation_id=obligation.id,

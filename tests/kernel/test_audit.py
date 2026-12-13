@@ -392,3 +392,73 @@ def test_audit_provider_invalid_type_is_recorded() -> None:
     event = next(iter(ledger.read(EventKind.AUDIT_PROPOSED)))
     assert event.payload.get("status") == "error"
     assert "non-AuditProposal" in event.payload.get("reason", "")
+
+
+def test_batch_reads_once_per_event_kind_and_refreshes_after_append():
+    from dataclasses import replace
+    from unittest.mock import patch
+
+    from xenon.kernel.contracts import StepContract, StepKind
+    from xenon.kernel.controller import obligation_claim
+    from xenon.ledger.events import EventSource
+
+    ledger = Ledger.in_memory("task-1")
+    _append(ledger, FsWrite(paths=("a.py",), changed=True))
+    ledger.append(
+        EventKind.WORKSPACE_PROBED, EventSource.FILESYSTEM, {"type": "workspace_probe"}
+    )
+    first = _obligation(PropositionKind.FILE_CHANGED, "a.py")
+    later = replace(first, id="later", since_seq=ledger.watermark())
+    state = replace(
+        _obligation(PropositionKind.NO_STRAY_CHANGES), since_seq=ledger.watermark()
+    )
+    items = (first, later, state)
+    step = StepContract(id=1, kind=StepKind.EDIT, expects=items)
+    claims = tuple(map(obligation_claim, items))
+    controller = VerificationController()
+    expected = tuple(controller.resolve(c, ledger) for c in claims)
+    checks = tuple(controller.audit(c, ledger, ()) for c in claims)
+    with patch.object(ledger, "read", wraps=ledger.read) as read:
+        for batch in (
+            lambda: controller.close_step(step, ledger),
+            lambda: AuditCoordinator().audit(items, ledger).verdicts,
+        ):
+            read.reset_mock()
+            verdicts = batch()
+            assert [v.status for v in verdicts] == [
+                VerdictStatus.SATISFIED,
+                VerdictStatus.VIOLATED,
+                VerdictStatus.SATISFIED,
+            ]
+            assert read.call_count <= 2
+        read.reset_mock()
+        assert controller.audit_many(claims, ledger) == (checks, expected)
+        assert read.call_count <= 2
+        read.reset_mock()
+        assert controller.audit_many((), ledger) == ((), ())
+        assert not read.called
+    _append(ledger, FsWrite(paths=("a.py",), changed=True))
+    assert controller.close_step(step, ledger)[1].status is VerdictStatus.SATISFIED
+    assert (
+        AuditCoordinator().audit(items, ledger).coverage[1].status
+        is ResolutionStatus.BOUND
+    )
+
+
+def test_custom_resolver_remains_authoritative_for_batches():
+    from xenon.kernel.contracts import Resolution
+    from xenon.kernel.controller import ClaimResolver
+
+    class Custom(ClaimResolver):
+        def resolve(self, claim, ledger, up_to_seq=None):
+            return Resolution(
+                claim_id=claim.id, status=ResolutionStatus.BOUND, fact_ids=("custom",)
+            )
+
+    item = _obligation(PropositionKind.FILE_CHANGED, "a.py")
+    ledger = Ledger.in_memory("task-1")
+    resolver = Custom()
+    assert CoverageBinder(resolver).bind(item, ledger).fact_ids == ("custom",)
+    assert VerificationController(resolver).obligation_verdicts([item], ledger)[
+        0
+    ].fact_ids == ("custom",)

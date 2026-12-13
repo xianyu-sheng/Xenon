@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 同一批步骤验证和审计共用事实索引，最终声明与判定共用解析结果。移除重复交付预检。[调用次数对照](docs/evidence/finish-runtime/)
+
 - 自适应计划可复用已核实的单文件写入，记录原回执编号。重复的无变化写入保留证据缺口。
   `xenon metrics` 标记可能重复的读取和 pytest 运行，仍执行显式复测。[判定条件](docs/reference/HARNESS.md)
 

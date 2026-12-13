@@ -1963,3 +1963,36 @@ def test_releasing_exhausted_step_does_not_consume_next_step():
     ]
     assert released == ["1"]
     assert [e.step_id for e in ledger.read(EventKind.TOOL_STARTED)] == ["2"]
+
+
+def test_finalizer_runs_one_preflight_and_respects_custom_controller():
+    from unittest.mock import patch
+
+    class CustomController(VerificationController):
+        def audit(self, claim, ledger, debt):
+            self.audited = claim.id
+            return super().audit(claim, ledger, debt)
+
+    controller = CustomController()
+    finalizer = FakeFinalizer()
+    runtime = LoopRuntime(
+        catalog=FakeCatalog(),
+        gateway=FakeGateway(),
+        controller=controller,
+        ledger=Ledger.in_memory("task-1"),
+        finalizer=finalizer,
+    )
+    claim = Claim(id="edit", kind=PropositionKind.FILE_CHANGED, target="calc/add.py")
+    strategy = ScriptedStrategy(
+        [
+            CallTool(ToolIntent(capability=Capability.EDIT, targets=("calc/add.py",))),
+            Finish("done", claims=(claim,)),
+        ]
+    )
+    with patch.object(
+        runtime, "_preflight_delivery", wraps=runtime._preflight_delivery
+    ) as check:
+        runtime.run(_calc_spec(), strategy)
+    assert finalizer.calls == 1
+    assert controller.audited == "edit"
+    assert check.call_count == 1

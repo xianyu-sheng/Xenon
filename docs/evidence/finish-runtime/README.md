@@ -76,3 +76,19 @@ cat "$lab/current.jsonl"
 ```bash
 python -m pytest -q tests/kernel/test_plan_rounds.py::test_three_rounds_then_deliver_with_gaps
 ```
+
+## 验证阶段的重复计算
+
+对照 fa07df2 与批量验证版本。两次安装分别运行上述加法计划，使用 Python 3.12
+的 cProfile 统计 `xenon exec` 内部函数调用次数。两份输出与
+[去重后的摘要](after-dedup.jsonl) 一致，包括提交数、证据状态、事件数和事件指纹。
+
+| 用例 | 构建事实索引 | 解析工具回执 | 交付预检 |
+|---|---:|---:|---:|
+| 正确实现 | 18 → 14 | 37 → 25 | 2 → 1 |
+| 错误实现 | 19 → 15 | 29 → 21 | 1 → 1 |
+
+复现时将上方脚本的基线改为 fa07df2，在调用 run.py 时追加 `--profile`，
+两份 JSONL 均与 after-dedup.jsonl 比较。计数写入标准错误，独立复测和回放
+不计入。每批检查共用一次索引，下一批重新读取账本。提交前后可能有新证据，
+因此仍分别检查。这些数字仅反映这两个用例的内部调用次数。

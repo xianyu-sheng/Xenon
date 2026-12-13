@@ -66,6 +66,7 @@ from xenon.kernel.contracts import (
     has_written_payload,
     written_paths,
 )
+from xenon.kernel.controller import VerificationController as DefaultController
 from xenon.kernel.controller import index_facts
 from xenon.kernel.finalize import FinalizeDecision, FinalizeGuard
 from xenon.kernel.loop_signals import DEFAULT_MAX_IDENTICAL, StuckDetector
@@ -1336,35 +1337,24 @@ class LoopRuntime:
         }
         if not superseded:
             return
-        retired: set[str] = set()
+        # Only when retiring a stale plan promise, creating and changing
+        # the target are alternative evidence for the same outcome (#520).
+        alternatives = {
+            PropositionKind.FILE_CREATED: PropositionKind.FILE_CHANGED,
+            PropositionKind.FILE_CHANGED: PropositionKind.FILE_CREATED,
+        }
+        candidates = []
         for debt in self._debt:
-            if debt.obligation.id not in superseded:
-                continue
-            verdict = self._controller._obligation_verdict(
-                debt.obligation, self._readonly
-            )
-            if verdict.status is VerdictStatus.SATISFIED:
-                retired.add(debt.obligation.id)
-                continue
-            # "created" and "changed" are the same outcome for a file target:
-            # the file now holds the work.  A plan that promised to *create* a
-            # file, then edited a file that already existed, never satisfies
-            # "no created file fact"; the mirror image (promised to *change* a
-            # file, then created it new) never satisfies "no changed file
-            # fact".  Either way the re-plan legitimately re-scoped the file
-            # shape, and retiring the stale promise as satisfied-by-the-other-
-            # kind is what stops it becoming permanent debt (#520).
-            other_kind = {
-                PropositionKind.FILE_CREATED: PropositionKind.FILE_CHANGED,
-                PropositionKind.FILE_CHANGED: PropositionKind.FILE_CREATED,
-            }.get(debt.obligation.kind)
-            if other_kind is not None:
-                alt = self._controller._obligation_verdict(
-                    replace(debt.obligation, kind=other_kind),
-                    self._readonly,
-                )
-                if alt.status is VerdictStatus.SATISFIED:
-                    retired.add(debt.obligation.id)
+            item = debt.obligation
+            if item.id in superseded:
+                candidates.append(item)
+                if item.kind in alternatives:
+                    candidates.append(replace(item, kind=alternatives[item.kind]))
+        retired = {
+            verdict.obligation_id
+            for verdict in self._obligation_verdicts(candidates)
+            if verdict.status is VerdictStatus.SATISFIED
+        }
         kept: list[Debt] = []
         for debt in self._debt:
             if debt.obligation.id not in superseded:
@@ -1852,9 +1842,8 @@ class LoopRuntime:
 
         if self._plan_steps or not self._edit_steps:
             return ()
-        verdicts: list[Verdict] = []
-        for step_id, obligation in self._edit_steps:
-            verdict = self._controller._obligation_verdict(obligation, self._readonly)
+        verdicts = self._obligation_verdicts([item for _, item in self._edit_steps])
+        for (step_id, _), verdict in zip(self._edit_steps, verdicts, strict=True):
             self._verdicts.append(verdict)
             self._append(
                 EventKind.STEP_VERDICT,
@@ -1862,9 +1851,15 @@ class LoopRuntime:
                 _verdict_payload(verdict),
                 step_id=str(step_id),
             )
-            verdicts.append(verdict)
         self._sync_debt(verdicts)
-        return tuple(verdicts)
+        return verdicts
+
+    def _obligation_verdicts(self, items: Sequence[Obligation]) -> tuple[Verdict, ...]:
+        if type(self._controller) is DefaultController:
+            return self._controller.obligation_verdicts(items, self._readonly)
+        return tuple(
+            self._controller._obligation_verdict(item, self._readonly) for item in items
+        )
 
     def _owes_a_write(self, receipt: ToolReceipt) -> bool:
         """Whether the active step still has its own concrete edit to apply.
@@ -2172,9 +2167,7 @@ class LoopRuntime:
         # dropped, so #420's "lesson candidate" never existed).
         self._sync_debt(preflight_audit.verdicts)
 
-        finalizer_outcome = None
-        if self._finalizer is not None and self._preflight_delivery(claims):
-            finalizer_outcome = self._invoke_finalizer(claims)
+        finalizer_outcome = self._invoke_finalizer(claims)
         self._close_remaining_steps()
         self._sync_debt(self._verdicts)
 
@@ -2286,25 +2279,19 @@ class LoopRuntime:
             )
 
         self._transition(TaskPhase.AUDITING, "finish requested")
-        checks: tuple[Verdict, ...]
-        if claims:
+        # Empty claims produce no synthetic task verdict. V1 and coverage
+        # still decide whether anything was actually verified.
+        if type(self._controller) is DefaultController:
+            checks, resolutions = self._controller.audit_many(claims, self._readonly)
+        else:
             checks = tuple(
                 self._controller.audit(claim, self._readonly, tuple(self._debt))
                 for claim in claims
             )
-        else:
-            # No claim means the model asserted nothing beyond "done".  Do not
-            # synthesise a task verdict here: V2 coverage below is what says
-            # whether the task's obligations were met, and the per-step V1
-            # verdicts already record whether the work happened.  A made-up
-            # verdict used to both block the commit and, in the zero-obligation
-            # case, report the run as verified.
-            checks = ()
+            resolutions = tuple(
+                self._controller.resolve(claim, self._readonly) for claim in claims
+            )
         self._verdicts.extend(checks)
-
-        resolutions = tuple(
-            self._controller.resolve(claim, self._readonly) for claim in claims
-        )
         for resolution in resolutions:
             self._append(
                 EventKind.CLAIM_RESOLVED,
@@ -2647,13 +2634,15 @@ class LoopRuntime:
         ):
             return False
         existing = self._last_commit_sha()
-        for claim in claims:
-            if claim.kind is PropositionKind.COMMIT_CREATED and not existing:
-                continue
-            resolution = self._controller.resolve(claim, self._readonly)
-            if resolution.status is not ResolutionStatus.BOUND:
-                return False
-        return True
+        pending = [
+            claim for claim in claims
+            if existing or claim.kind is not PropositionKind.COMMIT_CREATED
+        ]
+        if type(self._controller) is DefaultController:
+            resolutions = self._controller.resolve_many(pending, self._readonly)
+        else:
+            resolutions = (self._controller.resolve(c, self._readonly) for c in pending)
+        return all(r.status is ResolutionStatus.BOUND for r in resolutions)
 
     def _collect_audit_proposal(
         self, obligations: Sequence[Obligation]

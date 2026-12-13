@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import pstats
 import subprocess
 import sys
 import tempfile
@@ -43,8 +44,10 @@ def exercise(root, broken):
     path.write_text(json.dumps(plan))
     output = root / "result.json"
     cli = (sys.executable, "-m", "xenon.main")
+    profile = root / "exec.prof"
+    flags = ("-m", "cProfile", "-o", profile) if "--profile" in sys.argv else ()
     run(
-        *cli,
+        cli[0], *flags, *cli[1:],
         "exec",
         "--plan",
         path,
@@ -96,6 +99,14 @@ def exercise(root, broken):
             ]
         )
     digest = hashlib.sha256(json.dumps(trace, sort_keys=True).encode()).hexdigest()
+    if flags:
+        counts = {
+            name: data[1]
+            for (file, _, name), data in pstats.Stats(str(profile)).stats.items()
+            if "/xenon/" in Path(file).as_posix()
+            and name in {"index_facts", "receipt_from_payload", "_preflight_delivery"}
+        }
+        print(result["evidence_status"], json.dumps(counts, sort_keys=True), file=sys.stderr)
     return dict(
         evidence=result["evidence_status"],
         events=len(trace),
