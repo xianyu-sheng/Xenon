@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from tests.kernel.test_north_star import _runtime
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.harness.llm import ModelConfig, _call_model
 from xenon.kernel.cancel import ModelCancelled
 from xenon.kernel.contracts import TaskPhase, TaskSpec
@@ -75,7 +75,7 @@ def test_cancel_ends_the_run_as_aborted_not_failed():
 
     result = runtime.run(
         TaskSpec(task_id="task-cancel", objective="inspect", workspace="."),
-        __import__("tests.kernel.test_north_star", fromlist=["ScriptedStrategy"]).ScriptedStrategy([]),
+        ScriptedStrategy([]),
     )
 
     assert result.phase is TaskPhase.ABORTED
@@ -89,8 +89,6 @@ def test_cancel_ends_the_run_as_aborted_not_failed():
 
 def test_model_cancel_is_reported_as_its_own_reason():
     """`model call cancelled` and `cancelled` must stay distinguishable."""
-
-    from tests.kernel.test_north_star import ScriptedStrategy
 
     ledger = Ledger.in_memory("task-cancel")
     runtime = _runtime(ledger)
@@ -114,8 +112,6 @@ def test_model_cancel_is_reported_as_its_own_reason():
 
 
 def test_cancel_is_not_a_budget_block():
-    from tests.kernel.test_north_star import ScriptedStrategy
-
     ledger = Ledger.in_memory("task-cancel")
     runtime = _runtime(ledger)
 
@@ -142,7 +138,7 @@ def test_cancel_writes_a_resumable_interrupt_marker():
 
     runtime.run(
         TaskSpec(task_id="task-cancel", objective="inspect", workspace="."),
-        __import__("tests.kernel.test_north_star", fromlist=["ScriptedStrategy"]).ScriptedStrategy([]),
+        ScriptedStrategy([]),
     )
 
     interrupts = [e for e in ledger.read() if e.kind is EventKind.INTERRUPT]
@@ -152,8 +148,6 @@ def test_cancel_writes_a_resumable_interrupt_marker():
 
 def test_model_cancel_during_propose_is_also_resumable():
     """The in-flight cancel path and the between-calls path share one marker."""
-
-    from tests.kernel.test_north_star import ScriptedStrategy
 
     ledger = Ledger.in_memory("task-cancel")
     runtime = _runtime(ledger)
@@ -177,7 +171,6 @@ def test_model_cancel_during_propose_is_also_resumable():
 def test_canceled_turn_projects_as_resumable():
     """The reader learns "can I continue?" from a machine field, not prose."""
 
-    from tests.kernel.test_north_star import ScriptedStrategy
     from xenon.ledger.projections import project_task_state
 
     ledger = Ledger.in_memory("task-cancel")
@@ -196,7 +189,6 @@ def test_canceled_turn_projects_as_resumable():
 def test_a_crash_is_an_interrupt_not_a_verdict():
     """A strategy that raises leaves an INTERRUPT marker, not just a FAILED."""
 
-    from tests.kernel.test_north_star import ScriptedStrategy
     from xenon.ledger.projections import project_task_state
 
     ledger = Ledger.in_memory("task-crash")

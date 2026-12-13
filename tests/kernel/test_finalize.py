@@ -5,11 +5,12 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from tests.kernel.test_north_star import (
+from tests.kernel.fakes import (
     FakeCatalog,
     FakeGateway,
     ScriptedStrategy,
     _calc_spec,
+    _runtime,
 )
 from xenon.kernel.contracts import (
     CallTool,
@@ -208,13 +209,7 @@ def test_delivered_event_carries_attributed_and_unverified_paths() -> None:
     from stray worktree dirt, and ``unverified_paths`` was silently dropped.
     """
     ledger = Ledger.in_memory("task-1")
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        worktree_probe=Probe(("out.csv",)),
-    )
+    runtime = _runtime(ledger, worktree_probe=Probe(("out.csv",)))
     runtime.run(
         _calc_spec(),
         ScriptedStrategy(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.harness.intake import derive_obligations
 from xenon.kernel.contracts import PropositionKind
 
@@ -179,7 +180,6 @@ def test_comma_separated_file_lists_share_one_governing_verb() -> None:
 def test_a_violated_task_obligation_blocks_delivery_not_execution(tmp_path: Path) -> None:
     """The rule: the agent runs; if the task level cannot confirm it, the run is
     *disclosed* as unverified.  Execution is never cut short."""
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import (
         Finish,
         Obligation,

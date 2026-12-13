@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-from tests.kernel.test_north_star import (
-    FakeCatalog,
-    FakeGateway,
-    ScriptedStrategy,
-)
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.audit import AuditCoordinator, CoverageBinder
 from xenon.kernel.contracts import (
     AuditProposal,
@@ -27,7 +23,6 @@ from xenon.kernel.contracts import (
     VerdictStatus,
 )
 from xenon.kernel.controller import VerificationController
-from xenon.kernel.runtime import LoopRuntime
 from xenon.ledger.events import EventKind
 from xenon.ledger.store import Ledger
 
@@ -148,12 +143,7 @@ def test_unresolved_obligation_becomes_v2_debt_without_finalizer() -> None:
             ),
         ),
     )
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-    )
+    runtime = _runtime(ledger)
     result = runtime.run(
         spec,
         ScriptedStrategy(
@@ -206,13 +196,7 @@ def test_preflight_audit_prevents_finalizer_commit() -> None:
             ),
         ),
     )
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        finalizer=Finalizer(),
-    )
+    runtime = _runtime(ledger, finalizer=Finalizer())
     result = runtime.run(
         spec,
         ScriptedStrategy(
@@ -261,13 +245,7 @@ def test_audit_provider_is_only_a_proposal() -> None:
             ),
         ),
     )
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        audit_provider=provider,
-    )
+    runtime = _runtime(ledger, audit_provider=provider)
     result = runtime.run(
         spec,
         ScriptedStrategy(
@@ -298,12 +276,7 @@ def test_audit_round_budget_blocks_before_a_second_audit() -> None:
         workspace=".",
         budget=Budget(max_audit_rounds=0),
     )
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-    )
+    runtime = _runtime(ledger)
     result = runtime.run(
         spec,
         ScriptedStrategy([Finish("done")]),
@@ -349,13 +322,7 @@ def _audit_provider_result(provider):
             ),
         ),
     )
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        audit_provider=provider,
-    )
+    runtime = _runtime(ledger, audit_provider=provider)
     result = runtime.run(
         spec,
         ScriptedStrategy(

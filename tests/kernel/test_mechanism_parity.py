@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.kernel.fakes import FakeCatalog, FakeGateway, ScriptedStrategy, _runtime
 from xenon.kernel.contracts import Budget, EvidenceStatus, TaskMode, TaskSpec
 from xenon.kernel.loop_signals import StuckDetector
 from xenon.kernel.runtime import LoopRuntime
@@ -19,7 +20,6 @@ from xenon.ledger.store import Ledger
 
 
 def _fakes():
-    from tests.kernel.test_north_star import FakeCatalog, FakeGateway  # noqa: PLC0415
     from xenon.kernel.controller import VerificationController  # noqa: PLC0415
 
     return {
@@ -220,10 +220,6 @@ def test_repeated_tool_call_stops_tools_before_it_blocks():
     and calls for an answer; a call *after* that is what blocks the run.
     """
 
-    from tests.kernel.test_north_star import (  # noqa: PLC0415
-        ScriptedStrategy,
-        _runtime,
-    )
     from xenon.kernel.contracts import CallTool, Capability, ToolIntent
     from xenon.ledger.store import Ledger
 
@@ -456,7 +452,6 @@ def test_a_forced_finish_allows_exactly_one_more_tool_call():
     needs one more call, that call is allowed — once, recorded — instead of the
     run dying because the kernel changed the rules mid-thought.
     """
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import (
         CallTool,
         Capability,

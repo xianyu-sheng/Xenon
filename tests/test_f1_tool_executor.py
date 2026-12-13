@@ -3,7 +3,6 @@
 from xenon.engine.circuit_breaker import CircuitBreaker
 from xenon.engine.context import AgentContext
 from xenon.engine.tool_tracker import ToolExecutionTracker
-from xenon.nodes import tool_executor as te_mod
 from xenon.nodes.tool_executor import (
     ToolExecutor,
     classify_tool,
@@ -182,42 +181,19 @@ class TestCircuitBreaker:
 
 
 # ── ToolExecutor 流水线 ────────────────────────────────────
-class _FakeNode:
-    """替代 ToolNode：按脚本返回结果。"""
-
-    script: list = []
-
-    def __init__(self, name, action_type=None, **params):
-        self.action_type = action_type
-
-    @staticmethod
-    def normalize_params(p):
-        return p
-
-    def execute(self, context):
-        if not _FakeNode.script:
-            return {"success": True, "content": "default"}
-        return _FakeNode.script.pop(0)
-
-
-def _executor(monkeypatch, *, retry_attempts=2):
-    monkeypatch.setattr(te_mod, "ToolNode", _FakeNode)
-    return ToolExecutor(retry_attempts=retry_attempts)
-
-
 class TestToolExecutorPipeline:
-    def test_unknown_tool_returns_failure(self, monkeypatch):
-        ex = _executor(monkeypatch)
+    def test_unknown_tool_returns_failure(self, tool_script):
+        ex = ToolExecutor(retry_attempts=2)
         r = ex.execute(
             "no_such_tool", {"x": 1}, AgentContext(), tools={"read_file": {}}
         )
         assert r.success is False
         assert "未知工具" in r.observation
 
-    def test_param_hallucination_blocked(self, monkeypatch):
+    def test_param_hallucination_blocked(self, tool_script):
         """≥3 条命中才在流水线里拦截（2 条只警告放行）。"""
-        _FakeNode.script = [{"success": True, "content": "must not execute"}]
-        ex = _executor(monkeypatch)
+        tool_script[:] = [{"success": True, "content": "must not execute"}]
+        ex = ToolExecutor(retry_attempts=2)
         r = ex.execute(
             "write_file",
             # 函数签名 + Windows 非法字符 + 中文占比过高
@@ -231,12 +207,12 @@ class TestToolExecutorPipeline:
         assert r.success is False
         assert "参数校验失败" in r.observation
         assert r.attempts == 0
-        assert len(_FakeNode.script) == 1
+        assert len(tool_script) == 1
 
-    def test_param_two_hits_warn_and_execute(self, monkeypatch):
+    def test_param_two_hits_warn_and_execute(self, tool_script):
         """2 条命中：记录警告但继续执行，不再拦截。"""
-        _FakeNode.script = [{"success": True, "content": "executed"}]
-        ex = _executor(monkeypatch)
+        tool_script[:] = [{"success": True, "content": "executed"}]
+        ex = ToolExecutor(retry_attempts=2)
         r = ex.execute(
             "write_file",
             {"file_path": "def foo():->: <bad>", "content": "x"},
@@ -246,9 +222,9 @@ class TestToolExecutorPipeline:
         assert r.success is True
         assert r.observation == "executed"
 
-    def test_success_path(self, monkeypatch):
-        _FakeNode.script = [{"success": True, "content": "hello"}]
-        ex = _executor(monkeypatch)
+    def test_success_path(self, tool_script):
+        tool_script[:] = [{"success": True, "content": "hello"}]
+        ex = ToolExecutor(retry_attempts=2)
         r = ex.execute(
             "read_file", {"file_path": "/x"}, AgentContext(), tools={"read_file": {}}
         )
@@ -257,25 +233,26 @@ class TestToolExecutorPipeline:
         assert r.tool_class == "INFO"
         assert r.attempts == 1
 
-    def test_retry_on_transient_then_success(self, monkeypatch):
-        _FakeNode.script = [
+    def test_retry_on_transient_then_success(self, tool_script):
+        tool_script[:] = [
             {"success": False, "error": "connection timeout"},
             {"success": False, "error": "429 rate limit"},
             {"success": True, "content": "ok"},
         ]
-        ex = _executor(monkeypatch, retry_attempts=3)
+        ex = ToolExecutor(retry_attempts=3)
         r = ex.execute(
             "read_file", {"file_path": "/x"}, AgentContext(), tools={"read_file": {}}
         )
         assert r.success is True
         assert r.attempts == 3
+        assert r.observation == "ok" and not tool_script
 
-    def test_stateful_tool_is_never_replayed_after_timeout(self, monkeypatch):
-        _FakeNode.script = [
+    def test_stateful_tool_is_never_replayed_after_timeout(self, tool_script):
+        tool_script[:] = [
             {"success": False, "error": "git clone timeout"},
             {"success": True, "content": "would duplicate the operation"},
         ]
-        ex = _executor(monkeypatch, retry_attempts=3)
+        ex = ToolExecutor(retry_attempts=3)
 
         result = ex.execute(
             "clone_repo",
@@ -286,10 +263,10 @@ class TestToolExecutorPipeline:
 
         assert result.success is False
         assert result.attempts == 1
-        assert len(_FakeNode.script) == 1
+        assert len(tool_script) == 1
 
-    def test_tool_owned_fallback_can_disable_executor_retry(self, monkeypatch):
-        _FakeNode.script = [
+    def test_tool_owned_fallback_can_disable_executor_retry(self, tool_script):
+        tool_script[:] = [
             {
                 "success": False,
                 "error": "GitHub API rate limit",
@@ -297,7 +274,7 @@ class TestToolExecutorPipeline:
             },
             {"success": True, "content": "unexpected retry"},
         ]
-        ex = _executor(monkeypatch, retry_attempts=3)
+        ex = ToolExecutor(retry_attempts=3)
 
         result = ex.execute(
             "github_fetch",
@@ -308,20 +285,20 @@ class TestToolExecutorPipeline:
 
         assert result.success is False
         assert result.attempts == 1
-        assert len(_FakeNode.script) == 1
+        assert len(tool_script) == 1
 
-    def test_terminal_error_no_retry(self, monkeypatch):
-        _FakeNode.script = [{"success": False, "error": "文件不存在"}]
-        ex = _executor(monkeypatch, retry_attempts=3)
+    def test_terminal_error_no_retry(self, tool_script):
+        tool_script[:] = [{"success": False, "error": "文件不存在"}]
+        ex = ToolExecutor(retry_attempts=3)
         r = ex.execute(
             "read_file", {"file_path": "/x"}, AgentContext(), tools={"read_file": {}}
         )
         assert r.success is False
         assert r.attempts == 1  # 终端错误未重试
 
-    def test_breaker_opens_after_consecutive_failures(self, monkeypatch):
-        _FakeNode.script = [{"success": False, "error": "timeout"}] * 10
-        ex = _executor(monkeypatch, retry_attempts=1)
+    def test_breaker_opens_after_consecutive_failures(self, tool_script):
+        tool_script[:] = [{"success": False, "error": "timeout"}] * 3
+        ex = ToolExecutor(retry_attempts=1)
         # 连续 3 次 execute 失败 → 第 4 次断路器拒绝
         for _ in range(3):
             r = ex.execute(
@@ -336,10 +313,11 @@ class TestToolExecutorPipeline:
         )
         assert r4.success is False
         assert "断路器" in r4.observation
+        assert not tool_script
 
-    def test_tracker_recorded(self, monkeypatch):
-        _FakeNode.script = [{"success": True, "content": "data"}]
-        ex = _executor(monkeypatch)
+    def test_tracker_recorded(self, tool_script):
+        tool_script[:] = [{"success": True, "content": "data"}]
+        ex = ToolExecutor(retry_attempts=2)
         tracker = ToolExecutionTracker()
         ex.execute(
             "read_file",
@@ -352,18 +330,18 @@ class TestToolExecutorPipeline:
         rec = tracker.get_history()[0]
         assert rec["success"] is True
 
-    def test_next_hint_contextual(self, monkeypatch):
-        _FakeNode.script = [{"success": False, "error": "文件不存在: /x"}]
-        ex = _executor(monkeypatch, retry_attempts=1)
+    def test_next_hint_contextual(self, tool_script):
+        tool_script[:] = [{"success": False, "error": "文件不存在: /x"}]
+        ex = ToolExecutor(retry_attempts=1)
         r = ex.execute(
             "read_file", {"file_path": "/x"}, AgentContext(), tools={"read_file": {}}
         )
         hint = r.next_hint()
         assert "list_files" in hint or "确认路径" in hint
 
-    def test_no_tools_arg_skips_existence_check(self, monkeypatch):
+    def test_no_tools_arg_skips_existence_check(self, tool_script):
         """tools=None（Plan-Execute 场景）→ 不预检，交给 ToolNode 分发。"""
-        _FakeNode.script = [{"success": True, "content": "ok"}]
-        ex = _executor(monkeypatch)
+        tool_script[:] = [{"success": True, "content": "ok"}]
+        ex = ToolExecutor(retry_attempts=2)
         r = ex.execute("any_tool", {"x": 1}, AgentContext())  # tools=None
         assert r.success is True

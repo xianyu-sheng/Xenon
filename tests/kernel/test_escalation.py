@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tests.kernel.test_north_star import ScriptedStrategy, _runtime
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.contracts import (
     CallTool,
     Capability,

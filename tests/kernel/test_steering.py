@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.kernel.test_north_star import ScriptedStrategy, _runtime
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.contracts import (
     Budget,
     CallTool,

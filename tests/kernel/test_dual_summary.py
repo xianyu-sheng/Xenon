@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
-from tests.kernel.test_north_star import _runtime
+from tests.kernel.fakes import _runtime
 from xenon.harness.llm import ModelConfig
 from xenon.harness.summarizer import LLMSummarizer, folded_lines
 from xenon.kernel.contracts import Budget, TaskSpec

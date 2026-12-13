@@ -10,7 +10,7 @@ The rule this file exists to protect:
 
 from __future__ import annotations
 
-from tests.kernel.test_north_star import ScriptedStrategy, _runtime
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.contracts import (
     ControlDecisionKind,
     Debt,
@@ -25,7 +25,6 @@ from xenon.kernel.contracts import (
     VerificationStage,
 )
 from xenon.kernel.controller import VerificationController
-from xenon.kernel.runtime import LoopRuntime
 from xenon.ledger.events import EventKind
 from xenon.ledger.store import Ledger
 
@@ -246,17 +245,8 @@ def test_spec_flag_is_off_by_default():
 def test_the_spec_flag_reaches_the_runtime():
     """A flag that never arrives is the same as no feature at all."""
 
-    from tests.kernel.test_north_star import FakeCatalog, FakeGateway
-    from xenon.kernel.controller import VerificationController
-    from xenon.kernel.runtime import LoopRuntime
-
     ledger = Ledger.in_memory("task-1")
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-    )
+    runtime = _runtime(ledger)
     runtime.run(_spec(accept_debt=True), ScriptedStrategy([]))
 
     assert runtime._accept_debt is True
@@ -329,16 +319,8 @@ def test_an_unaccepted_unverifiable_verdict_still_abstains():
 def test_a_concrete_violation_keeps_its_reason():
     """A resolved failure must not be re-audited into a generic abstain."""
 
-    from tests.kernel.test_north_star import FakeCatalog, FakeGateway
-    from xenon.kernel.controller import VerificationController
-
     ledger = Ledger.in_memory("task-1")
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-    )
+    runtime = _runtime(ledger)
     runtime._spec = _spec()
     runtime._phase = TaskPhase.RUNNING
     runtime._verdicts.append(
@@ -434,15 +416,7 @@ def test_carried_debt_soft_gap_stays_acceptable():
 def test_an_unverifiable_obligation_is_still_audited():
     """Only *violated* ones are skipped; abstained coverage must still run."""
 
-    from tests.kernel.test_north_star import FakeCatalog, FakeGateway
-    from xenon.kernel.controller import VerificationController
-
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=Ledger.in_memory("task-1"),
-    )
+    runtime = _runtime(Ledger.in_memory("task-1"))
     runtime._spec = _spec()
     runtime._verdicts.append(
         Verdict(
@@ -460,16 +434,8 @@ def test_an_unverifiable_obligation_is_still_audited():
 def test_a_declared_obligation_is_audited_even_when_violated():
     """Task-declared obligations are always covered; only debt wrappers skip."""
 
-    from tests.kernel.test_north_star import FakeCatalog, FakeGateway
-    from xenon.kernel.controller import VerificationController
-
     obligation = _obligation("task")
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=Ledger.in_memory("task-1"),
-    )
+    runtime = _runtime(Ledger.in_memory("task-1"))
     runtime._spec = _spec(obligations=(obligation,))
     runtime._verdicts.append(
         Verdict(

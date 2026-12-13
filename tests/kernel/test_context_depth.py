@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from tests.kernel.fakes import _runtime
 from xenon.kernel.usage import UsageTotals
 from xenon.kernel.view.base import _RECEIPT_CONTENT_CHARS, _effect_summary
 
@@ -25,7 +26,6 @@ def test_usage_tracks_the_depth_of_the_last_request() -> None:
 
 
 def test_the_status_snapshot_publishes_context_depth(monkeypatch) -> None:
-    from tests.kernel.test_north_star import _runtime
     from xenon.ledger.store import Ledger
 
     runtime = _runtime(Ledger.in_memory("ctx-depth"))
@@ -97,7 +97,6 @@ def test_read_advertises_paging() -> None:
 
 
 def _think_step_runtime():
-    from tests.kernel.test_north_star import _runtime
     from xenon.ledger.store import Ledger
 
     return _runtime(Ledger.in_memory("think-step")), Ledger

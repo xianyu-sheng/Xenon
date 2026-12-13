@@ -14,11 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from tests.kernel.test_north_star import (
-    FakeCatalog,
-    FakeGateway,
-    ScriptedStrategy,
-)
+from tests.kernel.fakes import FakeCatalog, FakeGateway, ScriptedStrategy
 from xenon.catalog.worktree import GitWorktreeProbe
 from xenon.kernel.contracts import (
     CallTool,

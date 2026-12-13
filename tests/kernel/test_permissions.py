@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from tests.kernel.test_north_star import (
+from tests.kernel.fakes import (
     FakeCatalog,
-    FakeGateway,
     ScriptedStrategy,
     _calc_spec,
+    _runtime,
 )
 from xenon.kernel.contracts import (
     Action,
@@ -273,13 +273,7 @@ def test_gateway_denial_writes_receipt_and_policy_event(tmp_path) -> None:
 def test_veto_prevents_gateway_execution(tmp_path) -> None:
     ledger = Ledger.in_memory("task-1")
     policy = PermissionPolicy(workspace=str(tmp_path))
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        policies=(policy,),
-    )
+    runtime = _runtime(ledger, policies=(policy,))
     runtime_spec = _calc_spec()
     runtime_spec = type(runtime_spec)(
         task_id=runtime_spec.task_id,
@@ -430,14 +424,7 @@ def _approval_runtime(tmp_path, approval):
         workspace=str(tmp_path),
         allow_approval=True,
     )
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        policies=(policy,),
-        approval=approval,
-    )
+    runtime = _runtime(ledger, policies=(policy,), approval=approval)
     spec = TaskSpec(
         task_id="task-1",
         objective="run custom verification",
@@ -519,14 +506,7 @@ class ExplodingApproval:
 def test_approval_without_target_fails_closed(tmp_path) -> None:
     ledger = Ledger.in_memory("task-1")
     policy = PermissionPolicy(workspace=str(tmp_path), allow_approval=True)
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        policies=(policy,),
-        approval=Approval(True),
-    )
+    runtime = _runtime(ledger, policies=(policy,), approval=Approval(True))
     result = runtime.run(
         _calc_spec(),
         ScriptedStrategy(

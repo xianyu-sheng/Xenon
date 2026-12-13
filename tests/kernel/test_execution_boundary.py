@@ -1,7 +1,7 @@
 """#165 dogfood: the view states the execution boundary the policies enforce."""
 from __future__ import annotations
 
-from tests.kernel.test_north_star import FakeCatalog
+from tests.kernel.fakes import FakeCatalog, _runtime
 from xenon.kernel.contracts import TaskSpec
 from xenon.kernel.policies import PermissionMode, PermissionPolicy
 from xenon.kernel.view import build_model_view
@@ -76,7 +76,6 @@ def test_boundary_changes_the_prefix_digest(tmp_path) -> None:
 
 def test_a_broken_boundary_description_never_fails_the_run() -> None:
     """A note is cosmetic: a policy that cannot describe itself yields ''."""
-    from tests.kernel.test_north_star import _runtime
 
     class Exploding:
         def describe_boundary(self):
@@ -89,7 +88,6 @@ def test_a_broken_boundary_description_never_fails_the_run() -> None:
 
 def test_the_runtime_puts_the_boundary_into_every_view(tmp_path) -> None:
     """The boundary reaches the model view, not just the policy object."""
-    from tests.kernel.test_north_star import _runtime
     from xenon.kernel.contracts import CallTool, Capability, ToolIntent
 
     seen: list[str] = []

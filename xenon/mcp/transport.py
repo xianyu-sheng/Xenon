@@ -13,6 +13,7 @@ import logging
 import os
 import queue
 import select
+import socket
 import subprocess
 import threading
 import time
@@ -379,6 +380,7 @@ class SSETransport(MCPTransport):
         self._ready = threading.Event()
         self._closed = threading.Event()
         self._stream_thread: threading.Thread | None = None
+        self._stream_socket: socket.socket | None = None
         self._stream_error = ""
         self._post_url = ""
         self._session_headers: dict[str, str] = {}
@@ -485,9 +487,14 @@ class SSETransport(MCPTransport):
         self._closed.set()
         self._ready.clear()
         self._fail_pending("MCP SSE 连接已关闭")
-        # Close the socket *before* joining: the reader thread is parked on a
-        # read with no timeout (an idle stream is normal), so only closing the
-        # client wakes it.  Joining first would always burn the full timeout.
+        # On an idle stream, closing the client alone can leave another
+        # thread blocked in recv. Wake it before joining the reader.
+        sock = self._stream_socket
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # already disconnected
         self._client.close()
         thread = self._stream_thread
         if thread is not None and thread is not threading.current_thread():
@@ -535,6 +542,8 @@ class SSETransport(MCPTransport):
                 error = "SSE 连接关闭"
             except Exception as exc:  # noqa: BLE001 — surface as state, not traceback
                 error = f"SSE 连接失败：{exc}"
+            finally:
+                self._stream_socket = None
             if self._closed.is_set():
                 return
             self._ready.clear()
@@ -564,6 +573,11 @@ class SSETransport(MCPTransport):
             "GET", self.url, headers=headers, timeout=stream_timeout
         ) as resp:
             resp.raise_for_status()
+            stream = resp.extensions.get("network_stream")
+            if stream is not None:
+                self._stream_socket = stream.get_extra_info("socket")
+            if self._closed.is_set():
+                return
             session = resp.headers.get("mcp-session-id") or ""
             if session:
                 self._session_headers["mcp-session-id"] = session

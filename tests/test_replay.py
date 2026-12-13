@@ -10,11 +10,10 @@ import json
 
 import pytest
 
-from tests.kernel.test_north_star import (
-    FakeCatalog,
-    FakeGateway,
+from tests.kernel.fakes import (
     ScriptedStrategy,
     _calc_spec,
+    _runtime,
 )
 from xenon.kernel.contracts import (
     CallTool,
@@ -22,8 +21,6 @@ from xenon.kernel.contracts import (
     Finish,
     ToolIntent,
 )
-from xenon.kernel.controller import VerificationController
-from xenon.kernel.runtime import LoopRuntime
 from xenon.ledger.store import Ledger
 from xenon.replay import (
     metrics,
@@ -36,12 +33,7 @@ from xenon.replay import (
 
 def _run(tmp_path):
     ledger = Ledger(tmp_path / "task-1.jsonl", "task-1")
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-    )
+    runtime = _runtime(ledger)
     runtime.run(
         _calc_spec(),
         ScriptedStrategy(

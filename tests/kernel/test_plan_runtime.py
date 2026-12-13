@@ -8,11 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.kernel.test_north_star import (
+from tests.kernel.fakes import (
     FakeCatalog,
     FakeGateway,
     ScriptedStrategy,
     _calc_spec,
+    _runtime,
 )
 from xenon.kernel.contracts import (
     Budget,
@@ -83,15 +84,6 @@ def _react(plan: PlanProposal, actor, **kwargs) -> LoopStrategy:
         plan_reviewer=plan_reviewer,
         step_reviewer=step_reviewer,
         **providers,
-    )
-
-
-def _runtime(ledger: Ledger) -> LoopRuntime:
-    return LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
     )
 
 
@@ -847,13 +839,7 @@ def test_invalid_plan_is_rejected_without_crashing() -> None:
 def test_finalizer_does_not_commit_for_a_false_claim() -> None:
     ledger = Ledger.in_memory("task-1")
     finalizer = FakeFinalizer()
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        finalizer=finalizer,
-    )
+    runtime = _runtime(ledger, finalizer=finalizer)
     false_claim = Claim(
         id="false",
         kind=PropositionKind.FILE_CHANGED,
@@ -879,13 +865,7 @@ def test_finalizer_does_not_commit_for_a_false_claim() -> None:
 
 def test_finalizer_satisfies_a_commit_step_without_a_model_commit() -> None:
     ledger = Ledger.in_memory("task-1")
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        finalizer=FakeFinalizer(),
-    )
+    runtime = _runtime(ledger, finalizer=FakeFinalizer())
     result = runtime.run(
         _calc_spec(),
         ScriptedStrategy(
@@ -1311,13 +1291,7 @@ def test_plan_only_mode_refuses_non_plan_actions() -> None:
 def test_blocked_delivery_rolls_back_the_finalizer_commit() -> None:
     ledger = Ledger.in_memory("task-1")
     finalizer = BadFinalizer()
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        finalizer=finalizer,
-    )
+    runtime = _runtime(ledger, finalizer=finalizer)
 
     result = runtime.run(
         _calc_spec(),
@@ -1602,13 +1576,7 @@ class BadRollbackFinalizer(BadFinalizer):
 def test_failed_delivery_rollback_blocks_with_debt() -> None:
     ledger = Ledger.in_memory("task-1")
     finalizer = BadRollbackFinalizer()
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        finalizer=finalizer,
-    )
+    runtime = _runtime(ledger, finalizer=finalizer)
 
     result = runtime.run(
         _calc_spec(),
@@ -1668,13 +1636,7 @@ class RaisingRollbackFinalizer(BadFinalizer):
 
 def _run_finish(finalizer):
     ledger = Ledger.in_memory("task-1")
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        finalizer=finalizer,
-    )
+    runtime = _runtime(ledger, finalizer=finalizer)
     result = runtime.run(
         _calc_spec(),
         ScriptedStrategy(
@@ -1724,13 +1686,7 @@ def _runtime_with_fs_write(finalizer):
     from xenon.ledger.events import receipt_event_payload
 
     ledger = Ledger.in_memory("task-1")
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        finalizer=finalizer,
-    )
+    runtime = _runtime(ledger, finalizer=finalizer)
     runtime._spec = _calc_spec()
     runtime._phase = TaskPhase.RUNNING
     receipt = ToolReceipt(

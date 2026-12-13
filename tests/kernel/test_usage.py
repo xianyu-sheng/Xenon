@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.kernel.test_north_star import (
-    ScriptedStrategy,
-    _runtime,
-)
+from tests.kernel.fakes import FakeCatalog, ScriptedStrategy, _runtime
 from xenon.kernel.contracts import (
     Budget,
     CallTool,
@@ -136,7 +133,6 @@ def test_unlimited_budget_never_blocks_on_tokens():
 
 
 def test_spend_is_visible_to_the_model():
-    from tests.kernel.test_north_star import FakeCatalog
     from xenon.kernel.view import build_model_view
 
     ledger = Ledger.in_memory("task-usage")

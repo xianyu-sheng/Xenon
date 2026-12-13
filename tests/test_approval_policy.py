@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import pytest
 
 from xenon.engine.context import AgentContext
-from xenon.nodes import tool_executor as te_mod
 from xenon.nodes.approval_policy import (
     APPROVAL_ALLOWED_ONCE,
     APPROVAL_REJECTED,
@@ -229,25 +228,8 @@ class _NoTty:
 # ── 执行器接线 ─────────────────────────────────────────────
 
 
-class _FakeNode:
-    script: list = []
-
-    def __init__(self, name, action_type=None, **params):
-        self.action_type = action_type
-
-    @staticmethod
-    def normalize_params(p):
-        return p
-
-    def execute(self, context):
-        if not _FakeNode.script:
-            return {"success": True, "content": "default"}
-        return _FakeNode.script.pop(0)
-
-
-def test_executor_denies_when_boundary_rejects(monkeypatch):
-    monkeypatch.setattr(te_mod, "ToolNode", _FakeNode)
-    _FakeNode.script = [{"success": True, "content": "ran"}]
+def test_executor_denies_when_boundary_rejects(tool_script):
+    tool_script[:] = [{"success": True, "content": "ran"}]
     ctx = AgentContext({"_execution_level": 3})
     seen: list[str] = []
 
@@ -263,12 +245,11 @@ def test_executor_denies_when_boundary_rejects(monkeypatch):
     assert result.success is False
     assert "未授权" in result.observation
     assert seen == ["command"]
-    assert _FakeNode.script  # 工具体没有执行
+    assert tool_script  # 工具体没有执行
 
 
-def test_executor_runs_when_boundary_allows(monkeypatch):
-    monkeypatch.setattr(te_mod, "ToolNode", _FakeNode)
-    _FakeNode.script = [{"success": True, "content": "ran"}]
+def test_executor_runs_when_boundary_allows(tool_script):
+    tool_script[:] = [{"success": True, "content": "ran"}]
     ctx = AgentContext({"_execution_level": 3})
     ctx.set_approval_callback(lambda *a: APPROVAL_ALLOWED_ONCE)
     result = ToolExecutor(retry_attempts=1).execute(
@@ -276,7 +257,7 @@ def test_executor_runs_when_boundary_allows(monkeypatch):
     )
 
     assert result.success is True
-    assert not _FakeNode.script
+    assert not tool_script
 
 
 def test_a_remembered_answer_stops_the_panel_reappearing(tmp_path):

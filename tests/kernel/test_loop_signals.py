@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
+from tests.kernel.fakes import FakeGateway, ScriptedStrategy, _calc_spec, _runtime
 from xenon.kernel.contracts import (
     Opaque,
     ReadFact,
@@ -264,7 +265,6 @@ class _FailingGateway:
     """
 
     def __init__(self) -> None:
-        from tests.kernel.test_north_star import FakeGateway
 
         self._inner = FakeGateway()
 
@@ -281,7 +281,6 @@ class _FailingGateway:
 
 
 def test_the_runtime_stops_on_a_repeated_failure_with_a_diagnosis() -> None:
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import CallTool, Capability, TaskSpec, ToolIntent
     from xenon.ledger.events import EventKind
     from xenon.ledger.store import Ledger
@@ -321,7 +320,6 @@ def test_the_runtime_stops_on_a_repeated_failure_with_a_diagnosis() -> None:
 def test_the_step_budget_block_carries_the_loop_diagnosis() -> None:
     """'budget exhausted' must say what the run was doing."""
 
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import (
         Budget,
         CallTool,
@@ -373,7 +371,6 @@ def test_only_observation_limits_reset_after_a_workspace_change():
 
 
 def test_a_real_change_allows_the_same_test_again():
-    from tests.kernel.test_north_star import ScriptedStrategy, _calc_spec, _runtime
     from xenon.kernel.contracts import CallTool, Capability, Finish, ToolIntent
     from xenon.ledger.events import EventKind
     from xenon.ledger.store import Ledger

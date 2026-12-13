@@ -7,6 +7,7 @@ the failure point; this file pins the proposer and the runtime wiring.
 
 from __future__ import annotations
 
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.lesson_proposer import propose_lesson
 
 # ── the proposer ──────────────────────────────────────────────────
@@ -105,7 +106,6 @@ def test_proposals_are_fingerprinted_deterministically() -> None:
 
 
 def test_the_runtime_writes_lesson_proposed_on_debt(tmp_path) -> None:
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from tests.kernel.test_session_grants import _policy
     from xenon.kernel.contracts import CallTool, Capability, TaskSpec, ToolIntent
     from xenon.ledger.store import Ledger
@@ -126,7 +126,6 @@ def test_the_runtime_writes_lesson_proposed_on_debt(tmp_path) -> None:
 
 
 def test_the_runtime_writes_lesson_proposed_on_a_denied_approval(tmp_path) -> None:
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from tests.kernel.test_session_grants import _policy
     from xenon.kernel.contracts import CallTool, Capability, TaskSpec, ToolIntent
     from xenon.ledger.store import Ledger
@@ -158,7 +157,6 @@ class _DenyApproval:
 
 def test_a_broken_proposer_never_fails_the_task(tmp_path) -> None:
     import xenon.kernel.lesson_proposer as proposer_module
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from tests.kernel.test_session_grants import _policy
     from xenon.kernel.contracts import CallTool, Capability, TaskSpec, ToolIntent
     from xenon.ledger.store import Ledger
@@ -194,7 +192,6 @@ def test_a_non_lesson_event_writes_no_proposal(tmp_path) -> None:
     """The defensive `proposal is None` path: an event the proposer does not
     recognise (e.g. tool_receipt) must write nothing."""
 
-    from tests.kernel.test_north_star import _runtime
     from tests.kernel.test_session_grants import _policy
     from xenon.kernel.contracts import TaskSpec
     from xenon.ledger.store import Ledger

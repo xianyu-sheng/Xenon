@@ -1,8 +1,6 @@
 """North-star contracts for the single-loop kernel.
 
-The runtime (#196) must pass the arbitrary-name and replay contracts.  The
-lying-model contract needs the real claim resolver (#199), so it stays xfail
-with an explicit reason.
+The runtime (#196) must pass the arbitrary-name and replay contracts.
 
 If the kernel starts branching on concrete tool names, these tests and
 ``scripts/check_kernel_purity.py`` both fail.
@@ -14,8 +12,8 @@ from typing import Any
 
 import pytest
 
+from tests.kernel.fakes import FakeCatalog, ScriptedStrategy, _calc_spec, _runtime
 from xenon.kernel.contracts import (
-    Abort,
     AskUser,
     BindingStatus,
     Budget,
@@ -23,126 +21,23 @@ from xenon.kernel.contracts import (
     Capability,
     Claim,
     ClaimSource,
-    EffectKind,
     EvidenceStatus,
     Finish,
-    FsWrite,
     PolicyDecision,
     PolicyDecisionKind,
     PropositionKind,
-    ReadFact,
-    ReceiptStatus,
-    Risk,
     StepContract,
     StepKind,
     TaskMode,
     TaskPhase,
     TaskSpec,
-    TestRun,
     Think,
-    ToolBinding,
-    ToolCall,
     ToolIntent,
-    ToolReceipt,
-    ToolSpec,
-    VcsCommit,
 )
-from xenon.kernel.controller import VerificationController
 from xenon.ledger.events import EventKind
 from xenon.ledger.store import Ledger
 
 pytestmark = pytest.mark.kernel_contract
-
-SPECS = (
-    ToolSpec(
-        name="inspect",
-        pack="fake",
-        capabilities=frozenset({Capability.READ, Capability.SEARCH}),
-        effects=frozenset({EffectKind.READ}),
-        risk=Risk.INFO,
-    ),
-    ToolSpec(
-        name="mutate",
-        pack="fake",
-        capabilities=frozenset({Capability.EDIT}),
-        effects=frozenset({EffectKind.FS_WRITE}),
-        risk=Risk.WRITE,
-    ),
-    ToolSpec(
-        name="check",
-        pack="fake",
-        capabilities=frozenset({Capability.VERIFY}),
-        effects=frozenset({EffectKind.TEST_RUN}),
-        risk=Risk.INFO,
-    ),
-    ToolSpec(
-        name="record",
-        pack="fake",
-        capabilities=frozenset({Capability.VCS}),
-        effects=frozenset({EffectKind.VCS_COMMIT}),
-        risk=Risk.SENSITIVE,
-    ),
-)
-
-
-class FakeCatalog:
-    def specs(self, profile: str = "core") -> tuple[ToolSpec, ...]:
-        return SPECS
-
-    def bind(self, intent: ToolIntent) -> ToolBinding:
-        matches = [spec for spec in SPECS if intent.capability in spec.capabilities]
-        if len(matches) == 1:
-            return ToolBinding(
-                status=BindingStatus.BOUND,
-                call=ToolCall(spec_name=matches[0].name, params=dict(intent.params)),
-            )
-        if not matches:
-            return ToolBinding(
-                status=BindingStatus.UNRESOLVED,
-                reason=f"no tool for {intent.capability.value}",
-            )
-        return ToolBinding(
-            status=BindingStatus.AMBIGUOUS,
-            candidates=tuple(spec.name for spec in matches),
-        )
-
-
-class FakeGateway:
-    def execute(self, call: ToolCall, services: Any) -> ToolReceipt:
-        effects = {
-            "inspect": (ReadFact(path="calc/add.py", content_hash="h"),),
-            "mutate": (FsWrite(paths=("calc/add.py",), hashes={"calc/add.py": "h2"}),),
-            "check": (
-                TestRun(
-                    target="tests/test_calc.py",
-                    tests_run=1,
-                    passed=1,
-                    exit_code=0,
-                ),
-            ),
-            "record": (VcsCommit(sha="abc1234", files=("calc/add.py",)),),
-        }[call.spec_name]
-        return ToolReceipt(
-            receipt_id=f"receipt-{call.spec_name}",
-            call_id=call.call_id or f"call-{call.spec_name}",
-            task_id="task-1",
-            tool=call.spec_name,
-            status=ReceiptStatus.OK,
-            effects=effects,
-            declared_effects=tuple(item.kind for item in effects),
-            observed_effects=tuple(item.kind for item in effects),
-        )
-
-
-class ScriptedStrategy:
-    def __init__(self, actions: list[Any]) -> None:
-        self.actions = list(actions)
-
-    def propose(self, view: Any) -> Any:
-        if not self.actions:
-            return Abort("script exhausted")
-        return self.actions.pop(0)
-
 
 def _repeating(*actions: Any) -> Any:
     """Scripted double that keeps answering after the script runs out."""
@@ -168,23 +63,6 @@ class RecordingSink:
 
     def emit(self, event: Any) -> None:
         self.events.append(event)
-
-
-def _runtime(ledger: Ledger, *, policies: Any = (), sink: Any = None):
-    from xenon.kernel.runtime import LoopRuntime
-
-    return LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=ledger,
-        sink=sink,
-        policies=policies,
-    )
-
-
-def _calc_spec() -> TaskSpec:
-    return TaskSpec(task_id="task-1", objective="fix add", workspace=".")
 
 
 def test_fake_catalog_arbitrary_names() -> None:

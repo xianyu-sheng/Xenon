@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.harness.test_exec import _plan_dict, _repo
+from tests.harness.workspace import _plan_dict, _repo
 from xenon.harness import runner
 from xenon.harness.cli import run_from_args
 from xenon.harness.plan import PlanError, parse_plan

@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tests.harness.workspace import _repo
 from xenon.harness.lessons import (
     LessonStore,
     lesson_from_record,
@@ -1059,7 +1060,6 @@ def _llm_strategy(client: Any) -> Any:
 def test_run_task_injects_bounded_lessons_as_constraints(
     tmp_path: Path,
 ) -> None:
-    from tests.harness.test_exec import _repo
     from xenon.harness.runner import run_task
     from xenon.ledger.store import Ledger
 
@@ -1092,7 +1092,6 @@ def test_run_task_injects_bounded_lessons_as_constraints(
 
 
 def test_retired_lessons_are_not_applied(tmp_path: Path) -> None:
-    from tests.harness.test_exec import _repo
     from xenon.harness.runner import run_task
     from xenon.ledger.store import Ledger
 
@@ -1126,7 +1125,6 @@ def test_run_task_stores_proposed_lessons_end_to_end(tmp_path: Path) -> None:
     stores it and writes LESSON_STORED -> the memory service holds one LESSON.
     """
 
-    from tests.harness.test_exec import _repo
     from xenon.harness.runner import run_task
     from xenon.ledger.store import Ledger
     from xenon.memory.models import MemoryKind
@@ -1204,7 +1202,6 @@ def test_a_family_of_failures_summarizes_into_a_rule_end_to_end(
     summary instead of the enumeration.
     """
 
-    from tests.harness.test_exec import _repo
     from xenon.harness.runner import run_task
     from xenon.ledger.store import Ledger
 
@@ -1303,7 +1300,6 @@ def test_recurrence_retires_and_runner_writes_the_event(
     """Full loop: a lesson applied, the same failure recurs for the 3rd time,
     the lesson is retired and LESSON_RETIRED lands in the task's ledger."""
 
-    from tests.harness.test_exec import _repo
     from xenon.harness.runner import run_task
     from xenon.ledger.store import Ledger
 
@@ -1393,7 +1389,6 @@ def test_recurrence_retires_and_runner_writes_the_event(
 
 
 def test_a_broken_lesson_store_does_not_fail_the_task(tmp_path: Path) -> None:
-    from tests.harness.test_exec import _repo
     from xenon.harness.runner import run_task
 
     _repo(tmp_path)
@@ -1422,7 +1417,6 @@ def test_a_broken_recurrence_counter_does_not_fail_the_task(
     tmp_path: Path,
 ) -> None:
     import xenon.harness.learning as learning_module
-    from tests.harness.test_exec import _repo
     from xenon.harness.runner import run_task
 
     _repo(tmp_path)
@@ -1452,7 +1446,6 @@ def test_a_broken_recurrence_counter_does_not_fail_the_task(
 def test_a_broken_application_counter_does_not_fail_the_task(
     tmp_path: Path,
 ) -> None:
-    from tests.harness.test_exec import _repo
     from xenon.harness.runner import run_task
     from xenon.ledger.store import Ledger
 

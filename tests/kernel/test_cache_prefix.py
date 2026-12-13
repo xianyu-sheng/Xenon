@@ -15,7 +15,7 @@ These tests assert both directions:
 
 from __future__ import annotations
 
-from tests.kernel.test_north_star import FakeCatalog
+from tests.kernel.fakes import FakeCatalog, ScriptedStrategy, _runtime
 from xenon.kernel.contracts import TaskSpec
 from xenon.kernel.view import build_model_view
 from xenon.ledger.store import Ledger
@@ -148,7 +148,6 @@ def test_turn_path_renders_only_when_non_empty() -> None:
 
 def test_status_snapshot_comes_from_runtime_facts() -> None:
     """#372 E1: the snapshot is the runtime's own counters, not guesses."""
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import CallTool, Capability, TaskSpec, ToolIntent
 
     ledger = Ledger.in_memory("snap")

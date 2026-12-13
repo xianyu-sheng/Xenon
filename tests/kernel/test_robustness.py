@@ -9,12 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.kernel.test_north_star import (
-    SPECS,
-    FakeCatalog,
-    ScriptedStrategy,
-    _runtime,
-)
+from tests.kernel.fakes import SPECS, FakeCatalog, ScriptedStrategy, _runtime
 from xenon.harness.llm import ActionParseError, parse_action
 from xenon.kernel.contracts import (
     CallTool,

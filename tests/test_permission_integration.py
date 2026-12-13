@@ -10,17 +10,13 @@ as sensitive, and escalation running on the kernel with the turn's real level.
 
 from __future__ import annotations
 
+from tests.kernel.fakes import ScriptedStrategy, _calc_spec, _runtime
 from xenon.nodes.tool_executor import classify_tool
 
 
 def test_cancel_stops_without_a_second_model_turn():
     """A cancel must end the turn, not buy the model another call."""
 
-    from tests.kernel.test_north_star import (
-        ScriptedStrategy,
-        _calc_spec,
-        _runtime,
-    )
     from xenon.kernel.contracts import CallTool, Capability, ToolIntent
     from xenon.ledger.store import Ledger
 

@@ -13,6 +13,7 @@ the host can read `git status`.  Three semantics matter:
 from __future__ import annotations
 
 import xenon.kernel  # noqa: F401  — breaks the ledger<->kernel import cycle
+from tests.kernel.fakes import _runtime
 from xenon.kernel.contracts import (
     Claim,
     ClaimSource,
@@ -359,18 +360,10 @@ def _spec_with(expect_kind):
 
 
 def test_a_probe_counts_as_evidence_for_a_declared_clean_obligation():
-    from tests.kernel.test_north_star import FakeCatalog, FakeGateway
     from xenon.kernel.contracts import PropositionKind
-    from xenon.kernel.controller import VerificationController
-    from xenon.kernel.runtime import LoopRuntime
 
     spec, step = _spec_with(PropositionKind.NO_STRAY_CHANGES)
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=Ledger.in_memory("t"),
-    )
+    runtime = _runtime(Ledger.in_memory("t"))
     runtime._spec = spec
     runtime._plan_steps = (step,)
     runtime._probed_signature = "head:():()"
@@ -379,18 +372,10 @@ def test_a_probe_counts_as_evidence_for_a_declared_clean_obligation():
 
 
 def test_a_probe_does_not_count_for_an_unrelated_obligation():
-    from tests.kernel.test_north_star import FakeCatalog, FakeGateway
     from xenon.kernel.contracts import PropositionKind
-    from xenon.kernel.controller import VerificationController
-    from xenon.kernel.runtime import LoopRuntime
 
     spec, step = _spec_with(PropositionKind.FILE_CHANGED)
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=Ledger.in_memory("t"),
-    )
+    runtime = _runtime(Ledger.in_memory("t"))
     runtime._spec = spec
     runtime._plan_steps = (step,)
     runtime._probed_signature = "head:():()"
@@ -401,18 +386,10 @@ def test_a_probe_does_not_count_for_an_unrelated_obligation():
 
 
 def test_without_a_probe_there_is_no_workspace_evidence():
-    from tests.kernel.test_north_star import FakeCatalog, FakeGateway
     from xenon.kernel.contracts import PropositionKind
-    from xenon.kernel.controller import VerificationController
-    from xenon.kernel.runtime import LoopRuntime
 
     spec, step = _spec_with(PropositionKind.NO_STRAY_CHANGES)
-    runtime = LoopRuntime(
-        catalog=FakeCatalog(),
-        gateway=FakeGateway(),
-        controller=VerificationController(),
-        ledger=Ledger.in_memory("t"),
-    )
+    runtime = _runtime(Ledger.in_memory("t"))
     runtime._spec = spec
     runtime._plan_steps = (step,)
 

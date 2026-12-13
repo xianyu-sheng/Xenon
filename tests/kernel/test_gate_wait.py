@@ -8,7 +8,7 @@ and a guess is not a metric.  These tests pin the id and the fallback timestamp.
 from __future__ import annotations
 
 import xenon.kernel  # noqa: F401 — breaks the documented circular import
-from tests.kernel.test_north_star import ScriptedStrategy, _runtime
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.contracts import (
     CallTool,
     Capability,

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from rich.console import Console
 
-from tests.harness.test_exec import _plan_dict, _repo
+from tests.harness.workspace import _plan_dict, _repo
 from xenon.engine.callbacks import ConsoleCallback
 from xenon.engine.context import AgentContext
 from xenon.harness.llm import ModelConfig, build_llm_loop_strategy
@@ -808,7 +808,6 @@ def test_run_kernel_turn_records_raw_user_objective(tmp_path: Path) -> None:
 
 
 def test_model_config_errors_and_defaults() -> None:
-
     with pytest.raises(KernelAdapterError, match="no model"):
         model_config_for(None, [])
     config = model_config_for(None, ["test/unconfigured"])
@@ -817,7 +816,6 @@ def test_model_config_errors_and_defaults() -> None:
 
 
 def test_runtime_adapter_rejects_missing_workspace(tmp_path: Path) -> None:
-
     with pytest.raises(KernelAdapterError, match="not a directory"):
         RuntimeAdapter(
             workspace=tmp_path / "missing",

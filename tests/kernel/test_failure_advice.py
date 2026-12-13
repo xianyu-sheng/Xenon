@@ -7,6 +7,7 @@ the turn (real dogfood: four identical ``read_file 需要 file_path`` calls).
 
 from __future__ import annotations
 
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.failure_advice import advice_for_failure
 
 
@@ -117,7 +118,6 @@ def test_a_failed_test_names_the_specific_exception_and_line() -> None:
 
 def test_advice_reaches_the_next_view_and_blocks_nothing() -> None:
     """The note is offered; the run continues; the failure is still recorded."""
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import Finish, TaskSpec
     from xenon.ledger.store import Ledger
 
@@ -164,7 +164,6 @@ def test_advice_reaches_the_next_view_and_blocks_nothing() -> None:
 def test_refusals_are_counted_for_the_protocol_report() -> None:
     """#417: a pile of pre-dispatch refusals is a catalog problem, not a model
     problem, so it has to be countable."""
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import (
         CallTool,
         Capability,

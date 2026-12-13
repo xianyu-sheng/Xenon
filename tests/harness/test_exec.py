@@ -7,76 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests.harness.workspace import _git, _plan_dict, _repo
 from xenon.harness.plan import parse_plan
 from xenon.harness.runner import run_plan
 from xenon.kernel.policies import PermissionMode
 from xenon.ledger.store import Ledger
-
-
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *args], cwd=root, check=True, capture_output=True, text=True
-    )
-
-
-def _repo(tmp_path: Path) -> None:
-    (tmp_path / "calc").mkdir()
-    (tmp_path / "tests").mkdir()
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "config", "user.email", "t@example.com")
-    _git(tmp_path, "config", "user.name", "T")
-
-
-def _plan_dict() -> dict:
-    add_source = chr(10).join(
-        ["def add(a, b):", "    return a + b"]
-    ) + chr(10)
-    test_source = chr(10).join(
-        [
-            "from calc.add import add",
-            "",
-            "def test_add():",
-            "    assert add(1, 2) == 3",
-        ]
-    ) + chr(10)
-    return {
-        "objective": "add a function and test it",
-        "analysis": "edit, verify, finalize",
-        "steps": [
-            {
-                "id": 1,
-                "kind": "edit",
-                "capability": "edit",
-                "params": {
-                    "files": [
-                        {"path": "calc/add.py", "content": add_source},
-                        {"path": "tests/test_add.py", "content": test_source},
-                    ]
-                },
-                "expects": [
-                    {
-                        "id": "edit-1",
-                        "kind": "file_changed",
-                        "target": "calc/add.py",
-                    }
-                ],
-            },
-            {
-                "id": 2,
-                "kind": "verify",
-                "capability": "verify",
-                "params": {"command": "python -m pytest tests/test_add.py -q"},
-                "depends_on": [1],
-                "expects": [
-                    {
-                        "id": "test-1",
-                        "kind": "test_passed",
-                        "target": "tests/test_add.py",
-                    }
-                ],
-            },
-        ],
-    }
 
 
 def test_run_plan_uses_real_workspace_ledger_and_finalizer(
@@ -201,8 +136,6 @@ def test_run_plan_requires_a_model_for_free_form_steps(tmp_path) -> None:
 
     import pytest
 
-    from xenon.harness.plan import parse_plan
-
     _repo(tmp_path)
     plan = parse_plan(
         {
@@ -221,7 +154,6 @@ def test_run_plan_uses_the_model_for_free_form_steps(tmp_path) -> None:
     from unittest.mock import patch
 
     from xenon.harness.llm import ModelConfig
-    from xenon.harness.plan import parse_plan
 
     _repo(tmp_path)
     plan = parse_plan(

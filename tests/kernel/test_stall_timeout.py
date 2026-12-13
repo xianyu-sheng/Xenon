@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
-from tests.kernel.test_north_star import ScriptedStrategy, _runtime
+from tests.kernel.fakes import FakeGateway, ScriptedStrategy, _runtime
 from xenon.kernel.contracts import (
     Budget,
     CallTool,
@@ -62,7 +62,6 @@ class _FruitlessGateway:
     """
 
     def __init__(self) -> None:
-        from tests.kernel.test_north_star import FakeGateway
 
         self._inner = FakeGateway()
         self.n = 0

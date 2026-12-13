@@ -10,7 +10,6 @@ import pytest
 
 from xenon.engine.context import AgentContext
 from xenon.hooks.runner import HookRunner
-from xenon.nodes import tool_executor as te_mod
 from xenon.nodes.tool_executor import ToolExecutor
 
 
@@ -111,25 +110,8 @@ def test_env_disable(tmp_path):
         os.environ.pop("XENON_HOOKS", None)
 
 
-class _FakeNode:
-    script: list = []
-
-    def __init__(self, name, action_type=None, **params):
-        self.action_type = action_type
-
-    @staticmethod
-    def normalize_params(p):
-        return p
-
-    def execute(self, context):
-        if not _FakeNode.script:
-            return {"success": True, "content": "default"}
-        return _FakeNode.script.pop(0)
-
-
-def test_executor_blocks_on_pretooluse_exit_2(monkeypatch, tmp_path):
-    monkeypatch.setattr(te_mod, "ToolNode", _FakeNode)
-    _FakeNode.script = [{"success": True, "content": "ran"}]
+def test_executor_blocks_on_pretooluse_exit_2(tool_script, tmp_path):
+    tool_script[:] = [{"success": True, "content": "ran"}]
 
     block = tmp_path / "block.py"
     block.write_text("import sys; sys.exit(2)", encoding="utf-8")
@@ -147,7 +129,7 @@ def test_executor_blocks_on_pretooluse_exit_2(monkeypatch, tmp_path):
 
     assert result.success is False
     assert "hook 阻断" in result.observation
-    assert _FakeNode.script  # 工具体没有执行
+    assert tool_script  # 工具体没有执行
 
 
 def test_project_hooks_require_explicit_trust(tmp_path, monkeypatch):

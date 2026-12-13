@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.harness.test_exec import _plan_dict, _repo
+from tests.harness.workspace import _plan_dict, _repo
 from xenon.harness import llm
 from xenon.harness.cli import _parser, run_from_args
 from xenon.harness.llm import (

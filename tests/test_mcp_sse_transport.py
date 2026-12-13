@@ -22,6 +22,14 @@ import pytest
 from xenon.mcp.transport import SSETransport
 
 
+@pytest.fixture(autouse=True)
+def _local_transport(monkeypatch):
+    # All endpoints in this module are loopback HTTP servers.
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
+
 class _SSEServer:
     """Minimal MCP HTTP+SSE server: one stream per session, POST to endpoint."""
 
@@ -34,7 +42,11 @@ class _SSEServer:
         self.inline_reply = False
         self.post_status = 202
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.02},
+            daemon=True,
+        )
         self._served = 0
 
     # ── lifecycle ────────────────────────────────────────────
@@ -480,7 +492,10 @@ def test_close_fails_the_in_flight_request(sse_server: _SSEServer) -> None:
     thread = threading.Thread(target=call, daemon=True)
     thread.start()
     sse_server.last_post()
+    reader = transport._stream_thread
+    assert reader is not None and reader.is_alive()
     transport.close()
+    assert not reader.is_alive(), "close left the idle stream reader running"
     thread.join(timeout=5)
     assert not thread.is_alive(), "close 必须唤醒等待中的请求"
     # close 与在飞的 POST/读取是竞态的：可能走「已关闭」「流中断」或套接字
@@ -490,6 +505,16 @@ def test_close_fails_the_in_flight_request(sse_server: _SSEServer) -> None:
     with pytest.raises(RuntimeError) as excinfo:
         transport.request("tools/list")
     assert "已关闭" in str(excinfo.value)
+
+
+def test_close_still_releases_http_client_when_socket_is_already_gone():
+    import socket
+
+    transport = SSETransport("http://127.0.0.1/sse")
+    with socket.socket() as disconnected:
+        transport._stream_socket = disconnected
+    transport.close()
+    assert transport._client.is_closed
 
 
 def test_an_unreachable_server_fails_closed() -> None:

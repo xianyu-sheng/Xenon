@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.contracts import Capability, PolicyDecisionKind, ToolIntent
 from xenon.kernel.policies import PermissionMode, PermissionPolicy
 from xenon.kernel.session_grants import (
@@ -316,7 +317,6 @@ def test_the_runtime_hands_the_grant_back_without_writing_it_down(tmp_path) -> N
     into authority.
     """
 
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import CallTool, TaskSpec
     from xenon.ledger.store import Ledger
 
@@ -355,7 +355,6 @@ def test_the_runtime_hands_the_grant_back_without_writing_it_down(tmp_path) -> N
 def test_a_child_run_uses_inherited_grants_without_asking(tmp_path) -> None:
     """The parent's grant answers the child's call; no approval is invoked."""
 
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import CallTool, TaskSpec
 
     grant = grant_from_choice(
@@ -392,7 +391,6 @@ def test_a_child_run_uses_inherited_grants_without_asking(tmp_path) -> None:
 def test_a_child_approval_answer_never_remembers(tmp_path) -> None:
     """The broker's answer is one-shot: no ``last_scope``, so no grant at all."""
 
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from xenon.kernel.contracts import CallTool, TaskSpec
 
     ledger = Ledger.in_memory("child-noremember")

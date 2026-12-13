@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from xenon.repl.command_groups.resources import (
     _MCP_USAGE,
     _cmd_library,
@@ -59,14 +61,37 @@ def test_mcp_no_repl():
     assert "无法获取 REPL 状态" in result
 
 
-def test_library_no_args():
+@pytest.fixture
+def offline_library(tmp_path, monkeypatch):
+    from xenon.repl import library
+
+    for key in ("_mcp_lib", "_skill_lib"):
+        monkeypatch.setattr(library, key, None)
+    monkeypatch.setattr(library, "_USER_DATA", tmp_path)
+    monkeypatch.setattr(library, "_CACHE_MCP", tmp_path / "mcp.json")
+    monkeypatch.setattr(library, "_CACHE_SKILL", tmp_path / "skills.yaml")
+
+    def fetch(url, timeout):
+        if url.startswith(library._SMITHERY_API):
+            return True, '{"servers":[{"qualifiedName":"demo/server"}]}'
+        if url == library._GITHUB_MCP_URL:
+            return True, "{}"
+        assert url == library._GITHUB_SKILL_URL
+        return True, "skills: [{name: sample-skill}]"
+
+    monkeypatch.setattr(library, "_http_fetch", fetch)
+
+
+def test_library_no_args(offline_library):
     result = _cmd_library(args="")
     assert "库刷新结果" in result
+    assert "MCP:  1 个服务器" in result
+    assert "Skill: 1 个" in result
 
 
-def test_skill_discover_no_keyword():
+def test_skill_discover_no_keyword(offline_library):
     result = _cmd_skill_discover(args="")
-    assert "Skill 库" in result
+    assert "Skill 库" in result and "sample-skill" in result
 
 
 def test_skill_install_no_name():

@@ -14,7 +14,7 @@ Acceptance, each locked by one test:
 
 from __future__ import annotations
 
-from tests.kernel.test_north_star import ScriptedStrategy, _runtime
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.kernel.contracts import (
     CallTool,
     Capability,
@@ -223,7 +223,6 @@ def test_a_negative_max_loop_corrections_is_rejected_at_the_boundary() -> None:
 
 def test_loop_notes_stay_bounded_under_repeated_teaching() -> None:
     """#369 review: a run that keeps changing walls must not blow the Notes."""
-    from tests.kernel.test_north_star import _runtime
     from xenon.kernel.contracts import Abort
 
     ledger = Ledger.in_memory("notes-bounded")

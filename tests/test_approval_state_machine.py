@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.engine.callbacks import ConsoleCallback
 from xenon.repl.execution_policy import ExecutionLevel
 from xenon.repl.model_registry import ModelRegistry
@@ -195,7 +196,6 @@ def test_non_tty_approval_fails_closed(tmp_path, monkeypatch) -> None:
 
 
 def test_child_timeout_denies_with_a_ledger_reason(tmp_path: Path) -> None:
-    from tests.kernel.test_north_star import ScriptedStrategy, _runtime
     from tests.kernel.test_session_grants import _policy
     from xenon.harness.child_broker import BrokerApprovalProvider
     from xenon.kernel.contracts import CallTool, Capability, TaskSpec, ToolIntent
