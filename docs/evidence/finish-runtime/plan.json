@@ -1,0 +1,48 @@
+{
+    "objective": "add a function and test it",
+    "analysis": "edit, verify, finalize",
+    "steps": [
+        {
+            "id": 1,
+            "kind": "edit",
+            "capability": "edit",
+            "params": {
+                "files": [
+                    {
+                        "path": "calc/add.py",
+                        "content": "def add(a, b):\n    return a + b\n"
+                    },
+                    {
+                        "path": "tests/test_add.py",
+                        "content": "from calc.add import add\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+                    }
+                ]
+            },
+            "expects": [
+                {
+                    "id": "edit-1",
+                    "kind": "file_changed",
+                    "target": "calc/add.py"
+                }
+            ]
+        },
+        {
+            "id": 2,
+            "kind": "verify",
+            "capability": "verify",
+            "params": {
+                "command": "python -m pytest tests/test_add.py -q"
+            },
+            "depends_on": [
+                1
+            ],
+            "expects": [
+                {
+                    "id": "test-1",
+                    "kind": "test_passed",
+                    "target": "tests/test_add.py"
+                }
+            ]
+        }
+    ]
+}

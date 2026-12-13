@@ -2247,8 +2247,9 @@ class LoopRuntime:
             },
         )
 
+        latest = _latest_verdict_map(self._verdicts)
         decision = self._controller.decide(
-            _latest_verdicts(self._verdicts), tuple(self._debt)
+            tuple(latest.values()), tuple(self._debt)
         )
         self._append(
             EventKind.CONTROL_DECISION,
@@ -2260,29 +2261,9 @@ class LoopRuntime:
             },
         )
 
-        gaps = list(decision.obligation_ids) or [
-            item.obligation.id for item in self._debt
-        ]
-        # Only a *violated* gap is work another round can do: it was checked
-        # and came back false, so a correct fact can still satisfy it.  An
-        # unverifiable gap ("semantic claim needs a coverage binder", a worktree
-        # path outside this turn) has no fact that any proposal could produce --
-        # re-planning spends a whole round re-running the same edits and tests
-        # and finishes with the same gap.  A measured refactor task did exactly
-        # that three times.  Unverifiable-only gaps are disclosed instead.
-        latest_verdicts = _latest_verdict_map(self._verdicts)
-        actionable = [
-            gap
-            for gap in gaps
-            if getattr(latest_verdicts.get(gap), "status", None)
-            is VerdictStatus.VIOLATED
-        ]
+        actionable = _actionable_plan_gaps(decision, latest, self._debt)
         if (
-            decision.kind in (
-                ControlDecisionKind.BLOCK,
-                ControlDecisionKind.ABSTAIN,
-            )
-            and actionable
+            actionable
             and self._plan is not None
             and self._plan_rounds < self._max_plan_rounds()
             and getattr(strategy, "planner", None) is not None
@@ -2308,69 +2289,48 @@ class LoopRuntime:
                 if rollback_block is not None:
                     return rollback_block
 
-        if decision.kind is not ControlDecisionKind.DELIVER:
             # Evidence is a label, not a gate.  The run produced an answer and
             # the gaps are recorded; the turn ends normally and the answer is
             # returned with its evidence status.  Only execution brakes (loop,
             # timeout, cancel) stop a run below.
             return self._deliver_with_gaps(action, claims, resolutions, checks, decision)
 
-        if decision.kind is ControlDecisionKind.DELIVER:
-            assert self._spec is not None
-            finalize = self._finalize_decision
-            assert finalize is not None and finalize.accepted
-            self._transition(TaskPhase.DELIVERING, decision.reason)
-            self._append(
-                EventKind.DELIVERED,
-                EventSource.RUNTIME,
-                {
-                    "answer": action.answer,
-                    "claims": [_claim_payload(item) for item in claims],
-                    "verdicts": [_verdict_payload(item) for item in checks],
-                    "finalize": {
-                        "commit": finalize.commit_sha,
-                        "verified_paths": list(finalize.verified_paths),
-                        "unverified_paths": list(finalize.unverified_paths),
-                        "attributed_paths": list(self._attributed_paths()),
-                    },
+        assert self._spec is not None
+        finalize = self._finalize_decision
+        assert finalize is not None and finalize.accepted
+        self._transition(TaskPhase.DELIVERING, decision.reason)
+        self._append(
+            EventKind.DELIVERED,
+            EventSource.RUNTIME,
+            {
+                "answer": action.answer,
+                "claims": [_claim_payload(item) for item in claims],
+                "verdicts": [_verdict_payload(item) for item in checks],
+                "finalize": {
+                    "commit": finalize.commit_sha,
+                    "verified_paths": list(finalize.verified_paths),
+                    "unverified_paths": list(finalize.unverified_paths),
+                    "attributed_paths": list(self._attributed_paths()),
                 },
-            )
-            self._transition(TaskPhase.DELIVERED, "accepted")
-            sha = finalize.commit_sha or self._last_commit_sha()
-            evidence = self._evidence_status(self._evidence_verdicts(checks))
-            self._append(
-                EventKind.FINALIZED,
-                EventSource.RUNTIME,
-                {"commit": sha, "evidence_status": evidence.value},
-            )
-            self._transition(TaskPhase.FINALIZED, "finalized")
-            return self._result(
-                accepted=True,
-                evidence=evidence,
-                answer=action.answer,
-                claims=claims,
-                resolutions=resolutions,
-                finalize_sha=sha,
-            )
-
-        if decision.kind in (
-            ControlDecisionKind.REPAIR,
-            ControlDecisionKind.REPLAN,
-        ):
-            target = (
-                TaskPhase.REPAIRING
-                if decision.kind is ControlDecisionKind.REPAIR
-                else TaskPhase.REPLANNING
-            )
-            self._transition(target, decision.reason or "audit requested revision")
-            self._transition(TaskPhase.RUNNING, "continue after audit")
-            return None
-
-        if decision.kind is ControlDecisionKind.ADVANCE:
-            self._transition(TaskPhase.RUNNING, "audit requested more work")
-            return None
-
-        return self._deliver_with_gaps(action, claims, resolutions, checks, decision)
+            },
+        )
+        self._transition(TaskPhase.DELIVERED, "accepted")
+        sha = finalize.commit_sha or self._last_commit_sha()
+        evidence = self._evidence_status(self._evidence_verdicts(checks))
+        self._append(
+            EventKind.FINALIZED,
+            EventSource.RUNTIME,
+            {"commit": sha, "evidence_status": evidence.value},
+        )
+        self._transition(TaskPhase.FINALIZED, "finalized")
+        return self._result(
+            accepted=True,
+            evidence=evidence,
+            answer=action.answer,
+            claims=claims,
+            resolutions=resolutions,
+            finalize_sha=sha,
+        )
 
     def _deliver_with_gaps(
         self,
@@ -4675,6 +4635,26 @@ def _plan_payload(
         "analysis": getattr(plan, "analysis", ""),
         "steps": [_serialize_step(step) for step in selected],
     }
+
+
+def _actionable_plan_gaps(
+    decision: ControlDecision,
+    latest: Mapping[str, Verdict],
+    debt: Sequence[Debt],
+) -> list[str]:
+    """Retry explicit violations only. Missing evidence alone cannot justify a retry.
+
+    The controller can narrow the repair scope. Fall back to outstanding debt
+    only when it names no obligations, preserving the original feedback order.
+    """
+    if decision.kind not in (ControlDecisionKind.BLOCK, ControlDecisionKind.ABSTAIN):
+        return []
+    gaps = decision.obligation_ids or tuple(item.obligation.id for item in debt)
+    return [
+        gap
+        for gap in gaps
+        if gap in latest and latest[gap].status is VerdictStatus.VIOLATED
+    ]
 
 
 def _latest_verdict_map(

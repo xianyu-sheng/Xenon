@@ -1,0 +1,2 @@
+{"calls": {"apply_patch": 1, "finalizer": 1, "test": 1}, "commits": 1, "events": 52, "evidence": "verified", "trace_sha256": "6c384d34f310da6ef438ebd41da09471579783a071630478dec91b3a4a98bdd1"}
+{"calls": {"apply_patch": 3, "test": 15}, "commits": 0, "events": 286, "evidence": "partial", "trace_sha256": "1ab6727dc32971cf7eb8b8f574c4347aff3adfb2b7e7d61308d703cadf3a754b"}

@@ -1837,3 +1837,103 @@ def test_each_tool_call_records_a_start_that_its_receipt_closes() -> None:
     )
     # A call that produced a receipt is not "interrupted".
     assert not [item for item in events if item.kind is EventKind.TOOL_INTERRUPTED]
+
+
+@pytest.mark.parametrize(
+    "factory, evidence, rollback",
+    [
+        (FakeFinalizer, "verified", None),
+        (BadFinalizer, "partial", "rolled_back"),
+        (BadRollbackFinalizer, "contradicted", "rollback_failed"),
+    ],
+)
+def test_finish_event_order_and_effect_counts(factory, evidence, rollback):
+    ledger = Ledger.in_memory("task-1")
+    gateway, finalizer = CountingGateway(), factory()
+    runtime = LoopRuntime(
+        catalog=FakeCatalog(),
+        gateway=gateway,
+        controller=VerificationController(),
+        ledger=ledger,
+        finalizer=finalizer,
+    )
+    result = runtime.run(
+        _calc_spec(),
+        ScriptedStrategy(
+            [
+                SubmitPlan(_plan()),
+                CallTool(ToolIntent(capability=Capability.EDIT)),
+                CallTool(ToolIntent(capability=Capability.VERIFY)),
+                Finish("done"),
+            ]
+        ),
+    )
+    assert ledger.verify().valid
+    assert result.accepted and result.evidence_status.value == evidence
+    assert (gateway.calls, finalizer.calls) == (2, 1)
+    fields = {
+        EventKind.TOOL_RECEIPT: "receipt",
+        EventKind.AUDIT_REPORTED: "scope",
+        EventKind.DELIVERY_ATTEMPTED: "status",
+        EventKind.CONTROL_DECISION: "kind",
+        EventKind.DELIVERED: None,
+        EventKind.FINALIZED: None,
+    }
+    sequence = []
+    for event in ledger.read():
+        if event.kind not in fields:
+            continue
+        value = event.payload.get(fields[event.kind])
+        if event.kind is EventKind.TOOL_RECEIPT:
+            value = value["tool"]
+        sequence.append((event.kind.value, value))
+    expected = [
+        ("tool_receipt", "mutate"),
+        ("tool_receipt", "check"),
+        ("audit_reported", "preflight"),
+        ("delivery_attempted", "intent"),
+        ("tool_receipt", "finalizer"),
+        ("audit_reported", "final"),
+        ("control_decision", "block" if rollback else "deliver"),
+    ]
+    if rollback:
+        expected.append(("delivery_attempted", rollback))
+    if rollback != "rollback_failed":
+        expected.extend([("delivered", None), ("finalized", None)])
+    assert sequence == expected
+
+
+def test_retry_scope_uses_latest_violations_and_respects_controller_order():
+    from xenon.kernel.contracts import ControlDecision, ControlDecisionKind, Debt
+    from xenon.kernel.runtime import _actionable_plan_gaps, _latest_verdict_map
+
+    def verdict(key, status=VerdictStatus.VIOLATED):
+        return Verdict(key, VerificationStage.V2, status)
+
+    latest = _latest_verdict_map(
+        [
+            verdict("a"),
+            verdict("resolved"),
+            verdict("b"),
+            verdict("unknown", VerdictStatus.UNVERIFIABLE),
+            verdict("resolved", VerdictStatus.SATISFIED),
+        ]
+    )
+    debt = [
+        Debt(Obligation(key, PropositionKind.FILE_CHANGED), "missing")
+        for key in ("a", "b", "resolved", "unknown", "absent")
+    ]
+    for kind in ControlDecisionKind:
+        decision = ControlDecision(
+            kind, obligation_ids=("b", "resolved", "a", "unknown", "absent")
+        )
+        eligible = kind in (ControlDecisionKind.BLOCK, ControlDecisionKind.ABSTAIN)
+        assert _actionable_plan_gaps(decision, latest, debt) == (
+            ["b", "a"] if eligible else []
+        )
+        fallback = ControlDecision(kind)
+        assert _actionable_plan_gaps(fallback, latest, debt) == (
+            ["a", "b"] if eligible else []
+        )
+        narrowed = ControlDecision(kind, obligation_ids=("resolved",))
+        assert _actionable_plan_gaps(narrowed, latest, debt) == []
