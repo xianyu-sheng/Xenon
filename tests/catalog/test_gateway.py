@@ -491,12 +491,14 @@ def test_failed_rollback_only_reports_residual_changes(tmp_path, monkeypatch, ki
 
     monkeypatch.setattr(file_mutation, "atomic_write_bytes", fail_first)
     monkeypatch.setattr(
-        file_mutation.FileMutationToolsMixin, "_verify_write",
+        file_mutation.FileMutationToolsMixin,
+        "_verify_write",
         lambda self, path, *_: "bad" if path == restored else None,
     )
     items = [
-        {"path": path.name, "content": "new"} if kind == "files" else
-        {"file_path": path.name, "old_text": "old", "new_text": "new"}
+        {"path": path.name, "content": "new"}
+        if kind == "files"
+        else {"file_path": path.name, "old_text": "old", "new_text": "new"}
         for path in (left, restored)
     ]
     receipt = _local(tmp_path).execute(
@@ -511,3 +513,39 @@ def test_failed_rollback_only_reports_residual_changes(tmp_path, monkeypatch, ki
     assert write.paths == (str(left),)
     assert write.hashes == {str(left): hashlib.sha256(b"new").hexdigest()}
     assert not write.created_paths
+
+    from xenon.kernel.contracts import Claim, PropositionKind, ResolutionStatus
+    from xenon.kernel.controller import ClaimResolver
+    from xenon.ledger.events import EventKind, EventSource, receipt_event_payload
+    from xenon.ledger.store import Ledger
+    from xenon.report import build_report, redact, render_comment, render_markdown
+
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger(path, "t1")
+    ledger.append(
+        EventKind.TOOL_RECEIPT, EventSource.RUNTIME, receipt_event_payload(receipt)
+    )
+    claim = Claim("change", PropositionKind.FILE_CHANGED, str(left))
+    assert (
+        ClaimResolver().resolve(claim, Ledger.open(path)).status
+        is ResolutionStatus.UNRESOLVED
+    )
+    report = build_report(path)
+    delivery = report["delivery"]
+    assert not report["status"]["answer_verified"]
+    assert not delivery["verified_paths"]
+    assert delivery["receipt_paths"] == [redact(str(left))]
+    assert delivery["failed_file_effects"] == [
+        redact(
+            {
+                "call_id": receipt.call_id,
+                "receipt_id": receipt.receipt_id,
+                "status": "failed",
+                "type": "fs_write",
+                "path": str(left),
+                "sha256": write.hashes[str(left)],
+            }
+        )
+    ]
+    assert redact(str(left)) in render_markdown(report)
+    assert redact(str(left)) in render_comment(report)

@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+- 交付报告和 MCP xenon_evidence 兼容回执中的 paths 和旧版 path。delivery.failed_file_effects
+  单独列出失败或超时调用当时报告的文件变化，后续操作可能覆盖这些变化。
+
 - 文件写入或编辑回滚报错时，重新比较目标文件与操作前的快照。失败回执只记录确认残留的变化，
   无法复查的路径在工具原始结果中列入 unverified_paths。
 

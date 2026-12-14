@@ -160,41 +160,65 @@ def gate_verdict(
     return {"decision": decision, "reasons": reasons, "summary": summary}
 
 
-def _test_runs(receipts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _receipt_effects(
+    receipts: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:
+    """Keep historical effects separate from the finalizer's verified paths."""
     runs: list[dict[str, Any]] = []
-    for item in receipts:
-        receipt = item.get("receipt") or {}
-        for effect in receipt.get("effects") or []:
-            if not isinstance(effect, Mapping):
-                continue
-            if effect.get("type") != "test_run":
-                continue
-            runs.append(
-                {
-                    "command": str(effect.get("command") or ""),
-                    "target": str(effect.get("target") or ""),
-                    "passed": int(effect.get("passed") or 0),
-                    "failed": int(effect.get("failed") or 0),
-                    "errors": int(effect.get("errors") or 0),
-                    "skipped": int(effect.get("skipped") or 0),
-                    "exit_code": effect.get("exit_code"),
-                }
-            )
-    return runs
-
-
-def _effect_paths(receipts: Sequence[Mapping[str, Any]]) -> list[str]:
     paths: set[str] = set()
+    failed: list[dict[str, Any]] = []
     for item in receipts:
         receipt = item.get("receipt") or {}
+        status = receipt.get("status")
         for effect in receipt.get("effects") or []:
             if not isinstance(effect, Mapping):
                 continue
-            if effect.get("type") in {"fs_write", "fs_delete"} and effect.get(
-                "path"
-            ):
-                paths.add(str(effect["path"]))
-    return sorted(paths)
+            kind = effect.get("type")
+            if kind == "test_run":
+                runs.append(
+                    {
+                        "command": str(effect.get("command") or ""),
+                        "target": str(effect.get("target") or ""),
+                        "passed": int(effect.get("passed") or 0),
+                        "failed": int(effect.get("failed") or 0),
+                        "errors": int(effect.get("errors") or 0),
+                        "skipped": int(effect.get("skipped") or 0),
+                        "exit_code": effect.get("exit_code"),
+                    }
+                )
+                continue
+            if kind not in ("fs_write", "fs_delete"):
+                continue
+            targets = effect.get("paths") or [effect.get("path")]
+            if not isinstance(targets, (list, tuple)):
+                continue
+            hashes = effect.get("hashes") or {}
+            for path in targets:
+                if not isinstance(path, str) or not path:
+                    continue
+                paths.add(path)
+                if (
+                    status not in ("failed", "timeout")
+                    or effect.get("changed") is not True
+                ):
+                    continue
+                failed.append(
+                    {
+                        "call_id": receipt.get("call_id"),
+                        "receipt_id": receipt.get("receipt_id"),
+                        "status": status,
+                        "type": kind,
+                        "path": path,
+                        "sha256": hashes.get(path)
+                        if isinstance(hashes, Mapping)
+                        else None,
+                    }
+                )
+    return runs, sorted(paths), failed
+
+
+def _failed_paths(delivery: Mapping[str, Any]) -> list[str]:
+    return sorted({item["path"] for item in delivery.get("failed_file_effects", ())})
 
 
 def build_report(ledger_path: Path, *, result_path: Path | None = None) -> dict[str, Any]:
@@ -220,6 +244,7 @@ def build_report(ledger_path: Path, *, result_path: Path | None = None) -> dict[
             result = {}
 
     receipts = _all(events, "tool_receipt")
+    runs, receipt_paths, failed_effects = _receipt_effects(receipts)
     # A start without a receipt is the one thing the record says about a crash:
     # some call may have run and nobody knows.  Surface it; never infer success.
     receipt_calls = {
@@ -384,14 +409,15 @@ def build_report(ledger_path: Path, *, result_path: Path | None = None) -> dict[
         "delivery": {
             "verified_paths": list(finalize_started.get("verified_paths") or ()),
             "unverified_paths": list(finalize_started.get("unverified_paths") or ()),
-            "receipt_paths": _effect_paths(receipts),
+            "receipt_paths": receipt_paths,
+            "failed_file_effects": failed_effects,
             "hash_mismatches": list(finalize_started.get("hash_mismatches") or ()),
         },
         "tools": {
             "calls": len(receipts),
             "failures": failures,
             "by_tool": by_tool,
-            "tests": _test_runs(receipts),
+            "tests": runs,
         },
         "contradictions": contradictions,
         "answer": str(delivered.get("answer") or result.get("answer") or ""),
@@ -534,6 +560,11 @@ def render_comment(report: Mapping[str, Any]) -> str:
         for gap in gaps[:5]:
             lines.append(f"- `{gap.get('id')}`: {gap.get('reason')}")
 
+    if failed_paths := _failed_paths(delivery):
+        lines.append(
+            f"\n**失败调用当时报告的变化（共 {len(failed_paths)} 个路径）** "
+            + ", ".join(f"`{p}`" for p in failed_paths[:8])
+        )
     if delivery.get("unverified_paths"):
         lines.append(
             "\n**未验证路径**："
@@ -684,6 +715,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "",
         "## Delivery",
         "",
+        *[f"- Change reported at failed call time: `{p}`" for p in _failed_paths(delivery)],
         f"- Verified paths: {', '.join(f'`{p}`' for p in delivery.get('verified_paths') or ()) or 'none'}",
         f"- Unverified paths: {', '.join(f'`{p}`' for p in delivery.get('unverified_paths') or ()) or 'none'}",
         "",

@@ -1299,3 +1299,38 @@ def test_verify_says_so_when_the_base_cannot_be_resolved(tmp_path: Path) -> None
     assert payload["base_commit"] == ""
     assert "无法解析" in payload["base_note"]
     assert payload["verdict"] == "unverified"
+
+
+def test_evidence_distinguishes_receipt_paths_from_failed_changes(
+    tmp_path: Path,
+) -> None:
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    path = tmp_path / "task.jsonl"
+    ledger = Ledger(path, "t")
+    for status, effects in [
+        ("ok", [{"type": "fs_write", "paths": ["a", "b"], "changed": True}]),
+        (
+            "timeout",
+            [
+                {"type": "fs_delete", "path": "a", "changed": True},
+                {"type": "fs_write", "paths": ["b"], "changed": False},
+                {"type": "fs_write", "paths": "invalid"},
+                {"type": "fs_write", "paths": [None]},
+                {"type": "read", "path": "read-only.txt"},
+            ],
+        ),
+    ]:
+        ledger.append(
+            EventKind.TOOL_RECEIPT,
+            EventSource.RUNTIME,
+            {"receipt": {"status": status, "effects": effects}},
+        )
+    server = _server(workspace=str(tmp_path))
+    report = json.loads(_text(_call(server, "xenon_evidence", {"ledger": str(path)})))
+    assert report["delivery"]["receipt_paths"] == ["a", "b"]
+    (effect,) = report["delivery"]["failed_file_effects"]
+    assert effect["status"] == "timeout" and effect["type"] == "fs_delete"
+    assert effect["path"] == "a" and effect["sha256"] is None
+    assert not report["delivery"]["verified_paths"]
