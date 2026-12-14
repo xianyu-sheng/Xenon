@@ -1,0 +1,54 @@
+name: Xenon Review
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: Replay a historical PR with the recorded maintainer declaration
+        type: choice
+        options: ['532', '533']
+        default: '532'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xenon-review-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  evidence:
+    name: Path evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install reviewer from the base revision
+        run: python -m pip install .
+      - name: Review declared scope without running the PR
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.sample }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          git worktree add --quiet --detach "$RUNNER_TEMP/candidate" FETCH_HEAD
+          python docs/evidence/pr-audit/review.py "$RUNNER_TEMP/candidate"
+      - name: Save path report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: xenon-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: xenon-review.json
+          retention-days: 14
+          if-no-files-found: warn

@@ -54,3 +54,35 @@ answer_verified 均为 false。以下测试在运行脚本之外独立执行。
 反例：在第一条命令中漏列测试文件，得到 partial 和 undeclared。给第二条多报
 xenon/report.py，得到 contradicted 和 missing。两者均退出 1。错误 head 与重复路径被拒绝。
 这是已合并 PR 的回溯复核，无法据此推算真实假完成率或贡献者节省的时间。
+
+## GitHub 上的 Xenon Review
+
+在指向 main 的 PR 描述中填写一个可选区块，每行一个仓库相对路径。例如：
+
+````markdown
+```xenon-paths
+xenon/report.py
+tests/test_delivery_report.py
+```
+````
+
+重命名要列出新旧路径。最多 100 行有效声明，每条最多 512 个字符，
+使用正斜线。首尾空白会被去除，特殊文件名请人工核对。
+
+打开、重开、更新提交、编辑说明或标记为待评审时，[工作流](../../../.github/workflows/xenon-review.yml)
+会生成独立的 Path evidence 检查。打开 Actions → Xenon Review → Summary 查看结果，
+完整路径清单见本次运行的 xenon-review JSON 附件，保留 14 天。无需 API Key。
+CI 负责构建与测试，Codecov 展示覆盖率变化，Xenon 只检查作者列出的路径范围。
+
+| 输入 | 检查表现 | 维护者处理 |
+| --- | --- | --- |
+| 清单与 Git 和 MCP 一致 | 成功 | 仍需审查内容、测试与需求 |
+| 未提供清单或留空 | 警告并生成 Git 清单，任务可成功，paths_agree 为 null | 未核验，补充 PR 描述可重跑 |
+| 多报、漏报、其他不一致 | 失败，展示差异 | 复核声明或提交 |
+| 无效输入、过期 head 或执行异常 | 失败 | 不授予任何验证结论，检查日志 |
+
+自动检查与上面的维护者独立声明分开。PR 作者可以修改描述，不能据此证明需求完成。
+工作流使用 pull_request、只读内容权限和目标分支的 Xenon，候选工作树仅用作数据。
+不使用 PR 提供的依赖、API 密钥或评论权限。审查工作流本身发生变化时需人工复核。
+当前从公开 origin 读取 PR 引用。手动运行可选择 #532 或 #533，使用已记录的声明复核，
+不把历史样本当作当时作者填写过的区块。fork 的运行仍受 GitHub 审批规则约束。

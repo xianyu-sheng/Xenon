@@ -5,6 +5,14 @@
 
 Fixes #
 
+## Xenon Review · changed paths
+
+<!-- 可选，每行一个相对仓库根目录的路径，重命名列出新旧路径。留空仅展示变更，不验证声明。 -->
+<!-- Optional. One repository-relative path per line. Include both ends of renames. Empty means inventory only. -->
+
+```xenon-paths
+```
+
 ## CI evidence (required)
 
 <!-- Paste the exact commands you ran and their full result lines. "It should pass" is not evidence. -->
