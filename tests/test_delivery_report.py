@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from xenon.ledger.events import EventKind, EventSource
 from xenon.ledger.store import Ledger
 from xenon.replay import resolve_ledger
@@ -437,3 +439,37 @@ def test_verified_ledger_with_missing_matching_or_broken_cache(tmp_path: Path) -
         assert report["integrity"]["snapshot"]["status"] == status
         assert report["gate"]["decision"] == "block"
         assert main([str(path), "--strict"]) == 1
+
+
+@pytest.mark.parametrize("evidence_status", ["partial", "unverified", "verified"])
+def test_gate_verdict_unverified_answer_summary(evidence_status: str) -> None:
+    from xenon.report import gate_verdict
+
+    verdict = gate_verdict(
+        evidence_status=evidence_status,
+        answer_verified=False,
+        contradictions=[],
+        gaps=[],
+        integrity_valid=True,
+        delivered=True,
+    )
+    assert verdict == {
+        "decision": "pass",
+        "reasons": [],
+        "summary": "no unmet obligation; the answer is not verified",
+    }
+    assert "no checkable claim" not in verdict["summary"]
+
+    verified = gate_verdict(
+        evidence_status=evidence_status,
+        answer_verified=True,
+        contradictions=[],
+        gaps=[],
+        integrity_valid=True,
+        delivered=True,
+    )
+    assert verified == {
+        "decision": "pass",
+        "reasons": [],
+        "summary": "every claim is bound to a receipt and every obligation is met",
+    }
