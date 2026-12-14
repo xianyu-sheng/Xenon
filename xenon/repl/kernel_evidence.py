@@ -25,6 +25,7 @@ from xenon.kernel.contracts import (
 from xenon.ledger.events import Event, EventKind, canonical_digest
 from xenon.ledger.projections import project_evidence, project_task_state
 from xenon.ledger.store import IntegrityReport, Ledger
+from xenon.report import recorded_result, snapshot_problem
 
 
 def kernel_ledger_dir() -> Path:
@@ -79,15 +80,7 @@ def load_kernel_evidence(value: str | Path) -> KernelEvidence | None:
     task_id = path.stem
     ledger = Ledger(path, task_id)
     events = ledger.read()
-    result: Mapping[str, Any] | None = None
-    try:
-        payload = json.loads(
-            path.with_suffix(".result.json").read_text(encoding="utf-8")
-        )
-        if isinstance(payload, Mapping):
-            result = payload
-    except (OSError, ValueError):
-        result = None
+    result = recorded_result(events, task_id, path.with_suffix(".result.json"))
     try:
         task_state = project_task_state(events)
         evidence = project_evidence(events)
@@ -293,7 +286,7 @@ def planned_plan(evidence: KernelEvidence) -> ExtractedPlan | None:
     result = evidence.result or {}
     state = evidence.task_state
     phase = str(result.get("phase") or state.get("phase") or "")
-    if phase != "planned":
+    if phase != "planned" or snapshot_problem(result.get("snapshot", {})):
         return None
     raw = state.get("plan")
     if not isinstance(raw, Mapping):
@@ -486,6 +479,8 @@ def goal_lines(evidence: KernelEvidence) -> list[str]:
         f"accepted: {result.get('accepted', '?')} · "
         f"evidence: {result.get('evidence_status', '—')}",
     ]
+    if problem := snapshot_problem(result.get("snapshot", {})):
+        lines.append(f"⚠️ {problem}")
     lines.extend(plan_lines(evidence, limit=6))
     debt = list(state.get("debt") or ())
     if debt:
@@ -522,6 +517,8 @@ def _human_view(evidence: KernelEvidence) -> str:
         f"accepted: {result.get('accepted', '?')} · "
         f"evidence: {result.get('evidence_status', '—')}",
     ]
+    if problem := snapshot_problem(result.get("snapshot", {})):
+        lines.append(f"⚠️ {problem}")
     raw_objective = state.get("user_objective") or state.get("objective")
     objective = str(raw_objective or "").strip()
     if objective:

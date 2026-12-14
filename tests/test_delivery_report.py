@@ -360,3 +360,80 @@ def test_gate_and_replay_follow_close_and_reopen(tmp_path: Path) -> None:
     assert [f["text"] for f in why(ledger.read())["facts"] if f["kind"] == "debt_opened"] == [
         "edit: still failing"
     ]
+
+
+def _bound_delivery(tmp_path: Path, status: str) -> Path:
+    from xenon.kernel.contracts import FsWrite, ReceiptStatus, ToolReceipt
+
+    path = tmp_path / "task.jsonl"
+    ledger = Ledger(path, "task")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"task_id": "task"})
+    ledger.append_receipt(ToolReceipt(
+        receipt_id="r", call_id="c", task_id="task", tool="edit",
+        status=ReceiptStatus.OK, effects=(FsWrite(paths=("a.py",)),),
+    ))
+    facts = ledger.read(EventKind.TOOL_RECEIPT)[0].payload["fact_ids"]
+    ledger.append(
+        EventKind.CLAIM_PROPOSED, EventSource.LLM,
+        {"claim_id": "c", "kind": "file_changed", "target": "a.py"},
+    )
+    ledger.append(
+        EventKind.CLAIM_RESOLVED, EventSource.GATE,
+        {"claim_id": "c", "status": "bound", "fact_ids": facts},
+    )
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "done"})
+    ledger.append(
+        EventKind.FINALIZED, EventSource.RUNTIME,
+        {"commit": None, "evidence_status": status},
+    )
+    return path
+
+
+def test_snapshot_cannot_promote_partial_delivery(tmp_path: Path) -> None:
+    from xenon.mcp.server import McpServer
+    from xenon.report import main, render_comment
+
+    path = _bound_delivery(tmp_path, "partial")
+    original = path.read_bytes()
+    assert main([str(path), "--strict"]) == 1
+    cached = dict(evidence_status="verified", answer="injected", finalize_sha="fake",
+                  task_id="other", accepted=1, phase="planned")
+    path.with_suffix(".result.json").write_text(json.dumps(cached), encoding="utf-8")
+    report = build_report(path)
+    server = McpServer(workspace=str(tmp_path))
+    remote = json.loads(server.dispatch("xenon_evidence", {"ledger": str(path)}))
+    assert remote["status"] == report["status"]
+    assert remote["integrity"]["snapshot"] == report["integrity"]["snapshot"]
+    assert report["integrity"]["valid"]
+    assert set(report["integrity"]["snapshot"]["conflicts"]) == set(cached)
+    assert report["status"]["evidence_status"] == "partial"
+    assert not report["status"]["answer_verified"]
+    assert report["status"]["commit"] == ""
+    assert report["answer"] == "done"
+    assert report["gate"]["decision"] == "block"
+    assert "injected" not in json.dumps(report)
+    assert "snapshot conflict" in render_comment(report)
+    assert "snapshot conflict" in render_markdown(report)
+    assert main([str(path), "--strict"]) == 1
+    assert path.read_bytes() == original
+
+
+def test_verified_ledger_with_missing_matching_or_broken_cache(tmp_path: Path) -> None:
+    from xenon.report import main
+
+    path = _bound_delivery(tmp_path, "verified")
+    snapshot = path.with_suffix(".result.json")
+    assert build_report(path)["integrity"]["snapshot"]["status"] == "absent"
+    assert main([str(path), "--strict"]) == 0
+    snapshot.write_text('{"answer":"done","finalize_sha":""}', encoding="utf-8")
+    assert build_report(path)["integrity"]["snapshot"]["status"] == "consistent"
+    assert main([str(path), "--strict"]) == 0
+    other = tmp_path / "other.json"
+    other.write_text('{"answer":"different"}', encoding="utf-8")
+    assert not build_report(path, result_path=other)["status"]["answer_verified"]
+    for data, status in [('{"answer":"other"}', "conflict"), ("[", "invalid"), ("[]", "invalid")]:
+        snapshot.write_text(data, encoding="utf-8")
+        report = build_report(path)
+        assert report["integrity"]["snapshot"]["status"] == status
+        assert report["gate"]["decision"] == "block"
+        assert main([str(path), "--strict"]) == 1

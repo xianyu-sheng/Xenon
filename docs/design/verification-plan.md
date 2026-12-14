@@ -40,3 +40,11 @@
 - **实测**。Linux 临时 Git 库只改 a.py，旧版 Audit 和 MCP 误认 A.py、.a.py，内核还误认 lib/a.py。新版安装包对上述三项和 other.py 全部拒绝绑定，正例保持通过。Codex MCP 检查点可续接。运行 `python -m pytest tests/test_path_identity.py -q` 复测。离线 9 个控制用例、XenonBench 3 个工作区状态和五项架构守卫通过。
 - **成本与风险**。使用词法身份，保守区分大小写。未承诺硬链接、符号链接或文件系统大小写别名等价。Windows 路径用离线样本验证，真实平台覆盖以 CI 为准。此轮不修改写入授权、命令推断与测试选择策略。
 - **决定**。进入第 2 轮。安装包对照仍可复现同一账本因旁侧快照出现 partial → verified。保持 #524 先补特征测试的边界。各轮 CI 结果及异常跟进见 #526。
+
+### 第 2 轮 · 结果快照与账本
+
+- **架构**。报告与恢复会话共用 `recorded_result`。CLI 和 MCP 读取报告，终端与仪表盘读取恢复投影。增加 `integrity.snapshot`，链校验仍独立。没有新增依赖、模型调用、持久化格式或 MCP 工具。生产代码净增约 45 行。
+- **证据**。从账本读取任务、阶段、交付、回答、最终提交和证据等级。可选快照仅比对提供的字段，冲突只列字段名，不回显外来内容。未交付的计划文本不作为回答。损坏或冲突时阻断报告门禁和严格验证，暂停依赖该结果的计划审批。保留原始账本。
+- **实测**。同一份 partial 账本旁写入声称 verified 的快照，旧版严格报告从退出 1 变为 0。新 wheel 保持 1，MCP 与 CLI 均保持 partial，门禁从 warn 变为 block。用 `python -m pytest tests/test_delivery_report.py -q` 复核缺失、匹配、冲突、损坏和显式路径。151 项相关测试通过。Codex 在旧版开始检查点，新进程按新版继续并回放 4 个事件，观察到 build_report 变化。真实 Git、补丁与测试结合脚本模型，正确修复 1 次提交，错误修复 0 次，CLI 与 MCP 一致。
+- **成本与风险**。旧账本若缺少最终证据，读取端保守返回 unverified。只比较交付摘要，不校验快照内所有嵌套对象。链内一致性不证明外部作者身份。报告按 delivered 事件判断交付，不能由它推断所有运行时 accepted 值，尤其需覆盖回滚失败。仪表盘验证到查询层，未手动测试视觉呈现。
+- **决定**。保留第 3 轮优先级。exec 的 strict 看证据等级，report 看回答验证，audit-external 看是否矛盾。先在 [#524](https://github.com/xianyu-sheng/Xenon/issues/524) 固定现有行为，加入上述边界案例，再决定兼容策略。第 4 轮 [#525](https://github.com/xianyu-sheng/Xenon/issues/525) 先独立复现，避免复制判断逻辑。CI 和认领进展见 [#526](https://github.com/xianyu-sheng/Xenon/issues/526)。

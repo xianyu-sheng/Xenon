@@ -183,6 +183,13 @@ plan turns use ActFirst/PlanFirst; deferred-write plan turns use the kernel's
 plan-only mode, then wait for `/plan approve`. `/mode` metadata comes from the neutral `xenon/modes.py` catalog and no
 longer imports the legacy engine registry.
 
+Delivery reports and resumed sessions derive evidence from ledger events.
+The optional sibling `<task>.result.json` cannot raise the evidence level.
+Report JSON exposes `integrity.snapshot.status` as `absent`, `consistent`,
+`conflict`, or `invalid`. Only supplied delivery summary fields are compared.
+Conflicts and unreadable snapshots block the report gate and fail
+`xenon report --strict`. Chain validity is reported independently.
+
 The REPL adapter:
 
 - builds a `TaskSpec` from the turn prompt and the selected model;

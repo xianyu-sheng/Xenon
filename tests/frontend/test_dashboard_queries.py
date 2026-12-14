@@ -407,6 +407,11 @@ def test_a_resumed_ledger_supplies_evidence_without_a_live_run(
         _StubHost(tmp_path, run=None, ledger=ledger, repl=_Repl())
     )
 
+    assert queries.evidence_chain()["status"] == "unverified"
+    assert "snapshot conflict" in queries.evidence_chain()["error"]
+    Ledger.open(ledger).append(
+        EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"}
+    )
     chain = queries.evidence_chain()
     assert chain["status"] == "verified"
     assert chain["ledger"] == str(ledger)

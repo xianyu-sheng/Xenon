@@ -192,6 +192,9 @@ def test_plan_status_reports_unfinished_or_blocked_execution(
     monkeypatch.setattr(module, "kernel_ledger_dir", lambda: tmp_path)
     path = _make_kernel_ledger(tmp_path, f"plan-{phase}")
     result = json.loads(path.with_suffix(".result.json").read_text("utf-8"))
+    Ledger.open(path).append(
+        EventKind.STATE_TRANSITION, EventSource.RUNTIME, {"to": phase}
+    )
     result["phase"] = phase
     path.with_suffix(".result.json").write_text(
         json.dumps(result), encoding="utf-8"

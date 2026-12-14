@@ -318,13 +318,7 @@ class DashboardQueries:
         return getattr(run, "result", None)
 
     def _recorded_result(self) -> Mapping[str, Any]:
-        """The kernel's own result file, when it is not this process's run.
-
-        A resumed session owns a ledger and a ``.result.json`` but no live
-        ``HarnessRun``: ``/resume`` restores the pointer, not the run object.
-        The panel then has to read the same result the kernel wrote, or it
-        says "未报告" for evidence the terminal shows through ``/evidence``.
-        """
+        """Read ledger-backed evidence on resume when no live run exists."""
 
         path = self.ledger_path
         run = self.last_run
@@ -343,18 +337,26 @@ class DashboardQueries:
             return {}
         return dict(evidence.result)
 
-    def _evidence_view(self) -> tuple[str, Any]:
-        """``(status, accepted)`` from the run, else from the ledger result."""
+    def _evidence_view(self) -> dict[str, Any]:
+        """Keep receipt status and any cache warning separate on resume."""
 
         result = self._result()
         status = getattr(result, "evidence_status", None)
         accepted = getattr(result, "accepted", None)
+        warning = ""
         if status is None:
             recorded = self._recorded_result()
             if recorded:
+                from xenon.report import snapshot_problem
+
+                warning = snapshot_problem(recorded.get("snapshot", {}))
                 status = recorded.get("evidence_status")
                 accepted = recorded.get("accepted")
-        return str(getattr(status, "value", status) or "未报告"), accepted
+        return {
+            "status": str(getattr(status, "value", status) or "未报告"),
+            "accepted": accepted,
+            **({"error": warning} if warning else {}),
+        }
 
     def _open_ledger(self) -> Any:
         path = self.ledger_path
@@ -516,7 +518,6 @@ class DashboardQueries:
                     "user_accepted": bool(getattr(item, "user_accepted", False)),
                 }
             )
-        evidence_status, evidence_accepted = self._evidence_view()
         return {
             "cwd": str(self.cwd),
             "models": models,
@@ -544,10 +545,7 @@ class DashboardQueries:
             },
             "status": _jsonable(facts),
             "ledger": str(ledger) if ledger else None,
-            "evidence": {
-                "status": evidence_status,
-                "accepted": evidence_accepted,
-            },
+            "evidence": self._evidence_view(),
             "debt": debt,
             "delivery": self._delivery(),
             "approvals": [
@@ -798,13 +796,12 @@ class DashboardQueries:
 
         ledger = self._open_ledger()
         if ledger is None:
-            status, _accepted = self._evidence_view()
             return {
                 "facts": [],
                 "verdicts": [],
                 "claims": [],
                 "delivered": None,
-                "status": status,
+                "status": self._evidence_view()["status"],
                 "projection": {},
                 "chain": None,
                 "error": "没有可读的账本",
@@ -830,13 +827,14 @@ class DashboardQueries:
             evidence = project("evidence", ledger.read())
         except Exception:  # noqa: BLE001
             evidence = {}
-        status, _accepted = self._evidence_view()
+        view = self._evidence_view()
         return {
             "facts": facts,
             "verdicts": verdicts,
             "claims": claims,
             "delivered": delivered,
-            "status": status,
+            "status": view["status"],
+            **({"error": view["error"]} if "error" in view else {}),
             "projection": _jsonable(evidence),
             "chain": self._chain_report(ledger),
             "ledger": str(self.ledger_path),

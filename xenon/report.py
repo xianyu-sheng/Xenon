@@ -3,8 +3,8 @@
 
 The report is the artifact a reviewer reads: what the agent claimed, what the
 receipts actually prove, and where those two disagree.  It is deliberately
-read-only and offline — the same ledger copied to another machine produces the
-same report.
+read-only and offline — the ledger supplies the facts. An optional result snapshot can
+flag a discrepancy but cannot supply proof.
 
 Callable from the CLI (``xenon report``) and from ``scripts/delivery_report.py``.
 """
@@ -94,6 +94,57 @@ def _phase(events: Sequence[Any]) -> str:
     return ""
 
 
+def recorded_result(
+    events: Sequence[Any], task_id: str, snapshot: Path
+) -> dict[str, Any]:
+    """Project delivery facts only from the chain, checking the optional cache."""
+    delivered = _last(events, "delivered")
+    final = _last(events, "finalized")
+    result = {
+        "task_id": _first(events, "task_started").get("task_id") or task_id,
+        "phase": _phase(events) or ("finalized" if final else ""),
+        "accepted": bool(delivered),
+        "evidence_status": str(final.get("evidence_status") or "unverified"),
+        "finalize_sha": final.get("commit") or None,
+        "answer": str(delivered.get("answer") or ""),
+    }
+    try:
+        cached = json.loads(snapshot.read_text(encoding="utf-8"))
+        if not isinstance(cached, dict):
+            raise ValueError("expected a result object")
+    except FileNotFoundError:
+        return {**result, "snapshot": {"status": "absent"}}
+    except (OSError, ValueError, RecursionError):
+        return {**result, "snapshot": {"status": "invalid"}}
+
+    # Plan text can exist without a delivery. Never use it as an answer.
+    if not delivered:
+        cached.pop("answer", None)
+    if cached.get("finalize_sha") == "":
+        cached["finalize_sha"] = None
+    conflicts = [
+        key for key, value in result.items()
+        if key in cached and (
+            cached[key] != value or type(cached[key]) is not type(value)
+        )
+    ]
+    return {
+        **result,
+        "snapshot": {
+            "status": "conflict" if conflicts else "consistent",
+            "conflicts": conflicts,
+        },
+    }
+
+
+def snapshot_problem(snapshot: Mapping[str, Any]) -> str:
+    if snapshot.get("status") == "invalid":
+        return "invalid result snapshot"
+    if snapshot.get("status") == "conflict":
+        return "result snapshot conflict: " + ", ".join(snapshot["conflicts"])
+    return ""
+
+
 def gate_verdict(
     *,
     evidence_status: str,
@@ -102,6 +153,7 @@ def gate_verdict(
     gaps: Sequence[Mapping[str, Any]],
     integrity_valid: bool,
     delivered: bool,
+    snapshot_error: str = "",
 ) -> dict[str, Any]:
     """Whether a CI gate may pass this run — and why, in one word.
 
@@ -132,6 +184,8 @@ def gate_verdict(
             "summary": "the ledger itself does not verify",
         }
 
+    if snapshot_error:
+        reasons.append(snapshot_error)
     if contradictions:
         reasons.append(
             f"{len(contradictions)} claim(s) the receipts do not support"
@@ -141,7 +195,7 @@ def gate_verdict(
     if not delivered:
         reasons.append("the run delivered no answer")
 
-    if contradictions:
+    if contradictions or snapshot_error:
         decision = "block"
     elif gaps or not delivered:
         decision = "warn"
@@ -156,6 +210,8 @@ def gate_verdict(
         )
     elif decision == "warn":
         summary = "nothing contradicted, but the work is not finished"
+    elif snapshot_error:
+        summary = snapshot_error
     else:
         summary = "a claim is refused by the facts, or the ledger is unsound"
 
@@ -272,19 +328,12 @@ def build_report(
     started = _first(events, "task_started")
     intake = _first(events, "intake_recorded")
     delivered = _last(events, "delivered")
-    finalized = _last(events, "finalized")
     finalize_started = _last(events, "finalize_started")
 
-    result: Mapping[str, Any] = {}
-    if result_path is None:
-        sibling = ledger_path.with_suffix(".result.json")
-        if sibling.is_file():
-            result_path = sibling
-    if result_path is not None and result_path.is_file():
-        try:
-            result = json.loads(result_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            result = {}
+    result = recorded_result(
+        events, ledger.task_id, result_path or ledger_path.with_suffix(".result.json")
+    )
+    problem = snapshot_problem(result["snapshot"])
 
     receipts = _all(events, "tool_receipt")
     runs, receipt_paths, failed_effects = _receipt_effects(
@@ -382,17 +431,8 @@ def build_report(
         if str(receipt.get("status") or "") != "ok":
             failures += 1
 
-    evidence = (
-        str(result.get("evidence_status") or "")
-        or str(finalized.get("evidence_status") or "")
-        or "unverified"
-    )
-    commit = str(
-        result.get("finalize_sha")
-        or finalized.get("commit")
-        or finalize_started.get("commit")
-        or ""
-    )
+    evidence = result["evidence_status"]
+    commit = result["finalize_sha"] or ""
 
     view_problems = check_view(events)
     report = {
@@ -410,19 +450,23 @@ def build_report(
             "obligations": list(intake.get("obligations") or ()),
         },
         "status": {
-            "phase": str(result.get("phase") or _phase(events) or ""),
-            "accepted": bool(result.get("accepted", bool(delivered))),
+            "phase": result["phase"],
+            "accepted": result["accepted"],
             "evidence_status": evidence,
             # The harness status describes *receipts*, not the answer.  A run
             # can have verified tool receipts and still make no checkable claim
             # (a research summary is the common case).  Team readers need both.
             "answer_verified": bool(claims)
+            and integrity.valid
+            and bool(result["answer"].strip())
+            and not problem
             and evidence == "verified"
             and not contradictions,
             "delivered": bool(delivered),
             "commit": commit,
         },
         "integrity": {
+            "snapshot": result["snapshot"],
             "valid": bool(getattr(integrity, "valid", False)),
             "reason": str(getattr(integrity, "reason", "") or ""),
             "events": int(getattr(integrity, "events", len(events)) or 0),
@@ -465,7 +509,7 @@ def build_report(
             "tests": runs,
         },
         "contradictions": contradictions,
-        "answer": str(delivered.get("answer") or result.get("answer") or ""),
+        "answer": result["answer"],
         "replay": {
             "ledger": str(ledger_path),
             "command": f"xenon replay {ledger.task_id or ledger_path.stem}",
@@ -493,6 +537,7 @@ def build_report(
         gaps=report["gaps"],
         integrity_valid=report["integrity"]["valid"],
         delivered=report["status"]["delivered"],
+        snapshot_error=problem,
     )
     return redact(report)
 
@@ -543,7 +588,10 @@ def render_comment(report: Mapping[str, Any]) -> str:
     unbound = [item for item in claims if item.get("status") != "bound"]
     tests = list(tools.get("tests") or ())
 
-    if contradictions:
+    problem = snapshot_problem(integrity.get("snapshot", {}))
+    if problem:
+        verdict = f"❌ {problem}"
+    elif contradictions:
         verdict = "❌ 交付与事实冲突"
     elif status.get("answer_verified"):
         verdict = "✅ 交付与事实一致"
@@ -668,9 +716,11 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     gaps = list(report.get("gaps") or ())
     claims = list(report.get("claims") or ())
 
+    problem = snapshot_problem(integrity.get("snapshot", {}))
     lines = [
         f"# Delivery Report — `{task.get('id', '')}`",
         "",
+        *([f"**Blocked** — {problem}", ""] if problem else []),
         f"**Receipts:** `{status.get('evidence_status', '')}` · "
         f"**Claims:** {len(claims)} · "
         f"**Answer:** `{'verified' if status.get('answer_verified') else 'unverified'}` · "
