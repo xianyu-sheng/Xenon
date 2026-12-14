@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
+import sys
 import time
 import types
 from pathlib import Path
@@ -208,11 +210,7 @@ def test_evidence_reads_a_real_ledger(tmp_path: Path) -> None:
     assert "one task" in scope["note"].lower()
 
 
-def test_audit_reads_a_transcript(tmp_path: Path) -> None:
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    (workspace / "calc.py").write_text("x", encoding="utf-8")
-    transcript = tmp_path / "session.jsonl"
+def _write_edit_transcript(transcript: Path, target: Path) -> None:
     transcript.write_text(
         json.dumps(
             {
@@ -222,7 +220,7 @@ def test_audit_reads_a_transcript(tmp_path: Path) -> None:
                         {
                             "type": "tool_use",
                             "name": "Edit",
-                            "input": {"file_path": str(workspace / "calc.py")},
+                            "input": {"file_path": str(target)},
                         }
                     ]
                 },
@@ -232,6 +230,14 @@ def test_audit_reads_a_transcript(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
+
+def test_audit_reads_a_transcript(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "calc.py").write_text("x", encoding="utf-8")
+    transcript = tmp_path / "session.jsonl"
+    _write_edit_transcript(transcript, workspace / "calc.py")
+
     server = _server(workspace=str(workspace))
     report = json.loads(
         _text(_call(server, "xenon_audit", {"transcript": str(transcript)}))
@@ -239,6 +245,76 @@ def test_audit_reads_a_transcript(tmp_path: Path) -> None:
 
     assert report["schema"]
     assert report["claims"][0]["target"] == "calc.py"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "exit_code", "evidence", "claim_status", "bucket"),
+    [
+        ("changed", 0, "verified", "bound", "verified_paths"),
+        ("unchanged", 1, "contradicted", "contradicted", "unverified_paths"),
+        ("outside", 0, "unverified", "out_of_scope", "out_of_scope_paths"),
+    ],
+)
+def test_strict_cli_and_mcp_audit_path_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scenario: str,
+    exit_code: int,
+    evidence: str,
+    claim_status: str,
+    bucket: str,
+) -> None:
+    from xenon.main import cli
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+             "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+            cwd=workspace,
+            text=True,
+        ).strip()
+
+    git("init", "-q", "--template=")
+    tracked = workspace / "calc.py"
+    tracked.write_text("x = 1\n", encoding="utf-8")
+    git("add", "calc.py")
+    git("commit", "-qm", "Baseline")
+    base = git("rev-parse", "HEAD")
+    if scenario == "changed":
+        # A clean worktree makes ignoring the explicit base observable.
+        tracked.write_text("x = 2\n", encoding="utf-8")
+        git("commit", "-qam", "Edit calc.py")
+
+    target = tmp_path / "outside.py" if scenario == "outside" else tracked
+    expected_path = str(target) if scenario == "outside" else tracked.name
+    transcript = tmp_path / "session.jsonl"
+    _write_edit_transcript(transcript, target)
+    monkeypatch.setattr(sys, "argv", [
+        "xenon", "audit-external", str(transcript), "--workspace", str(workspace),
+        "--base", base, "--strict", "--json",
+    ])
+    with pytest.raises(SystemExit) as exited:
+        cli()
+    assert exited.value.code == exit_code
+    cli_report = json.loads(capsys.readouterr().out)
+
+    server = _server(workspace=str(workspace))
+    response = _call(server, "xenon_audit", {"transcript": str(transcript), "base": base})
+    mcp_report = json.loads(_text(response))
+
+    for source, report in (("CLI", cli_report), ("MCP", mcp_report)):
+        status = report["status"]
+        assert status["evidence_status"] == evidence, source
+        assert status["verification_scope"] == "file_path", source
+        assert status["answer_verified"] is False, source
+        (claim,) = report["claims"]
+        assert (claim["target"], claim["status"]) == (expected_path, claim_status), source
+        for key in ("verified_paths", "unverified_paths", "out_of_scope_paths"):
+            assert report["delivery"][key] == ([expected_path] if key == bucket else []), source
 
 
 def test_stdout_carries_only_protocol_lines(monkeypatch) -> None:
