@@ -17,6 +17,7 @@ from xenon.kernel.contracts import (
     Capability,
     EffectKind,
     Finish,
+    FsDelete,
     FsWrite,
     ReceiptStatus,
     ToolIntent,
@@ -230,3 +231,45 @@ def test_delivered_event_carries_attributed_and_unverified_paths() -> None:
     assert finalize["verified_paths"] == ["calc/add.py"]
     assert finalize["unverified_paths"] == []
     assert finalize["attributed_paths"] == ["out.csv"]
+
+
+def test_recreated_file_must_match_latest_write(tmp_path: Path) -> None:
+    path = tmp_path / "a.py"
+    ledger = Ledger.in_memory("t1")
+    _append(ledger, FsDelete(paths=("a.py",)))
+    path.write_bytes(b"replacement")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    _append(ledger, FsWrite(paths=("a.py",), hashes={"a.py": digest}))
+    _append(ledger, VcsCommit(sha="new", files=("a.py",)))
+    assert FinalizeGuard().check(ledger, workspace=tmp_path).accepted
+    path.write_bytes(b"unexpected")
+    decision = FinalizeGuard().check(ledger, workspace=tmp_path)
+    assert not decision.accepted
+    assert decision.hash_mismatches == ("a.py",)
+
+
+def test_last_delete_requires_absence_at_commit_check(tmp_path: Path) -> None:
+    ledger = Ledger.in_memory("t1")
+    _append(ledger, FsWrite(paths=("a.py",)))
+    _append(ledger, FsDelete(paths=("a.py",)))
+    _append(ledger, VcsCommit(sha="gone", files=("a.py",)))
+    assert FinalizeGuard().check(ledger, workspace=tmp_path).accepted
+    (tmp_path / "a.py").write_bytes(b"unexpected")
+    assert not FinalizeGuard().check(ledger, workspace=tmp_path).accepted
+
+
+def test_inaccessible_deleted_path_is_not_verified(tmp_path: Path, monkeypatch) -> None:
+    ledger = Ledger.in_memory("t1")
+    _append(ledger, FsDelete(paths=("a.py",)))
+    _append(ledger, VcsCommit(sha="gone", files=("a.py",)))
+    original = Path.lstat
+
+    def inaccessible(path):
+        if path.name == "a.py":
+            raise PermissionError("cannot confirm deletion")
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", inaccessible)
+    decision = FinalizeGuard().check(ledger, workspace=tmp_path)
+    assert not decision.accepted
+    assert decision.hash_mismatches == ("a.py",)

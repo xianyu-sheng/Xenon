@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
+import re
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Mapping, Sequence
 
 from xenon.kernel.view_consistency import check as check_view
 from xenon.ledger.store import Ledger
-from xenon.replay import resolve_ledger
+from xenon.replay import open_debt_events, resolve_ledger
 from xenon.utils.redact import redact_text
 
 SCHEMA = "xenon.delivery_report/v1"
@@ -162,14 +163,23 @@ def gate_verdict(
 
 def _receipt_effects(
     receipts: Sequence[Mapping[str, Any]],
+    workspace: str,
 ) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:
     """Keep historical effects separate from the finalizer's verified paths."""
     runs: list[dict[str, Any]] = []
-    paths: set[str] = set()
+    # Use the recorded workspace, never the machine replaying this ledger.
+    root = (
+        PureWindowsPath(workspace)
+        if PureWindowsPath(workspace).drive
+        else PurePosixPath(workspace)
+    )
+    paths: dict[str, str] = {}
+    pending: dict[str, dict[str, Any]] = {}
     failed: list[dict[str, Any]] = []
     for item in receipts:
         receipt = item.get("receipt") or {}
         status = receipt.get("status")
+        new_failures: dict[str, dict[str, Any]] = {}
         for effect in receipt.get("effects") or []:
             if not isinstance(effect, Mapping):
                 continue
@@ -196,32 +206,69 @@ def _receipt_effects(
             for path in targets:
                 if not isinstance(path, str) or not path:
                     continue
-                paths.add(path)
-                if (
-                    status not in ("failed", "timeout")
-                    or effect.get("changed") is not True
+                key = (root / path).as_posix()
+                paths.setdefault(key, path)
+                changed = effect.get("changed")
+                failure = status in ("failed", "timeout") and changed is True
+                prior = pending.get(key)
+                if not failure and not (
+                    prior and status == "ok" and (changed is True or kind == "fs_write")
                 ):
                     continue
-                failed.append(
-                    {
-                        "call_id": receipt.get("call_id"),
-                        "receipt_id": receipt.get("receipt_id"),
-                        "status": status,
-                        "type": kind,
-                        "path": path,
-                        "sha256": hashes.get(path)
-                        if isinstance(hashes, Mapping)
-                        else None,
-                    }
-                )
-    return runs, sorted(paths), failed
+                digest = hashes.get(path) if isinstance(hashes, Mapping) else None
+                record = {
+                    "call_id": receipt.get("call_id"),
+                    "receipt_id": receipt.get("receipt_id"),
+                    "status": status,
+                    "type": kind,
+                    "path": path,
+                    "sha256": digest,
+                }
+                if prior:
+                    relation = _file_relation(prior, kind, digest)
+                    prior.setdefault("followups", []).append(
+                        {**record, "changed": changed, "relation": relation}
+                    )
+                if failure:
+                    failed.append(record)
+                    new_failures[key] = record
+        pending.update(new_failures)
+    return runs, sorted(paths.values()), failed
+
+
+def _file_relation(prior: Mapping[str, Any], kind: str, digest: Any) -> str:
+    """Compare to the failed effect, without inferring intent or recovery."""
+    if kind == "fs_delete":
+        return "deleted"
+    if prior["type"] == "fs_delete":
+        return (
+            "present"
+            if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+            else "unknown"
+        )
+    original = prior["sha256"]
+    if not all(
+        isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h)
+        for h in (original, digest)
+    ):
+        return "unknown"
+    return "same_content" if original == digest else "different_content"
+
+
+def _failure_history(delivery: Mapping[str, Any]) -> Iterable[str]:
+    for entry in delivery.get("failed_file_effects", ()):
+        yield f"- Change reported at failed call time: `{entry['path']}` (`{entry['call_id']}`)"
+        for later in entry.get("followups", ()):
+            yield f"  - `{later['call_id']}` ({later['status']}) compared with failed call: {later['relation']}"
 
 
 def _failed_paths(delivery: Mapping[str, Any]) -> list[str]:
     return sorted({item["path"] for item in delivery.get("failed_file_effects", ())})
 
 
-def build_report(ledger_path: Path, *, result_path: Path | None = None) -> dict[str, Any]:
+def build_report(
+    ledger_path: Path, *, result_path: Path | None = None
+) -> dict[str, Any]:
     ledger = Ledger.open(ledger_path)
     events = ledger.read()
     integrity = ledger.verify()
@@ -244,7 +291,9 @@ def build_report(ledger_path: Path, *, result_path: Path | None = None) -> dict[
             result = {}
 
     receipts = _all(events, "tool_receipt")
-    runs, receipt_paths, failed_effects = _receipt_effects(receipts)
+    runs, receipt_paths, failed_effects = _receipt_effects(
+        receipts, str(started.get("workspace") or "")
+    )
     # A start without a receipt is the one thing the record says about a crash:
     # some call may have run and nobody knows.  Surface it; never infer success.
     receipt_calls = {
@@ -325,7 +374,7 @@ def build_report(ledger_path: Path, *, result_path: Path | None = None) -> dict[
             "reason": str(item.get("reason") or ""),
             "attempts": int(item.get("attempts") or 0),
         }
-        for item in _all(events, "debt_opened")
+        for item in map(_payload, open_debt_events(events))
     ]
 
     by_tool: dict[str, int] = {}
@@ -715,7 +764,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "",
         "## Delivery",
         "",
-        *[f"- Change reported at failed call time: `{p}`" for p in _failed_paths(delivery)],
+        *_failure_history(delivery),
         f"- Verified paths: {', '.join(f'`{p}`' for p in delivery.get('verified_paths') or ()) or 'none'}",
         f"- Unverified paths: {', '.join(f'`{p}`' for p in delivery.get('unverified_paths') or ()) or 'none'}",
         "",

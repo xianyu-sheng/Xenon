@@ -83,14 +83,15 @@ class FinalizeGuard:
         allow_push: bool = False,
     ) -> FinalizeDecision:
         root = Path(workspace).resolve()
-        writes: dict[str, str] = {}
+        # Last successful change per path. None means deleted, "" a write
+        # with no usable digest. A recreation supersedes the old deletion.
+        latest: dict[str, str | None] = {}
         #: Every path a receipt *declared* as written, whether or not the tool
         #: also reported ``changed``.  A tool that creates files can report
         #: ``changed=False`` (nothing existed to diff against), and the old
         #: filter then delivered "verified" while verifying zero paths — a
         #: claim/delta mismatch (#418, found by a real 11-receipt task).
-        declared: dict[str, str] = {}
-        deletes: set[str] = set()
+        declared: set[str] = set()
         commits: list[VcsCommit] = []
         pushes: list[VcsPush] = []
 
@@ -108,20 +109,20 @@ class FinalizeGuard:
                         or effect.hashes.get(normalized)
                         or ""
                     )
-                    declared[normalized] = digest
+                    declared.add(normalized)
                     if effect.changed:
-                        writes[normalized] = digest
+                        latest[normalized] = digest
             elif isinstance(effect, FsDelete) and effect.changed:
                 for path in effect.paths:
                     normalized = _normalize(path, root)
                     if _within_workspace(normalized):
-                        deletes.add(normalized)
+                        latest[normalized] = None
             elif isinstance(effect, VcsCommit):
                 commits.append(effect)
             elif isinstance(effect, VcsPush):
                 pushes.append(effect)
 
-        if declared and not writes and not deletes:
+        if declared and not latest:
             # The receipts say files were written; the verified set is empty.
             # Delivering this as "verified" would be exactly the failure this
             # project exists to catch: a claim with nothing behind it.
@@ -142,7 +143,7 @@ class FinalizeGuard:
         if not commits:
             return FinalizeDecision(
                 accepted=True,
-                verified_paths=tuple(sorted(set(writes) | deletes)),
+                verified_paths=tuple(sorted(latest)),
             )
 
         commit = commits[-1]
@@ -153,7 +154,7 @@ class FinalizeGuard:
                 commit_sha=commit.sha or None,
             )
 
-        verified = set(writes) | deletes
+        verified = set(latest)
         commit_paths = {
             _normalize(path, root) for path in commit.files
         }
@@ -175,12 +176,18 @@ class FinalizeGuard:
 
         mismatches: list[str] = []
         for path in sorted(commit_paths):
-            expected = writes.get(path)
-            if (
-                not expected
-                or path in deletes
-                or not _SHA256_RE.match(expected)
-            ):
+            expected = latest[path]
+            if expected is None:
+                try:
+                    (root / path).lstat()
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    # Inaccessible is not proof of absence.
+                    pass
+                mismatches.append(path)
+                continue
+            if not _SHA256_RE.match(expected):
                 # A fake/legacy fact may carry a non-content hash.  It can
                 # still prove the path, but content verification is only
                 # possible for a real SHA-256.

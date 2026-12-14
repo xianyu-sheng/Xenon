@@ -299,3 +299,64 @@ def test_the_report_carries_its_schema_version_and_gate(tmp_path: Path) -> None:
     assert report["schema_version"] == SCHEMA_VERSION
     assert report["gate"]["decision"] in {"pass", "warn", "block"}
     assert isinstance(report["gate"]["reasons"], list)
+
+
+def test_file_followups_are_scoped_to_the_latest_failure(tmp_path: Path) -> None:
+    path = tmp_path / "t.jsonl"
+    ledger = Ledger(path, "t")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"workspace": "C:/repo"})
+    for call, status, kind, target, digest in [
+        ("1", "failed", "fs_write", r"C:\repo\a", "bad"),
+        ("2", "ok", "fs_write", "other/a", "a" * 64),
+        ("3", "ok", "fs_write", "a", "b" * 64),
+        ("4", "timeout", "fs_delete", "./a", None),
+        ("5", "ok", "fs_write", "a", "c" * 64),
+    ]:
+        effect = {
+            "type": kind,
+            "paths": [target],
+            "hashes": {target: digest},
+            "changed": True,
+        }
+        receipt = {"call_id": call, "status": status, "effects": [effect]}
+        ledger.append(EventKind.TOOL_RECEIPT, EventSource.RUNTIME, {"receipt": receipt})
+    before = path.read_bytes()
+    delivery = build_report(path)["delivery"]
+    first, second = delivery["failed_file_effects"]
+    assert [(f["call_id"], f["relation"]) for f in first["followups"]] == [
+        ("3", "unknown"),
+        ("4", "deleted"),
+    ]
+    assert [f["relation"] for f in second["followups"]] == ["present"]
+    assert path.read_bytes() == before
+
+
+def test_gate_and_replay_follow_close_and_reopen(tmp_path: Path) -> None:
+    from xenon.replay import metrics, why
+
+    path = tmp_path / "task.jsonl"
+    ledger = Ledger(path, "task")
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "done"})
+
+    def record(kind, reason):
+        ledger.append(kind, EventSource.GATE, {"obligation_id": "edit", "reason": reason})
+
+    record(EventKind.DEBT_OPENED, "failed")
+    assert build_report(path)["gate"]["decision"] == "warn"
+    record(EventKind.DEBT_CLOSED, "verified by a later fact")
+    report = build_report(path)
+    assert report["gaps"] == []
+    assert report["gate"]["decision"] == "pass"
+    assert not report["status"]["answer_verified"]
+    assert not why(ledger.read())["open_debt"]
+
+    record(EventKind.DEBT_OPENED, "new failure")
+    record(EventKind.DEBT_OPENED, "still failing")
+    report = build_report(path)
+    assert [item["reason"] for item in report["gaps"]] == ["still failing"]
+    assert report["gate"]["decision"] == "warn"
+    assert metrics(ledger.read())["open_debt"] == ["edit"]
+    assert why(ledger.read())["open_debt"] == ["still failing"]
+    assert [f["text"] for f in why(ledger.read())["facts"] if f["kind"] == "debt_opened"] == [
+        "edit: still failing"
+    ]

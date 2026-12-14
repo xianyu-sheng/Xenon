@@ -523,6 +523,9 @@ def test_failed_rollback_only_reports_residual_changes(tmp_path, monkeypatch, ki
     path = tmp_path / "ledger.jsonl"
     ledger = Ledger(path, "t1")
     ledger.append(
+        EventKind.TASK_STARTED, EventSource.RUNTIME, {"workspace": str(tmp_path)}
+    )
+    ledger.append(
         EventKind.TOOL_RECEIPT, EventSource.RUNTIME, receipt_event_payload(receipt)
     )
     claim = Claim("change", PropositionKind.FILE_CHANGED, str(left))
@@ -549,3 +552,26 @@ def test_failed_rollback_only_reports_residual_changes(tmp_path, monkeypatch, ki
     ]
     assert redact(str(left)) in render_markdown(report)
     assert redact(str(left)) in render_comment(report)
+
+    for content in ("new", "fixed", "fixed"):
+        retry = _local(tmp_path).execute(
+            ToolCall(
+                spec_name="apply_patch",
+                params={"files": [{"path": "a", "content": content}]},
+            ),
+            Services(workspace=str(tmp_path)),
+        )
+        assert retry.status is ReceiptStatus.OK
+        ledger.append_receipt(retry)
+    report = build_report(path)
+    assert report["delivery"]["receipt_paths"] == [redact(str(left))]
+    (failure,) = report["delivery"]["failed_file_effects"]
+    assert [(item["changed"], item["relation"]) for item in failure["followups"]] == [
+        (False, "same_content"),
+        (True, "different_content"),
+        (False, "different_content"),
+    ]
+    assert failure["followups"][-1]["call_id"] == retry.call_id
+    assert "different_content" in render_markdown(report)
+    assert not report["delivery"]["verified_paths"]
+    assert not report["status"]["answer_verified"]

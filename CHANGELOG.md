@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+- 报告、门禁与回放共用当前未完成项清单。后续证据关闭的历史缺口不再触发警告，同一要求重新打开后仍会计入。
+
+- 交付报告和 MCP 在 failed_file_effects 的 followups 中按顺序保留同一路径的后续回执。
+  relation 与最近一次失败时的内容比较，changed 来自后续工具自身。两者均不代表任务修复成功。
+- 交付时按最后一次成功变更检查提交路径。删除后重建需重新核对内容，已删除的路径若重新出现则拒绝通过。
+
 - 交付报告和 MCP xenon_evidence 兼容回执中的 paths 和旧版 path。delivery.failed_file_effects
   单独列出失败或超时调用当时报告的文件变化，后续操作可能覆盖这些变化。
 

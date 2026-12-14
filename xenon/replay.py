@@ -32,6 +32,7 @@ __all__ = [
     "resolve_ledger",
     "timeline",
     "metrics",
+    "open_debt_events",
     "why",
     "render_timeline",
     "render_metrics",
@@ -402,9 +403,30 @@ def _observation_key(effect: dict[str, Any]) -> tuple | None:
     )
 
 
+def open_debt_events(events: Iterable[Any]) -> list[Any]:
+    """Latest outstanding obligation records, in opening order."""
+    pending: dict[str | int, Any] = {}
+    for index, event in enumerate(events):
+        kind = _kind_of(event)
+        if kind not in ("debt_opened", "debt_closed"):
+            continue
+        item = _payload(event)
+        key = str(item.get("obligation_id") or "")
+        if kind == "debt_opened":
+            # Anonymous records cannot safely close or replace each other.
+            pending[key or index] = event
+        elif key:
+            pending.pop(key, None)
+    return list(pending.values())
+
+
 def metrics(events: Sequence[Any]) -> dict[str, Any]:
     """Deterministic totals: cost, work done, and where it stopped."""
 
+    return _metrics(events, open_debt_events(events))
+
+
+def _metrics(events: Sequence[Any], pending: Sequence[Any]) -> dict[str, Any]:
     tokens = 0
     estimated_calls = 0
     model_calls = 0
@@ -420,7 +442,6 @@ def metrics(events: Sequence[Any]) -> dict[str, Any]:
     repairs = 0
     replans = 0
     audit_rounds = 0
-    debt_open: list[str] = []
     debt_closed: list[str] = []
     phase = ""
     reason = ""
@@ -481,12 +502,8 @@ def metrics(events: Sequence[Any]) -> dict[str, Any]:
             replans += 1
         elif kind == "audit_reported":
             audit_rounds += 1
-        elif kind == "debt_opened":
-            debt_open.append(str(payload.get("obligation_id") or ""))
         elif kind == "debt_closed":
-            item = str(payload.get("obligation_id") or "")
-            debt_closed.append(item)
-            debt_open = [entry for entry in debt_open if entry != item]
+            debt_closed.append(str(payload.get("obligation_id") or ""))
         elif kind == "policy_decision":
             if str(payload.get("reason") or "").startswith("repeated identical"):
                 repairs += 1
@@ -519,7 +536,7 @@ def metrics(events: Sequence[Any]) -> dict[str, Any]:
         "replans": replans,
         "repair_vetoes": repairs,
         "audit_rounds": audit_rounds,
-        "open_debt": debt_open,
+        "open_debt": [str(_payload(e).get("obligation_id") or "") for e in pending],
         "closed_debt": debt_closed,
         "final_phase": phase,
         "final_reason": reason,
@@ -1272,7 +1289,8 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
     """
 
     events = list(events)
-    totals = metrics(events)
+    pending = open_debt_events(events)
+    totals = _metrics(events, pending)
     blocking = _last_blocking(events)
     # `delivered` is what the finalizer accepted; `finalized` alone means the
     # run closed without a delivery, which is the case worth explaining.
@@ -1282,18 +1300,9 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
     # A delivered run did not stop for a reason, so printing one — the approval
     # it asked for and got — reads as a failure that never happened.
     reason = "" if delivered else (blocking or str(totals["final_reason"] or ""))
-    reasons: dict[str, str] = {}
-    for event in events:
-        kind = getattr(getattr(event, "kind", None), "value", "")
-        if kind not in {"debt_opened", "debt_closed"}:
-            continue
-        payload = _payload(event)
-        obligation = str(payload.get("obligation_id") or "")
-        if kind == "debt_opened":
-            reasons[obligation] = str(payload.get("reason") or obligation)
-        else:
-            reasons.pop(obligation, None)
-    open_debt = [reasons.get(item, item) for item in totals["open_debt"]]
+    open_debt = [
+        str(item.get("reason") or item.get("obligation_id") or "") for item in map(_payload, pending)
+    ]
     proof: dict[str, Any] = {}
     obligations: list[dict[str, Any]] = []
     for event in events:
@@ -1329,21 +1338,19 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
         }
     if proof:
         proof["obligations"] = obligations
-    open_ids = set(totals["open_debt"])
+    open_sequences = {event.seq for event in pending}
     answered = _answered_approvals(events)
     candidates: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for event, fact in zip(events, map(_why_fact, events), strict=True):
+    for fact in map(_why_fact, events):
         if not fact:
             continue
         # A fact "decided" the run only if it was still true at the end.  A debt
         # that was paid, or a step whose verdict was repaired, explains a hiccup
         # — and a run that delivered proves it was resolved.  Listing them under
         # "决定性事实" made delivered runs look like they had gone wrong.
-        if fact["kind"] == "debt_opened":
-            obligation = str(_payload(event).get("obligation_id") or "")
-            if obligation not in open_ids:
-                continue
+        if fact["kind"] == "debt_opened" and fact["seq"] not in open_sequences:
+            continue
         if fact["kind"] == "step_verdict" and delivered:
             continue
         if fact["kind"] == "policy_decision" and fact["seq"] in answered:
