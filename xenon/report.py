@@ -206,7 +206,7 @@ def gate_verdict(
         summary = (
             "every claim is bound to a receipt and every obligation is met"
             if answer_verified
-            else "no unmet obligation; the run made no checkable claim"
+            else "no unmet obligation; the answer is not verified"
         )
     elif decision == "warn":
         summary = "nothing contradicted, but the work is not finished"
