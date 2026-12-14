@@ -1,0 +1,43 @@
+[
+  {
+    "base": "8b59304a6e790c42501019580a3627a45969e5ce",
+    "head": "39fa65a7bb7c660c54218aea78828d03f1466a1f",
+    "declared": [
+      "tests/test_delivery_report.py",
+      "xenon/report.py"
+    ],
+    "changed": [
+      "tests/test_delivery_report.py",
+      "xenon/report.py"
+    ],
+    "matched": [
+      "tests/test_delivery_report.py",
+      "xenon/report.py"
+    ],
+    "missing": [],
+    "undeclared": [],
+    "mcp_verdict": "verified",
+    "scope": "file_path",
+    "answer_verified": false,
+    "paths_agree": true
+  },
+  {
+    "base": "8b59304a6e790c42501019580a3627a45969e5ce",
+    "head": "b209b88da77bd1c906f7276951b8460040efa339",
+    "declared": [
+      "tests/test_mcp_server.py"
+    ],
+    "changed": [
+      "tests/test_mcp_server.py"
+    ],
+    "matched": [
+      "tests/test_mcp_server.py"
+    ],
+    "missing": [],
+    "undeclared": [],
+    "mcp_verdict": "verified",
+    "scope": "file_path",
+    "answer_verified": false,
+    "paths_agree": true
+  }
+]

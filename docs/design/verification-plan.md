@@ -48,3 +48,37 @@
 - **实测**。同一份 partial 账本旁写入声称 verified 的快照，旧版严格报告从退出 1 变为 0。新 wheel 保持 1，MCP 与 CLI 均保持 partial，门禁从 warn 变为 block。用 `python -m pytest tests/test_delivery_report.py -q` 复核缺失、匹配、冲突、损坏和显式路径。151 项相关测试通过。Codex 在旧版开始检查点，新进程按新版继续并回放 4 个事件，观察到 build_report 变化。真实 Git、补丁与测试结合脚本模型，正确修复 1 次提交，错误修复 0 次，CLI 与 MCP 一致。
 - **成本与风险**。旧账本若缺少最终证据，读取端保守返回 unverified。只比较交付摘要，不校验快照内所有嵌套对象。链内一致性不证明外部作者身份。报告按 delivered 事件判断交付，不能由它推断所有运行时 accepted 值，尤其需覆盖回滚失败。仪表盘验证到查询层，未手动测试视觉呈现。
 - **决定**。保留第 3 轮优先级。exec 的 strict 看证据等级，report 看回答验证，audit-external 看是否矛盾。先在 [#524](https://github.com/xianyu-sheng/Xenon/issues/524) 固定现有行为，加入上述边界案例，再决定兼容策略。第 4 轮 [#525](https://github.com/xianyu-sheng/Xenon/issues/525) 先独立复现，避免复制判断逻辑。CI 和认领进展见 [#526](https://github.com/xianyu-sheng/Xenon/issues/526)。
+
+### 第 3 轮阶段审计 · 真实 PR 与严格模式
+
+基线 ccb3c21。新增[维护者复核样例与结果](../evidence/pr-audit/README.md)，覆盖 #532、#533。
+后续 PR 先固定提交和任务范围，再比较 Git、MCP、测试与人工审查结果。无新增运行时依赖、MCP 工具或自动合并权限。
+
+**兼容性决定**。本轮保留现有退出码。调用方应明确要核验的对象，不能把下列结论互相替代。
+
+- 工具执行与交付分别看进程结果和 delivered 事件。accepted 保留所属入口的原义，不能反推其他入口已接受。
+- exec 的严格检查关注证据等级。report 的严格检查要求有效账本与已验证的回答。gate.decision 单独说明是否存在阻断或缺口。
+- 外部审计的严格检查在发现矛盾时失败。无法核验也可能退出 0。MCP 调用成功只表示返回了结果。
+- PR 路径一致还需 review 内容、检查测试质量及适用的 CI。路径不符、缺证或换版先暂停自动判断，保留人工复核。
+
+**工具与性能**。用已安装 wheel 执行 [固定计划](../evidence/finish-runtime/README.md)。
+正确与错误计划分别有 52 和 57 个事件，各执行一次补丁和一次测试，仅正确计划执行一次 finalizer。
+直接运行两种严格检查的退出码依次为 0/1 和 1/1。性能采样另跑，不从 cProfile 包装进程读取任务退出码。
+
+| Linux 单机观察 | 正确计划 | 错误计划 |
+| --- | ---: | ---: |
+| exec 的 index_facts 调用 | 14 | 15 |
+| exec 的 receipt_from_payload 调用 | 25 | 21 |
+| 单次 build_report 的父账本加载 / 校验 | 2 / 2 | 2 / 2 |
+| 同进程 11 次 build_report 中位数 | 2.65 ms | 3.56 ms |
+
+计数方法：对 exec 用固定计划的 --profile，对保存下来的账本单独用
+`cProfile.Profile().runcall(build_report, path)`，按源码文件及函数名读取调用次数。
+两份 PR 的单次进程内 xenon_verify 分别调用 GitWorktreeProbe._run 5 次，
+其中 rev-parse HEAD 各 2 次。11 次同进程请求的中位数分别为 18.29 ms 和 15.05 ms，
+不含 stdio 启动。样本小，不能外推到长会话。索引调用可能对应不同事件前缀，
+两次 HEAD 查询也可能观察到不同版本。没有依据跨请求缓存或跳过测试。
+
+**决定**。先在 [#537](https://github.com/xianyu-sheng/Xenon/issues/537) 解决报告与
+verify_tree 重载父账本的问题，保持子链独立校验。真实 PR 验收沿用上面的维护者流程。
+#527 和 #531 仍交给社区，待补齐跨入口特征测试与使用说明后再做轮末兼容性审计。
