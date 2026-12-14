@@ -645,7 +645,7 @@ def test_redact_keeps_windows_shaped_posix_worktree_paths(tmp_path: Path) -> Non
     assert {claim["target"]: claim["status"] for claim in report["claims"]} == {
         bound: "bound",
         clean: "contradicted",
-        foreign_label: "contradicted",
+        foreign_label: "out_of_scope",
     }
     bound_reason = next(
         claim["reason"] for claim in report["claims"] if claim["target"] == bound
@@ -804,15 +804,14 @@ def test_redact_uses_each_claim_target_in_its_worktree_reason(tmp_path: Path) ->
     labels = [claim["target"] for claim in report["claims"]]
     assert all(label.startswith("‹outside:") for label in labels)
     assert len(set(labels)) == 2
-    assert [claim["status"] for claim in report["claims"]] == ["bound", "bound"]
-    assert [claim["reason"] for claim in report["claims"]] == [
-        f"工作区确有改动（{label}）" for label in labels
-    ]
+    assert [claim["status"] for claim in report["claims"]] == ["bound", "unresolved"]
+    assert report["claims"][0]["reason"] == f"工作区确有改动（{labels[0]}）"
+    assert not report["claims"][1]["reason"]
     assert redacted.findings[0].detail == f"工作区确有改动（{labels[0]}）"
     assert to_report(redact_paths(redacted, home=tmp_path)) == report
 
 
-def test_redact_retains_git_spelling_in_a_local_claim_reason(tmp_path: Path) -> None:
+def test_redact_preserves_distinct_git_and_claim_case(tmp_path: Path) -> None:
     claimed = "src/mixedcase.py"
     observed = "src/MixedCase.py"
     transcript = _write_transcript(
@@ -824,7 +823,8 @@ def test_redact_retains_git_spelling_in_a_local_claim_reason(tmp_path: Path) -> 
     report = to_report(redacted)
 
     assert report["claims"][0]["target"] == claimed
-    assert report["claims"][0]["reason"] == f"工作区确有改动（{observed}）"
+    assert report["claims"][0]["status"] != "bound"
+    assert report["gaps"][0]["target"] == observed
     assert report["delivery"]["receipt_paths"] == [observed]
     assert to_report(redact_paths(redacted, home=tmp_path)) == report
 
@@ -852,7 +852,7 @@ def test_redact_keeps_the_cwd_of_each_codex_turn(tmp_path: Path) -> None:
     label = f"‹outside:{hashlib.sha256(foreign.encode('utf-8')).hexdigest()[:8]}›"
     assert {claim["target"]: claim["status"] for claim in report["claims"]} == {
         local: "bound",
-        label: "contradicted",
+        label: "out_of_scope",
     }
 
 

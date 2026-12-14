@@ -194,14 +194,14 @@ def test_commit_claim_matches_real_sha() -> None:
     assert resolution.status.value == "bound"
 
 
-def test_multiple_distinct_paths_matching_a_suffix_are_ambiguous() -> None:
+def test_distinct_subdirectories_cannot_supply_a_root_file_fact() -> None:
     ledger = _ledger()
     _append(ledger, (FsWrite(paths=("foo/a.py",)),))
     _append(ledger, (FsWrite(paths=("bar/a.py",)),))
     resolution = ClaimResolver().resolve(
         _claim(PropositionKind.FILE_CHANGED, "a.py"), ledger
     )
-    assert resolution.status.value == "ambiguous"
+    assert resolution.status.value == "unresolved"
 
 
 def test_repeated_write_to_same_path_binds_latest_fact() -> None:

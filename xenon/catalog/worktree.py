@@ -123,18 +123,21 @@ class GitWorktreeProbe:
 
         if not base:
             return self._status_changes()
-        committed = self._run("diff", "--name-only", "-z", base, "HEAD")
-        if committed is None or committed.returncode != 0:
+        tracked = self._run("diff", "--no-renames", "--name-only", "-z", base, "--")
+        if tracked is None or tracked.returncode != 0:
             return None
-        uncommitted = self._status_changes()
-        if uncommitted is None:
+        entries = self._status_entries()
+        if entries is None:
             return None
         paths = {
             item
-            for item in committed.stdout.decode("utf-8", errors="replace").split("\0")
+            for item in tracked.stdout.decode("utf-8", errors="replace").split("\0")
             if item
         }
-        return _filtered(sorted(paths | set(uncommitted)))
+        # Compare tracked content directly to the base so a reverted edit
+        # cannot survive the union of two intermediate diffs.
+        paths.update(path for code, path in entries if code == "??")
+        return _filtered(sorted(paths))
 
     def known_paths(self, paths: Iterable[str], *, base: str = "") -> frozenset[str]:
         """Confirm exact workspace-relative names in the index, worktree or audit trees."""
@@ -233,7 +236,7 @@ class GitWorktreeProbe:
     def _status_entries(self) -> tuple[tuple[str, str], ...] | None:
         """(status code, path) for every change, including ``??`` new files."""
 
-        result = self._run("status", "--porcelain", "-z", "--untracked-files=all")
+        result = self._run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
         if result is None or result.returncode != 0:
             return None
         entries = result.stdout.decode("utf-8", errors="replace").split("\0")
@@ -246,9 +249,6 @@ class GitWorktreeProbe:
                 continue
             code = entry[:2]
             pairs.append((code, entry[3:]))
-            if code[0] in {"R", "C"} and index < len(entries):
-                # A rename/copy carries the original path in the next entry.
-                index += 1
         return tuple(pairs)
 
     def _head(self) -> str:

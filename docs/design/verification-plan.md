@@ -31,3 +31,12 @@
 ## 审计记录
 
 - 基线。最近十次提交在 xenon 目录内的 Python 增删行约 80.5% 集中于 kernel 和 nodes。外部验证的路径误配与快照冲突优先于继续优化执行器。
+
+### 第 1 轮 · 文件身份
+
+- **范围**。维护者负责第 1、2 轮。社区跟踪 [#526](https://github.com/xianyu-sheng/Xenon/issues/526)，并行准备 [#524](https://github.com/xianyu-sheng/Xenon/issues/524)、[#525](https://github.com/xianyu-sheng/Xenon/issues/525) 和 [#521](https://github.com/xianyu-sheng/Xenon/issues/521)。
+- **架构**。Audit 和 MCP 共用 compare_claims，Kernel 和报告复用纯函数 path_key。账本按顺序扫描一次取得任务根和事实。测试选择器与文件身份分开。无新依赖、命令、工具面或持久化格式。
+- **证据**。大小写和前导点均具有意义。无工作区根时不猜测绝对路径与相对路径等价。Git 有基线时直接比较最终跟踪内容，另计未跟踪项，重命名观察新旧两端。只证明路径变化，无法证明谁操作、文件内容或行为。
+- **实测**。Linux 临时 Git 库只改 a.py，旧版 Audit 和 MCP 误认 A.py、.a.py，内核还误认 lib/a.py。新版安装包对上述三项和 other.py 全部拒绝绑定，正例保持通过。Codex MCP 检查点可续接。运行 `python -m pytest tests/test_path_identity.py -q` 复测。离线 9 个控制用例、XenonBench 3 个工作区状态和五项架构守卫通过。
+- **成本与风险**。使用词法身份，保守区分大小写。未承诺硬链接、符号链接或文件系统大小写别名等价。Windows 路径用离线样本验证，真实平台覆盖以 CI 为准。此轮不修改写入授权、命令推断与测试选择策略。
+- **决定**。进入第 2 轮。安装包对照仍可复现同一账本因旁侧快照出现 partial → verified。保持 #524 先补特征测试的边界。各轮 CI 结果及异常跟进见 #526。

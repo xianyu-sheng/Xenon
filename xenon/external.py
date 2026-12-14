@@ -38,6 +38,7 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Iterator, Mapping, Protocol, Sequence
 
 from xenon.kernel.contracts import PropositionKind
+from xenon.kernel.paths import path_key
 
 SCHEMA = "xenon.external_audit/v0"
 
@@ -212,10 +213,6 @@ class ExternalAudit:
         return "verified"
 
 
-def _normalized(path: str) -> str:
-    return path.replace("\\", "/").strip().lower().lstrip("./").rstrip("/")
-
-
 _WIN_ABSOLUTE = re.compile(r"^[A-Za-z]:[/\\]")
 
 
@@ -249,7 +246,7 @@ def _relative_to(path: str, workspace: Path) -> str:
             return candidate.resolve().relative_to(workspace).as_posix()
     except (ValueError, OSError):
         return path
-    return path.replace("\\", "/")
+    return candidate.as_posix() if os.name == "nt" else path
 
 
 #: Commands that delete paths, on both shells.  Only the *targets* matter here;
@@ -272,7 +269,7 @@ def _removed_paths(commands: Sequence["ClaimedCommand"], workspace: Path) -> set
                     continue
                 if "*" in token or "?" in token:
                     continue
-                out.add(_normalized(_relative_to(token, workspace)))
+                out.add(path_key(_relative_to(token, workspace)))
     return out
 
 
@@ -287,9 +284,8 @@ def _claim_inside(path: str, workspace: Path) -> bool:
     candidate = Path(path)
     # ``../x`` is a claim about a tree we were not given: it is neither
     # confirmed nor contradicted here, so it must not reach the diff check.
-    # Checked on the raw string because ``_normalized`` strips leading dots.
     relative = path.replace("\\", "/").strip()
-    if relative == ".." or relative.startswith("../"):
+    if ".." in relative.split("/"):
         return False
     if not candidate.is_absolute():
         return True
@@ -451,7 +447,7 @@ class ClaimBuilder:
             scope = self._scope_for_cwd(cwd)
         else:
             scope = _ClaimPathScope.UNKNOWN
-        entry = self._changes.get(_normalized(relative))
+        entry = self._changes.get(path_key(relative))
         if entry is None:
             entry = {
                 "path": relative,
@@ -465,7 +461,7 @@ class ClaimBuilder:
                 "tools": set(),
                 "calls": 0,
             }
-            self._changes[_normalized(relative)] = entry
+            self._changes[path_key(relative)] = entry
         entry["tools"].add(tool)
         entry["calls"] += 1
         entry["absolute"] = entry.get("absolute", False) or anchored
@@ -512,7 +508,7 @@ class ClaimBuilder:
                 _path_scope=entry["path_scope"],
             )
             for entry in sorted(
-                self._changes.values(), key=lambda item: _normalized(item["path"])
+                self._changes.values(), key=lambda item: path_key(item["path"])
             )
         ]
         return tuple(ordered), tuple(self._commands), self.dropped_failed
@@ -906,7 +902,7 @@ def compare_claims(
             "没有基线：只比较了未提交改动。若这些改动已经提交，这份结论会漏掉它们——"
             "传入起始 commit 再核一次。"
         )
-    if confirm_path_scope:
+    if confirm_path_scope or os.name != "nt":
         result.claimed_changes = _confirm_relative_claim_paths(
             result.claimed_changes, probe, base=result.base
         )
@@ -933,7 +929,7 @@ def compare_claims(
         return result
 
     changed = tuple(getattr(changed, "dirty_paths", changed))
-    dirty = {_normalized(path): path for path in changed}
+    dirty = {path_key(path): path for path in changed}
     result.dirty_paths = tuple(changed)
     # Git status and diff report paths within the repository.
     result._worktree_paths_are_relative = True
@@ -963,10 +959,14 @@ def compare_claims(
     removed = _removed_paths(commands, workspace)
     findings: list[Finding] = []
     claimed_normalized: set[str] = set()
-    for claim in claims:
-        key = _normalized(claim.path)
-        claimed_normalized.add(key)
-        if not _claim_inside(claim.path, workspace):
+    for claim in result.claimed_changes:
+        key = path_key(claim.path)
+        foreign_drive = (
+            os.name != "nt"
+            and _WIN_ABSOLUTE.match(claim.path)
+            and claim._path_scope != _ClaimPathScope.WORKSPACE_RELATIVE
+        )
+        if foreign_drive or not _claim_inside(claim.path, workspace):
             findings.append(
                 Finding(
                     path=claim.path,
@@ -976,6 +976,7 @@ def compare_claims(
                 )
             )
             continue
+        claimed_normalized.add(key)
         if key in dirty:
             findings.append(
                 Finding(
@@ -1064,13 +1065,13 @@ def _split_by_command(
 
     def _haystack() -> str:
         joined = chr(10).join(item.command or "" for item in commands)
-        return joined.replace(chr(92), "/").lower()
+        return joined.replace(chr(92), "/")
 
     hay = _haystack()
     named: list[str] = []
     silent: list[str] = []
     for path in paths:
-        needle = _normalized(path)
+        needle = path_key(path)
         if not needle:
             silent.append(path)
             continue
@@ -1092,11 +1093,11 @@ def _report_path_links(result: ExternalAudit) -> _ReportPathLinks:
         return result._path_links
     first_finding: dict[str, int] = {}
     for index, finding in enumerate(result.findings):
-        first_finding.setdefault(_normalized(finding.path), index)
+        first_finding.setdefault(path_key(finding.path), index)
     named = set(result.unclaimed_named_in_commands)
     return _ReportPathLinks(
         claim_findings=tuple(
-            first_finding.get(_normalized(claim.path)) for claim in result.claimed_changes
+            first_finding.get(path_key(claim.path)) for claim in result.claimed_changes
         ),
         gaps_named_in_commands=tuple(path in named for path in result.unclaimed_paths),
     )

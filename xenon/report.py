@@ -14,9 +14,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from xenon.kernel.paths import path_key
 from xenon.kernel.view_consistency import check as check_view
 from xenon.ledger.store import Ledger
 from xenon.replay import open_debt_events, resolve_ledger
@@ -168,11 +169,6 @@ def _receipt_effects(
     """Keep historical effects separate from the finalizer's verified paths."""
     runs: list[dict[str, Any]] = []
     # Use the recorded workspace, never the machine replaying this ledger.
-    root = (
-        PureWindowsPath(workspace)
-        if PureWindowsPath(workspace).drive
-        else PurePosixPath(workspace)
-    )
     paths: dict[str, str] = {}
     pending: dict[str, dict[str, Any]] = {}
     failed: list[dict[str, Any]] = []
@@ -206,7 +202,7 @@ def _receipt_effects(
             for path in targets:
                 if not isinstance(path, str) or not path:
                     continue
-                key = (root / path).as_posix()
+                key = path_key(path, workspace)
                 paths.setdefault(key, path)
                 changed = effect.get("changed")
                 failure = status in ("failed", "timeout") and changed is True

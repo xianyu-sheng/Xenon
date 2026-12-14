@@ -30,6 +30,7 @@ from xenon.kernel.controller import (
     ClaimResolver,
     Fact,
     _path_match,
+    _test_target_match,
     index_facts,
     obligation_claim,
 )
@@ -152,7 +153,7 @@ class CoverageBinder:
                 if (
                     isinstance(fact.effect, FsWrite)
                     and fact.effect.changed
-                    and _path_match(fact.effect.paths, path)
+                    and _path_match(fact.effect.paths, path, fact.workspace)
                 )
             ]
             if not matches:
@@ -165,7 +166,7 @@ class CoverageBinder:
                 for fact in facts
                 if (
                     isinstance(fact.effect, TestRun)
-                    and _path_match((fact.effect.target,), target)
+                    and _test_target_match(fact.effect.target, target)
                     and fact.effect.tests_run > 0
                     and fact.effect.failed == 0
                     and fact.effect.errors == 0

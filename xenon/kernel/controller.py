@@ -35,6 +35,7 @@ from xenon.kernel.contracts import (
     VerificationStage,
     WorkspaceProbe,
 )
+from xenon.kernel.paths import path_key
 from xenon.ledger.events import (
     EventKind,
     effect_from_payload,
@@ -50,30 +51,33 @@ class Fact:
     effect: Any
     seq: int
     receipt_id: str
+    workspace: str = ""
 
 
 def index_facts(ledger: Any, up_to_seq: int | None = None) -> tuple[Fact, ...]:
     """Flatten receipt effects into facts in ledger order."""
 
+    workspace = ""
     facts: list[Fact] = []
-    # A workspace probe is an observation, not a tool call: it gets its own
-    # event so that "plan-only runs execute no tools" stays literally true and
-    # tool counts are not inflated by host bookkeeping.
-    for event in ledger.read(EventKind.WORKSPACE_PROBED, up_to_seq=up_to_seq):
-        payload = dict(event.payload or {})
-        if payload.get("type") != "workspace_probe":
-            continue
-        facts.append(
-            Fact(
-                fact_id=f"fact-{event.seq}-workspace",
-                effect=effect_from_payload(payload),
-                seq=event.seq,
-                receipt_id="workspace_probe",
-            )
-        )
-
-    for event in ledger.read(EventKind.TOOL_RECEIPT, up_to_seq=up_to_seq):
+    for event in ledger.read(up_to_seq=up_to_seq):
         payload = event.payload or {}
+        if event.kind is EventKind.TASK_STARTED:
+            workspace = str(payload.get("workspace") or "")
+        if (
+            event.kind is EventKind.WORKSPACE_PROBED
+            and payload.get("type") == "workspace_probe"
+        ):
+            facts.append(
+                Fact(
+                    fact_id=f"fact-{event.seq}-workspace",
+                    effect=effect_from_payload(payload),
+                    seq=event.seq,
+                    receipt_id="workspace_probe",
+                    workspace=workspace,
+                )
+            )
+        if event.kind is not EventKind.TOOL_RECEIPT:
+            continue
         receipt_payload = payload.get("receipt")
         if not isinstance(receipt_payload, dict):
             continue
@@ -93,30 +97,25 @@ def index_facts(ledger: Any, up_to_seq: int | None = None) -> tuple[Fact, ...]:
                     effect=effect,
                     seq=event.seq,
                     receipt_id=receipt.receipt_id,
+                    workspace=workspace,
                 )
             )
     return tuple(facts)
 
 
-def _normalized(value: str) -> str:
-    return value.replace("\\", "/").strip().lower().lstrip("./").rstrip("/")
-
-
-def _path_match(paths: Iterable[str], target: str) -> bool:
+def _path_match(paths: Iterable[str], target: str, workspace: str = "") -> bool:
     if not target:
         return bool(tuple(paths))
-    wanted = _normalized(target)
-    for path in paths:
-        actual = _normalized(path)
-        if (
-            actual == wanted
-            or actual.endswith("/" + wanted)
-            or wanted.endswith("/" + actual)
-            or actual.startswith(wanted + "::")
-            or wanted.startswith(actual + "::")
-        ):
-            return True
-    return False
+    wanted = path_key(target, workspace)
+    return any(path_key(path, workspace) == wanted for path in paths)
+
+
+def _test_target_match(actual: str, target: str) -> bool:
+    return (
+        actual == target
+        or actual.startswith(target + "::")
+        or target.startswith(actual + "::")
+    )
 
 
 def _test_matches(effect: TestRun, target: str) -> bool:
@@ -125,38 +124,24 @@ def _test_matches(effect: TestRun, target: str) -> bool:
     if not effect.target:
         # The recorded run was the whole suite: it covers any specific target.
         return True
-    if _path_match((effect.target,), target):
+    if _test_target_match(effect.target, target):
         return True
-    return _normalized(target) in _normalized(effect.command)
+    return target in effect.command
 
 
 def _match_key(fact: Fact, claim: Claim) -> str:
     """The concrete entity a fact matched, used to reject cross-target guesses."""
 
     effect = fact.effect
-    paths: Iterable[str] = ()
-    if isinstance(effect, FsWrite):
-        paths = effect.paths
-        if claim.kind is PropositionKind.FILE_CREATED:
-            paths = effect.created_paths
-    for path in paths:
-        if _path_match((path,), claim.target):
-            return _normalized(path)
+    if isinstance(effect, (FsWrite, WorkspaceProbe)):
+        # File matches are already exact within the recorded workspace.
+        return path_key(claim.target)
     if isinstance(effect, TestRun):
-        if _normalized(effect.target) == _normalized(claim.target):
-            return _normalized(effect.target)
+        if path_key(effect.target) == path_key(claim.target):
+            return path_key(effect.target)
         if effect.command:
-            return _normalized(effect.command)
-        return _normalized(effect.target)
-    if isinstance(effect, WorkspaceProbe):
-        paths = (
-            effect.created_paths
-            if claim.kind is PropositionKind.FILE_CREATED
-            else effect.dirty_paths
-        )
-        for path in paths:
-            if _path_match((path,), claim.target):
-                return _normalized(path)
+            return path_key(effect.command)
+        return path_key(effect.target)
     if isinstance(effect, VcsCommit):
         return effect.sha
     if isinstance(effect, VcsPush):
@@ -184,11 +169,11 @@ def _probe_work_matches(
         if not isinstance(effect, WorkspaceProbe):
             continue
         paths = effect.created_paths if created else effect.dirty_paths
-        baseline = {_normalized(item) for item in effect.baseline_paths}
+        baseline = {path_key(item, fact.workspace) for item in effect.baseline_paths}
         attributable = [
-            path for path in paths if _normalized(path) not in baseline
+            path for path in paths if path_key(path, fact.workspace) not in baseline
         ]
-        if _path_match(attributable, claim.target):
+        if _path_match(attributable, claim.target, fact.workspace):
             matches.append(fact)
     return tuple(matches)
 
@@ -244,7 +229,7 @@ class ClaimResolver:
                     for fact in facts
                     if isinstance(fact.effect, FsWrite)
                     and fact.effect.changed
-                    and _path_match(fact.effect.paths, claim.target)
+                    and _path_match(fact.effect.paths, claim.target, fact.workspace)
                 ]
                 + list(_probe_work_matches(facts, claim, created=False))
             )
@@ -256,7 +241,7 @@ class ClaimResolver:
                     fact
                     for fact in facts
                     if isinstance(fact.effect, FsWrite)
-                    and _path_match(fact.effect.created_paths, claim.target)
+                    and _path_match(fact.effect.created_paths, claim.target, fact.workspace)
                 ]
                 + list(_probe_work_matches(facts, claim, created=True))
             )
@@ -355,24 +340,20 @@ class ClaimResolver:
                 reason="no workspace probe in the ledger yet",
             )
         probe = probes[-1].effect
-        verified = {_normalized(item) for item in probe.verified_paths}
+        root = probes[-1].workspace
+        verified = {path_key(item, root) for item in probe.verified_paths}
         # Dirt that predates the turn and has not moved since is not this
         # turn's debt; only paths this turn left unverified are stray.
-        baseline = {_normalized(item) for item in probe.baseline_paths}
+        baseline = {path_key(item, root) for item in probe.baseline_paths}
         # A file that did not exist when the turn began was produced by this
         # turn's work, even when a subprocess wrote it instead of a receipted
         # write.  A measured data-cleaning task created its output from a
         # script and was told the worktree held an "unverified path" — the
         # only path was the deliverable.  Modification of a pre-existing file
         # still needs a receipt; creation does not.
-        created = {_normalized(item) for item in probe.created_paths}
-        stray = [
-            path
-            for path in probe.dirty_paths
-            if _normalized(path) not in verified
-            and _normalized(path) not in baseline
-            and _normalized(path) not in created
-        ]
+        created = {path_key(item, root) for item in probe.created_paths}
+        covered = verified | baseline | created
+        stray = [path for path in probe.dirty_paths if path_key(path, root) not in covered]
         if stray:
             return Resolution(
                 claim_id=claim.id,
@@ -412,7 +393,7 @@ class ClaimResolver:
                 reason="multiple facts and no target",
                 candidates=tuple(item.fact_id for item in matches),
             )
-        wanted = _normalized(claim.target)
+        wanted = path_key(claim.target)
         exact = [
             item for item in matches if _match_key(item, claim) == wanted
         ]
