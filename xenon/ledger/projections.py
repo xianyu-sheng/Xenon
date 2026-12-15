@@ -35,6 +35,21 @@ def _base(name: str, events: Sequence[Event]) -> dict[str, Any]:
     }
 
 
+def latest_run_events(events: tuple[Event, ...]) -> tuple[Event, ...]:
+    """A fresh run resets the kernel state even when the task ID is reused.
+
+    Approval/resume continues without a new start. Preserve the full prefix
+    for legacy and single-run ledgers, including any pre-start metadata.
+    """
+    start = None
+    for index in range(len(events) - 1, -1, -1):
+        if events[index].kind is EventKind.TASK_STARTED:
+            if start is not None:
+                return events[start:]
+            start = index
+    return events
+
+
 def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
     state = _base("task_state", events)
     state.update(

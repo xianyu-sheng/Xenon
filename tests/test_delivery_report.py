@@ -473,3 +473,72 @@ def test_gate_verdict_unverified_answer_summary(evidence_status: str) -> None:
         "reasons": [],
         "summary": "every claim is bound to a receipt and every obligation is met",
     }
+
+
+@pytest.mark.parametrize("second", ["started", "claimless", "reused_id"])
+def test_new_run_cannot_inherit_a_verified_answer(tmp_path, monkeypatch, second):
+    from xenon.mcp.server import McpServer
+    from xenon.repl import kernel_evidence
+    from xenon.report import main
+
+    path = _bound_delivery(tmp_path, "verified")
+    ledger = Ledger.open(path)
+    ledger.append(
+        EventKind.TASK_STARTED, EventSource.RUNTIME,
+        {"task_id": "task", "objective": "second run"},
+    )
+    if second == "reused_id":
+        ledger.append(
+            EventKind.CLAIM_PROPOSED, EventSource.LLM,
+            {"claim_id": "c", "kind": "file_changed", "target": "b.py"},
+        )
+    if second != "started":
+        ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "later"})
+        ledger.append(EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"})
+
+    original = path.read_bytes()
+    assert main([str(path), "--strict", "--json"]) == 1
+    report = build_report(path)
+    assert report["task"]["objective"] == "second run"
+    assert not report["status"]["answer_verified"]
+    assert report["status"]["delivered"] is (second != "started")
+    assert report["answer"] == ("" if second == "started" else "later")
+    assert report["tools"]["calls"] == 0
+    assert report["integrity"]["events"] == len(ledger.read())
+    assert report["integrity"]["last_hash"] == ledger.verify().last_hash
+    if second == "reused_id":
+        assert [claim["status"] for claim in report["claims"]] == ["unresolved"]
+    else:
+        assert report["claims"] == []
+    if second == "started":
+        assert report["gate"]["decision"] != "pass"
+        assert report["status"]["evidence_status"] == "unverified"
+
+    server = McpServer(workspace=str(tmp_path))
+    remote = json.loads(server.dispatch("xenon_evidence", {"ledger": str(path)}))
+    assert remote["status"] == report["status"]
+    assert remote["gate"] == report["gate"]
+    monkeypatch.setattr(kernel_evidence, "kernel_ledger_dir", lambda: tmp_path)
+    view = kernel_evidence.load_kernel_evidence(path)
+    assert view.result["answer"] == report["answer"]
+    assert view.events == ledger.read()
+    assert path.read_bytes() == original
+
+
+def test_new_run_can_verify_its_own_claim_with_full_chain_integrity(tmp_path):
+    from xenon.report import main
+
+    path = tmp_path / "task.jsonl"
+    ledger = Ledger(path, "task")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "old"})
+    ledger.append(EventKind.CLAIM_PROPOSED, EventSource.LLM, {"claim_id": "unfinished"})
+    assert _bound_delivery(tmp_path, "verified") == path
+    report = build_report(path)
+    assert report["status"]["answer_verified"]
+    assert main([str(path), "--strict"]) == 0
+
+    # Earlier events are outside the answer scope but still protected by the chain.
+    history = path.read_bytes()
+    path.write_bytes(history.replace(b'"old"', b'"bad"', 1))
+    assert not build_report(path)["integrity"]["valid"]
+    assert main([str(path), "--strict"]) == 1

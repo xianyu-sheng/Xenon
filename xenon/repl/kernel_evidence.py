@@ -23,7 +23,11 @@ from xenon.kernel.contracts import (
     ToolIntent,
 )
 from xenon.ledger.events import Event, EventKind, canonical_digest
-from xenon.ledger.projections import project_evidence, project_task_state
+from xenon.ledger.projections import (
+    latest_run_events,
+    project_evidence,
+    project_task_state,
+)
 from xenon.ledger.store import IntegrityReport, Ledger
 from xenon.report import recorded_result, snapshot_problem
 
@@ -79,7 +83,8 @@ def load_kernel_evidence(value: str | Path) -> KernelEvidence | None:
         return None
     task_id = path.stem
     ledger = Ledger(path, task_id)
-    events = ledger.read()
+    history = ledger.read()
+    events = latest_run_events(history)
     result = recorded_result(events, task_id, path.with_suffix(".result.json"))
     try:
         task_state = project_task_state(events)
@@ -90,7 +95,7 @@ def load_kernel_evidence(value: str | Path) -> KernelEvidence | None:
     return KernelEvidence(
         task_id=task_id,
         ledger_path=path,
-        events=events,
+        events=history,
         task_state=task_state,
         evidence=evidence,
         integrity=ledger.verify(),

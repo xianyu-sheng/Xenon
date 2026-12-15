@@ -887,8 +887,8 @@ class McpServer:
                 "events": int((report.get("integrity") or {}).get("events") or 0),
                 "receipts": int((report.get("tools") or {}).get("calls") or 0),
                 "note": (
-                    "One ledger = one task (one turn). Earlier turns live in "
-                    "their own ledgers; pass that ledger's path to read them."
+                    "One task. Events count the full ledger. Receipts and delivery "
+                    "describe the latest run if the task ID was reused."
                 ),
             }
         }

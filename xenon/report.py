@@ -19,6 +19,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from xenon.kernel.paths import path_key
 from xenon.kernel.view_consistency import check as check_view
+from xenon.ledger.projections import latest_run_events
 from xenon.ledger.store import Ledger
 from xenon.replay import open_debt_events, resolve_ledger
 from xenon.utils.redact import redact_text
@@ -322,8 +323,9 @@ def build_report(
     ledger_path: Path, *, result_path: Path | None = None
 ) -> dict[str, Any]:
     ledger = Ledger.open(ledger_path)
-    events = ledger.read()
+    history = ledger.read()
     integrity = ledger.verify()
+    events = latest_run_events(history)
 
     started = _first(events, "task_started")
     intake = _first(events, "intake_recorded")
@@ -434,7 +436,7 @@ def build_report(
     evidence = result["evidence_status"]
     commit = result["finalize_sha"] or ""
 
-    view_problems = check_view(events)
+    view_problems = check_view(history)
     report = {
         "schema": SCHEMA,
         "task": {
@@ -469,7 +471,7 @@ def build_report(
             "snapshot": result["snapshot"],
             "valid": bool(getattr(integrity, "valid", False)),
             "reason": str(getattr(integrity, "reason", "") or ""),
-            "events": int(getattr(integrity, "events", len(events)) or 0),
+            "events": int(getattr(integrity, "events", len(history)) or 0),
             "last_seq": int(getattr(integrity, "last_seq", 0) or 0),
             "last_hash": str(getattr(integrity, "last_hash", "") or ""),
             # The second gate.  ``valid`` above asks "was this chain written
