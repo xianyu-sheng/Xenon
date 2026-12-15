@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +13,11 @@ SCRIPT = ROOT / "scripts" / "check_docs_refs.py"
 
 def _run() -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(SCRIPT)], capture_output=True, text=True, cwd=ROOT
+        [sys.executable, str(SCRIPT)],
+        capture_output=True,
+        encoding="utf-8",
+        env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+        cwd=ROOT,
     )
 
 
@@ -34,16 +39,15 @@ def _an_archival_document() -> Path:
 
 def test_the_guard_fails_on_a_missing_module():
     doc = ROOT / "docs" / "README.md"
-    original = doc.read_text(encoding="utf-8")
+    original = doc.read_bytes()
     try:
-        doc.write_text(
-            original + "\n`xenon/engine/react_engine.py`\n", encoding="utf-8"
-        )
+        doc.write_bytes(original + b"\n`xenon/engine/react_engine.py`\n")
         result = _run()
         assert result.returncode == 1
         assert "react_engine.py" in result.stdout
+        assert "历史文档（归档）" in result.stdout
     finally:
-        doc.write_text(original, encoding="utf-8")
+        doc.write_bytes(original)
 
 
 def test_an_archival_document_may_describe_the_past():

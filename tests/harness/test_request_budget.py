@@ -8,6 +8,7 @@ and a provider with a low RPM limit must still see paced requests.
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -63,28 +64,45 @@ def test_no_deadline_means_unbounded():
     budget.check()  # must not raise
 
 
-def test_pacing_spaces_request_slots():
+@pytest.fixture
+def pacing_clock(monkeypatch):
+    # Replace only the budget module's clock.
+    clock = SimpleNamespace(now=0.0, waits=[])
+
+    def sleep(seconds):
+        clock.waits.append(seconds)
+        clock.now += seconds
+
+    monkeypatch.setattr(
+        "xenon.harness.request_budget.time",
+        SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep),
+    )
+    return clock
+
+
+def test_pacing_spaces_request_slots(pacing_clock):
     budget = RequestBudget.from_timeout(10, min_request_interval=0.05)
     seen: list[tuple[str, dict]] = []
     budget.event_sink = lambda event, fields: seen.append((event, fields))
 
-    started = time.monotonic()
     for _ in range(3):
         budget.wait_for_request_slot("provider")
-    elapsed = time.monotonic() - started
+    assert pacing_clock.now == pytest.approx(0.1)
+    assert pacing_clock.waits == pytest.approx([0.05, 0.05])
 
-    assert elapsed >= 0.09, "three slots at 50ms must not collapse into one"
-    assert [event for event, _ in seen].count("provider_pacing") == 2
+    # An already elapsed interval requires neither sleep nor another event.
+    pacing_clock.now += 0.08
+    budget.wait_for_request_slot("provider")
+    assert pacing_clock.waits == pytest.approx([0.05, 0.05])
+    delays = [fields["delay_seconds"] for event, fields in seen if event == "provider_pacing"]
+    assert delays == [0.05, 0.05]
 
 
-def test_pacing_without_an_interval_does_not_sleep():
+def test_pacing_without_an_interval_does_not_sleep(pacing_clock):
     budget = RequestBudget.from_timeout(10, min_request_interval=0.0)
-    started = time.monotonic()
-
     for _ in range(20):
         budget.wait_for_request_slot()
-
-    assert time.monotonic() - started < 0.05
+    assert pacing_clock.waits == []
 
 
 def test_sleep_refuses_to_overrun_the_deadline():

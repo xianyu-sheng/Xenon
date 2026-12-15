@@ -61,7 +61,21 @@ class _PtyProcess:
         os.set_blocking(master, False)
 
     def send(self, data: bytes) -> None:
-        os.write(self.master, data)
+        # A nonblocking PTY may accept only a prefix, even inside a UTF-8
+        # sequence. Retry the exact remaining bytes, including the paste end.
+        remaining = memoryview(data)
+        deadline = time.monotonic() + 5
+        while remaining:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0 or not select.select([], [self.master], [], timeout)[1]:
+                raise AssertionError(f"PTY write timed out with {len(remaining)} bytes left")
+            try:
+                written = os.write(self.master, remaining)
+            except BlockingIOError:
+                continue
+            if not written:
+                raise AssertionError("PTY write made no progress")
+            remaining = remaining[written:]
 
     def wait_for(self, needle: str, timeout: float = 5.0, *, after: bytes = b"") -> str:
         start = self.output.index(after) + len(after)
@@ -249,6 +263,30 @@ def test_unix_modified_enter_inserts_newline_and_enter_submits(
 
     assert "RESULT='first\\nsecond'" in output
     assert "Traceback" not in output
+
+
+def test_pty_retries_partial_utf8_writes(pty_child, monkeypatch):
+    child = pty_child(
+        "print('ready', flush=True)\n"
+        "print('RESULT=' + input(), flush=True)\n"
+    )
+    child.wait_for("ready")
+    write = os.write
+    blocked = False
+
+    def limited_write(fd, data):
+        nonlocal blocked
+        if fd != child.master:
+            return write(fd, data)
+        if not blocked:
+            blocked = True
+            raise BlockingIOError
+        return write(fd, data[:2])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", limited_write)
+        child.send("中文tail\n".encode())
+    assert "RESULT=中文tail" in child.finish()
 
 
 def test_unix_long_paste_is_folded_but_returns_full_text(pty_child):

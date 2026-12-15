@@ -217,18 +217,29 @@ def test_invalid_action_arguments(task):
         call("replay", "../wrong")
 
 
-def test_literal_line_diff_is_bounded(task):
+def test_literal_lf_does_not_match_crlf(task):
     path, call = task
+    path.write_bytes(b"a\r\nb\r\n")
     claims = [{"target": "calc.py", "expected_text": "a\nb"}]
-    path.write_text("a\nb\na\nb\n")
+    result = call("start", claims=claims)
+    assert result["findings"][0]["present_at_start"] is False
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_literal_line_diff_is_bounded(task, newline):
+    path, call = task
+    literal = "a" + newline + "b"
+    claims = [{"target": "calc.py", "expected_text": literal}]
+    block = (literal + newline).encode()
+    path.write_bytes(block * 2)
     key = call("start", claims=claims)["checkpoint_id"]
-    path.write_text("# moved\na\nb\na\nb\n")
+    path.write_bytes(("# moved" + newline).encode() + block * 2)
     entry = call("observe", key, claims=claims)["event"]["payload"]["changes"][0]
     assert entry["text_changes"] == []
     assert entry["match_locations"] == [
         {"claim_index": 0, "before": [1, 3], "after": [2, 4], "truncated": False}
     ]
-    path.write_text("a\nb\n" * 35)
+    path.write_bytes(block * 35)
     entry = call("finish", key, claims=claims)["event"]["payload"]["changes"][0]
     assert entry["match_locations"][0]["truncated"]
     assert len(entry["match_locations"][0]["after"]) == 32
