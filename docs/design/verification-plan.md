@@ -180,3 +180,32 @@ metrics.accepted 查看收尾。未改存储、原始事件、内核写入、默
 相关测试 298 项和五项架构检查通过。独立安装后实测 CLI 与只读 MCP，真实 Git
 固定计划仍为 verified 和 partial。下一步复核 #545 回滚失败时的门禁。#527 与 #531
 仍由社区推进。
+
+### 第 3 轮阶段审计 · 回滚失败的门禁
+
+基线 1bc5144。用临时文件账本、LoopRuntime 和测试中的模拟网关及 finalizer，
+分别在写入原始 `write_result` 快照前后运行 `report --strict --json`，并启动只读
+stdio MCP 读取同一账本。下表每格依次表示缺快照和有快照时的门禁决定。
+
+| 回滚结果 | 基线 | 本次 | delivered | answer_verified |
+| --- | --- | --- | --- | --- |
+| 返回失败、抛出异常或缺少接口 | warn / block | block / block | false | false |
+| 回滚成功，仍有 finalize 缺口 | warn / warn | warn / warn | true | false |
+
+八组读取的严格报告均退出 1。CLI 与 MCP 的状态、缺口、门禁和完整性一致，
+读取前后账本字节及末尾哈希不变。失败时运行时的 accepted 表示本轮结束，
+账本没有交付记录，原始快照仍会报告 accepted 与 evidence_status 冲突。
+门禁保留该诊断，同时指出提交可能残留。测试没有在真实工作区制造回滚失败。
+
+内核与报告共用已有义务的标识。门禁复用最新执行的未关闭缺口，避免依赖
+异常路径缺失的 rollback_failed 事件。普通缺口、已关闭缺口和前次执行不会触发
+这条规则。未改变回答验证、退出码、账本格式或哈希，未引入模型、依赖和新工具。
+中断在写入缺口之前的账本仍需单独评估。
+
+本地相关测试 251 项通过。回归命令为
+`python -m pytest tests/test_delivery_report.py -k open_delivery_rollback -q`。
+独立 wheel 在临时 Git 仓库执行正确和错误计划，CLI 与 MCP 分别得到 verified
+和 partial。Windows 默认 GBK 可能无法解码子进程输出，复跑时用安装环境的
+`python -X utf8 -I docs/evidence/finish-runtime/run.py --check-mcp`。
+[#545](https://github.com/xianyu-sheng/Xenon/issues/545) 保留给社区补充运行时跨入口测试。
+#527 和 #531 仍是本轮收尾条件。

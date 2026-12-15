@@ -190,6 +190,12 @@ Report JSON exposes `integrity.snapshot.status` as `absent`, `consistent`,
 Conflicts and unreadable snapshots block the report gate and fail
 `xenon report --strict`. Chain validity is reported independently.
 
+An open `delivery-rollback` obligation in the latest run blocks the report
+gate even without a snapshot. The attempted commit may still be present.
+Inspect the workspace before retrying. Closing the obligation removes this
+block. Other open obligations can still produce `warn`. The gate reports
+snapshot conflicts separately in `gate.reasons`.
+
 For the latest run, reports, replay diagnostics, MCP task and session views,
 and `xenon stats` count delivery only when the last `delivered` payload is
 nonempty and its optional `accepted` flag, if present, is true. A lone

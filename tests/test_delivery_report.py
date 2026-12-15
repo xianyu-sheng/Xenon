@@ -364,6 +364,49 @@ def test_gate_and_replay_follow_close_and_reopen(tmp_path: Path) -> None:
     ]
 
 
+def test_open_delivery_rollback_blocks_independently_of_snapshot(tmp_path: Path) -> None:
+    from xenon.report import render_comment
+
+    path = tmp_path / "task.jsonl"
+    ledger = Ledger(path, "task")
+    start = {"task_id": "task"}
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, start)
+    ledger.append(EventKind.DEBT_OPENED, EventSource.GATE, {"obligation_id": "finalize"})
+    rollback = {"obligation_id": "delivery-rollback"}
+    ledger.append(EventKind.DEBT_OPENED, EventSource.GATE, rollback)
+    original = path.read_bytes()
+    snapshot = path.with_suffix(".result.json")
+    for data, expected in [
+        (None, "absent"),
+        ('{"accepted":false}', "consistent"),
+        ('{"accepted":true}', "conflict"),
+        ("{", "invalid"),
+    ]:
+        if data is not None:
+            snapshot.write_text(data, encoding="utf-8")
+        report = build_report(path)
+        assert report["integrity"]["snapshot"]["status"] == expected
+        assert report["gate"]["decision"] == "block"
+        assert "rollback" in report["gate"]["summary"]
+        assert "rollback" in report["gate"]["reasons"][0]
+        if expected in ("conflict", "invalid"):
+            assert any("snapshot" in reason for reason in report["gate"]["reasons"])
+        assert not report["contradictions"]
+        assert not report["status"]["delivered"]
+        assert not report["status"]["answer_verified"]
+        assert render_comment(report).startswith("### ❌")
+        assert "**Blocked**" in render_markdown(report)
+        assert path.read_bytes() == original
+
+    snapshot.unlink()
+    ledger.append(EventKind.DEBT_CLOSED, EventSource.GATE, rollback)
+    assert build_report(path)["gate"]["decision"] == "warn"
+    ledger.append(EventKind.DEBT_OPENED, EventSource.GATE, rollback)
+    assert build_report(path)["gate"]["decision"] == "block"
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, start)
+    assert build_report(path)["gate"]["decision"] == "warn"
+
+
 def _bound_delivery(tmp_path: Path, status: str) -> Path:
     from xenon.kernel.contracts import FsWrite, ReceiptStatus, ToolReceipt
 

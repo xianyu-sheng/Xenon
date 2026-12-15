@@ -19,6 +19,7 @@ from xenon.kernel import event_payloads as payloads
 from xenon.kernel.audit import AuditCoordinator
 from xenon.kernel.cancel import ModelCancelled
 from xenon.kernel.contracts import (
+    DELIVERY_ROLLBACK_OBLIGATION,
     Abort,
     Action,
     AskUser,
@@ -2498,7 +2499,7 @@ class LoopRuntime:
         self, sha: str, reason: str
     ) -> TaskResult:
         verdict = Verdict(
-            obligation_id="delivery-rollback",
+            obligation_id=DELIVERY_ROLLBACK_OBLIGATION,
             stage=VerificationStage.V2,
             status=VerdictStatus.VIOLATED,
             reason=f"commit {sha} could not be rolled back: {reason}",

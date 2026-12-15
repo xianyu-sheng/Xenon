@@ -22,6 +22,7 @@ from enum import Enum
 from typing import Any, Mapping
 
 SCHEMA_VERSION = "kernel/v1"
+DELIVERY_ROLLBACK_OBLIGATION = "delivery-rollback"
 
 
 # ── capabilities and effects ───────────────────────────────────────────────

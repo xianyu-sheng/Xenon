@@ -17,6 +17,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from xenon.kernel.contracts import DELIVERY_ROLLBACK_OBLIGATION
 from xenon.kernel.paths import path_key
 from xenon.kernel.view_consistency import check as check_view
 from xenon.ledger.projections import delivery_record, latest_run_events
@@ -167,8 +168,8 @@ def gate_verdict(
 
     * ``pass``    — claims bound, no contradictions, no open gaps;
     * ``warn``    — nothing dishonest, but work is demonstrably unfinished;
-    * ``block``   — a claim the facts refuse, a broken ledger, or a run that
-      delivered nothing while the task asked for changes.
+    * ``block``   — a contradiction, broken chain, snapshot problem or
+      unresolved delivery rollback.
 
     This is deliberately conservative: ``warn`` never passes silently.  A team
     gate that cannot tell "done" from "not done" is worse than no gate.
@@ -185,6 +186,12 @@ def gate_verdict(
             "summary": "the ledger itself does not verify",
         }
 
+    # A commit may remain in the workspace. A missing or raising rollback
+    # hook opens this debt without emitting a rollback_failed attempt.
+    rollback_error = ""
+    if any(gap.get("id") == DELIVERY_ROLLBACK_OBLIGATION for gap in gaps):
+        rollback_error = "delivery rollback unresolved. The commit may still be present"
+        reasons.append(rollback_error)
     if snapshot_error:
         reasons.append(snapshot_error)
     if contradictions:
@@ -196,7 +203,7 @@ def gate_verdict(
     if not delivered:
         reasons.append("the run delivered no answer")
 
-    if contradictions or snapshot_error:
+    if rollback_error or contradictions or snapshot_error:
         decision = "block"
     elif gaps or not delivered:
         decision = "warn"
@@ -211,8 +218,8 @@ def gate_verdict(
         )
     elif decision == "warn":
         summary = "nothing contradicted, but the work is not finished"
-    elif snapshot_error:
-        summary = snapshot_error
+    elif rollback_error or snapshot_error:
+        summary = rollback_error or snapshot_error
     else:
         summary = "a claim is refused by the facts, or the ledger is unsound"
 
@@ -571,6 +578,17 @@ def _truncate(text: str, limit: int = 4000) -> str:
     return text[:limit] + f"\n\n… ({len(text) - limit} chars omitted)"
 
 
+def _blocking_problem(report: Mapping[str, Any]) -> str:
+    """Keep the gate's blocking reason visible alongside snapshot diagnostics."""
+    problem = snapshot_problem(report.get("integrity", {}).get("snapshot", {}))
+    gate = report.get("gate") or {}
+    if gate.get("decision") == "block" and not report.get("contradictions"):
+        summary = gate.get("summary", "")
+        if summary and summary != problem:
+            return f"{summary} ({problem})" if problem else summary
+    return problem
+
+
 def render_comment(report: Mapping[str, Any]) -> str:
     """A compact form for a PR comment: verdict first, noise last.
 
@@ -589,7 +607,7 @@ def render_comment(report: Mapping[str, Any]) -> str:
     unbound = [item for item in claims if item.get("status") != "bound"]
     tests = list(tools.get("tests") or ())
 
-    problem = snapshot_problem(integrity.get("snapshot", {}))
+    problem = _blocking_problem(report)
     if problem:
         verdict = f"❌ {problem}"
     elif contradictions:
@@ -717,7 +735,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     gaps = list(report.get("gaps") or ())
     claims = list(report.get("claims") or ())
 
-    problem = snapshot_problem(integrity.get("snapshot", {}))
+    problem = _blocking_problem(report)
     lines = [
         f"# Delivery Report — `{task.get('id', '')}`",
         "",
