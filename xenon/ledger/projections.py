@@ -50,6 +50,16 @@ def latest_run_events(events: tuple[Event, ...]) -> tuple[Event, ...]:
     return events
 
 
+def delivery_record(events: Sequence[Event]) -> Mapping[str, Any]:
+    """Read the last delivery in an already scoped run, independent of finalization."""
+    for event in reversed(events):
+        if event.kind is EventKind.DELIVERED:
+            payload = event.payload or {}
+            # An explicit rejection must not fall back to an earlier record.
+            return payload if payload.get("accepted", True) is True else {}
+    return {}
+
+
 def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
     state = _base("task_state", events)
     state.update(

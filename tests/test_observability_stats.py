@@ -85,6 +85,7 @@ def test_parse_since_rejects_nonsense_instead_of_defaulting() -> None:
 def test_token_cost_and_cache_ratio_come_from_the_same_receipts(tmp_path: Path) -> None:
     ledger = _ledger(tmp_path, "mcp-a.jsonl")
     _usage(ledger, prompt=1000, hit=400, completion=100)
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "done"})
     ledger.append(EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"})
 
     data = aggregate(collect(tmp_path))

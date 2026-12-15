@@ -83,6 +83,8 @@ def aggregate(
 ) -> dict[str, Any]:
     """Fold every ledger into the metric set, and say what could not be folded."""
 
+    from xenon.ledger.projections import delivery_record, latest_run_events
+
     read = reader or _default_reader()
     unreadable: list[str] = []
     producers: dict[str, int] = {}
@@ -107,7 +109,7 @@ def aggregate(
 
     for path in window.paths:
         try:
-            events = list(read(path))
+            events = tuple(read(path))
         # broad-ok: one corrupt ledger must not blank the rest; it is counted as unreadable
         except Exception:  # noqa: BLE001
             unreadable.append(path.name)
@@ -116,7 +118,7 @@ def aggregate(
             unreadable.append(path.name)
             continue
         turns["ledgers"] += 1
-        delivered = False
+        delivered = delivery_record(latest_run_events(events))
         for event in events:
             kind = _kind(event)
             payload = _payload(event)
@@ -128,11 +130,6 @@ def aggregate(
                 version = str(stamp.get("app") or "") if isinstance(stamp, dict) else ""
                 key = version or "unlabelled"
                 producers[key] = producers.get(key, 0) + 1
-            elif kind == "finalized":
-                delivered = True
-            elif kind == "delivered":
-                if payload.get("accepted") is not None:
-                    delivered = bool(payload.get("accepted")) or delivered
             elif kind == "tool_receipt":
                 receipt = payload.get("receipt") or {}
                 name = str(receipt.get("tool") or "?")

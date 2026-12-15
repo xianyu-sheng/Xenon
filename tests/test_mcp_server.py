@@ -1118,8 +1118,7 @@ def _ledger_with(tmp_path: Path, name: str, *, delivered: bool) -> Path:
         EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"}
     )
     if delivered:
-        # `accepted` is what the finalizer records: a `finalized` event, not a
-        # `delivered` one (which only carries the evidence status).
+        ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "done"})
         ledger.append(
             EventKind.FINALIZED,
             EventSource.RUNTIME,
@@ -1429,6 +1428,45 @@ def test_session_and_diagnosis_follow_the_latest_task_start(tmp_path):
     })))
     row, = session["turns"]
     assert task["status"]["delivered"] is why["delivered"] is row["delivered"] is False
-    assert row["events"] == why["events"] == task["integrity"]["events"] == 3
+    assert row["events"] == why["events"] == task["integrity"]["events"] == 4
     assert row["evidence"] == why["evidence_status"] == ""
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("finalized", [False, True])
+@pytest.mark.parametrize("delivery", [None, {"answer": "done"}, {"accepted": False}, {}])
+def test_delivery_requires_a_nonempty_unrejected_record(tmp_path, delivery, finalized):
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+    from xenon.observability import aggregate, collect
+    from xenon.replay import metrics, why
+    from xenon.report import build_report, main
+
+    path = tmp_path / "task.jsonl"
+    ledger = Ledger(path, "task")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "test"})
+    if delivery is not None:
+        ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, delivery)
+    if finalized:
+        ledger.append(EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"})
+    original = path.read_bytes()
+    server = _server(workspace=str(tmp_path))
+    args = {"ledger": str(path)}
+    report = build_report(path)
+    task = json.loads(_text(_call(server, "xenon_evidence", args)))
+    diagnosis = json.loads(_text(_call(server, "xenon_blocking_reason", args)))
+    session = json.loads(_text(_call(server, "xenon_evidence", {
+        "scope": "session", "ledger_dir": str(tmp_path),
+    })))
+    expected = delivery == {"answer": "done"}
+    assert task["status"] == report["status"]
+    assert task["status"]["delivered"] is expected
+    assert diagnosis == why(ledger.read())
+    assert diagnosis["delivered"] is expected
+    assert bool(diagnosis["proof"]) is expected
+    assert session["turns"][0]["delivered"] is expected
+    assert aggregate(collect(tmp_path))["turns"]["delivered"] == int(expected)
+    assert metrics(ledger.read())["accepted"] is finalized
+    assert not task["status"]["answer_verified"]
+    assert main([str(path), "--strict", "--json"]) == 1
     assert path.read_bytes() == original

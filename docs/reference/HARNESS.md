@@ -190,6 +190,13 @@ Report JSON exposes `integrity.snapshot.status` as `absent`, `consistent`,
 Conflicts and unreadable snapshots block the report gate and fail
 `xenon report --strict`. Chain validity is reported independently.
 
+For the latest run, reports, replay diagnostics, MCP task and session views,
+and `xenon stats` count delivery only when the last `delivered` payload is
+nonempty and its optional `accepted` flag, if present, is true. A lone
+`finalized` event records completion. Older clients can still read that
+signal from `xenon metrics` as `accepted`. A delivery can be recorded before
+finalization. Check `status.answer_verified` separately for answer evidence.
+
 The REPL adapter:
 
 - builds a `TaskSpec` from the turn prompt and the selected model;

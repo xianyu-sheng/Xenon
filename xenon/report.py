@@ -19,7 +19,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from xenon.kernel.paths import path_key
 from xenon.kernel.view_consistency import check as check_view
-from xenon.ledger.projections import latest_run_events
+from xenon.ledger.projections import delivery_record, latest_run_events
 from xenon.ledger.store import Ledger
 from xenon.replay import open_debt_events, resolve_ledger
 from xenon.utils.redact import redact_text
@@ -99,7 +99,7 @@ def recorded_result(
     events: Sequence[Any], task_id: str, snapshot: Path
 ) -> dict[str, Any]:
     """Project delivery facts only from the chain, checking the optional cache."""
-    delivered = _last(events, "delivered")
+    delivered = delivery_record(events)
     final = _last(events, "finalized")
     result = {
         "task_id": _first(events, "task_started").get("task_id") or task_id,
@@ -329,7 +329,6 @@ def build_report(
 
     started = _first(events, "task_started")
     intake = _first(events, "intake_recorded")
-    delivered = _last(events, "delivered")
     finalize_started = _last(events, "finalize_started")
 
     result = recorded_result(
@@ -464,7 +463,7 @@ def build_report(
             and not problem
             and evidence == "verified"
             and not contradictions,
-            "delivered": bool(delivered),
+            "delivered": result["accepted"],
             "commit": commit,
         },
         "integrity": {

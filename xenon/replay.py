@@ -23,7 +23,7 @@ from xenon.kernel.failure_advice import (
     advice_for_failure,
     advice_for_run_failure,
 )
-from xenon.ledger.projections import latest_run_events
+from xenon.ledger.projections import delivery_record, latest_run_events
 
 __all__ = [
     "blocking_reason",
@@ -1298,13 +1298,15 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
     pending = open_debt_events(events)
     totals = _metrics(events, pending)
     blocking = _last_blocking(events)
-    # Keep the legacy diagnostic's finalization signal within this run.
-    delivered = bool(totals["accepted"])
+    delivery = delivery_record(events)
+    delivered = bool(delivery)
     # The gate's own words first: a state transition's reason can be a bare
     # token ("test"), which is useless as an answer to "why not delivered?".
     # A delivered run did not stop for a reason, so printing one — the approval
     # it asked for and got — reads as a failure that never happened.
     reason = "" if delivered else (blocking or str(totals["final_reason"] or ""))
+    if not delivered and totals["accepted"] and not reason:
+        reason = "已收尾，但账本里没有 delivered 事件或交付记录无效"
     open_debt = [
         str(item.get("reason") or item.get("obligation_id") or "") for item in map(_payload, pending)
     ]
@@ -1322,14 +1324,11 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
             items = _payload(event).get("coverage") or ()
             if items:
                 obligations = [_obligation_row(item) for item in items]
-            continue
-        if kind != "delivered":
-            continue
-        payload = _payload(event)
-        finalize = payload.get("finalize") or {}
-        verdicts = payload.get("verdicts") or ()
+    if delivered:
+        finalize = delivery.get("finalize") or {}
+        verdicts = delivery.get("verdicts") or ()
         proof = {
-            "claims": len(payload.get("claims") or ()),
+            "claims": len(delivery.get("claims") or ()),
             "satisfied": sum(
                 1
                 for verdict in verdicts
@@ -1341,7 +1340,6 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
             if isinstance(finalize, dict)
             else [],
         }
-    if proof:
         proof["obligations"] = obligations
     open_sequences = {event.seq for event in pending}
     answered = _answered_approvals(events)

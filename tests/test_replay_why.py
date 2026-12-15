@@ -138,12 +138,13 @@ def test_a_delivered_run_explains_what_makes_it_count() -> None:
     assert "原因" not in rendered
 
 
-def test_a_delivered_run_without_a_delivered_event_says_so() -> None:
+def test_finalization_without_a_delivery_event_says_so() -> None:
     ledger = _ledger()
     _append(ledger, EventKind.FINALIZED, commit=None, evidence_status="unverified")
 
     rendered = render_why(why(ledger.read()))
 
+    assert "未交付" in rendered
     assert "没有 delivered 事件" in rendered
 
 

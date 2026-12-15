@@ -154,3 +154,29 @@ verified 和 partial。本地 273 项相关测试与五项架构检查通过。�
 范围限制：本轮保持单次执行的既有规则。只有 finalized 而缺 delivered 时，诊断仍沿用
 收尾信号，任务报告要求交付事件。调用方验收回答须检查 answer_verified。
 #527、#531、#545 继续由社区负责。后续单独评估缺失交付事件的兼容策略。
+
+### 第 3 轮阶段审计 · 交付与收尾事件
+
+[#547](https://github.com/xianyu-sheng/Xenon/issues/547) 基线 319d026。运行时正常路径先写
+delivered，再写 finalized。中间读取可能只有前者。扫描本次提交前 Git 跟踪的 57 份
+JSONL，29 份包含这两类顶层事件，每份均各有一条。旧版与本次独立 wheel 逐份用
+Event.from_dict 和 replay.why 读取，delivered 与 evidence_status 相同。未找到真实的
+仅收尾样本，不能推断所有外部旧账本都成对。旧 MCP 会话与统计测试曾用单独的
+finalized 模拟交付，现明确写入两类事件并独立测试不完整记录。
+
+| 最新执行的事件 | 原任务报告 / 原诊断 | 本次任务报告、诊断、会话与统计 |
+|---|---|---|
+| 两者都没有 | 否 / 否 | 否 |
+| 只有 finalized | 否 / 是 | 否 |
+| 只有有效 delivered | 是 / 否 | 是 |
+| 两者都有 | 是 / 是 | 是 |
+
+四个无可核验声明的样本均未通过严格报告。非空交付记录如带 accepted 字段，必须为
+布尔真。缺失、空记录、明确拒绝均不能由收尾推断交付。旧调用方可以继续通过
+metrics.accepted 查看收尾。未改存储、原始事件、内核写入、默认退出码或投影哈希。
+规则集中在 ledger.projections.delivery_record。验收回答仍需看 answer_verified。
+
+离线复跑用 python -m pytest tests/test_mcp_server.py -k nonempty_unrejected -q。
+相关测试 298 项和五项架构检查通过。独立安装后实测 CLI 与只读 MCP，真实 Git
+固定计划仍为 verified 和 partial。下一步复核 #545 回滚失败时的门禁。#527 与 #531
+仍由社区推进。
