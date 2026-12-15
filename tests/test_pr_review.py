@@ -24,12 +24,14 @@ def test_pr_review_requires_independent_scope(tmp_path):
     template = (ROOT / ".github/PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
 
     def review(names, code, sha=head):
-        body = template.replace("xenon-paths\n", f"xenon-paths\n{names}\n")
+        body = "中文说明\n" + template.replace(
+            "xenon-paths\n", f"xenon-paths\n{names}\n"
+        )
         event = {
             "pull_request": {"base": {"sha": base}, "head": {"sha": sha}, "body": body}
         }
         path = tmp_path / "event.json"
-        path.write_text(json.dumps(event), encoding="utf-8")
+        path.write_text(json.dumps(event, ensure_ascii=False), encoding="utf-8")
         summary = tmp_path / "summary"
         report = tmp_path / "xenon-review.json"
         report.unlink(missing_ok=True)
@@ -38,6 +40,9 @@ def test_pr_review_requires_independent_scope(tmp_path):
             cwd=tmp_path,
             env=dict(
                 os.environ,
+                LC_ALL="C",
+                PYTHONUTF8="0",
+                PYTHONCOERCECLOCALE="0",
                 GITHUB_EVENT_PATH=str(path),
                 GITHUB_STEP_SUMMARY=str(summary),
             ),
@@ -45,8 +50,10 @@ def test_pr_review_requires_independent_scope(tmp_path):
             timeout=60,
         )
         assert process.returncode == code, process.stderr
+        message = summary.read_text(encoding="utf-8")
+        assert message.startswith("## Xenon Review · ")
         if not report.exists():
-            assert "unavailable" in summary.read_text(encoding="utf-8")
+            assert "unavailable" in message
             return None
         data = json.loads(report.read_text(encoding="utf-8"))
         assert data["answer_verified"] is False

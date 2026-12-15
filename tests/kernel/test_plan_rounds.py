@@ -31,12 +31,12 @@ from xenon.ledger.store import Ledger
 
 @pytest.mark.parametrize(
     ("case", "writes"),
-    [("different", 3), ("same", 1), ("external", 2), ("baseline", 1)],
+    [("different", 3), ("same", 1), ("external", 2), ("baseline", 1), ("crlf", 1)],
 )
 def test_three_rounds_then_deliver_with_gaps(tmp_path: Path, case, writes) -> None:
-    (tmp_path / "a.py").write_text(
-        "x = 1\n" if case == "baseline" else "x = 0\n", encoding="utf-8"
-    )
+    # The patch writes LF bytes on every platform. Only an exact match is a no-op.
+    initial = {"baseline": b"x = 1\n", "crlf": b"x = 1\r\n"}.get(case, b"x = 0\n")
+    (tmp_path / "a.py").write_bytes(initial)
 
     rounds = {"planner": 0}
 
@@ -126,6 +126,10 @@ def test_three_rounds_then_deliver_with_gaps(tmp_path: Path, case, writes) -> No
     assert sum(e.kind.value == "tool_started" for e in events) == writes
     receipts = [e for e in events if e.kind.value == "tool_receipt"]
     assert len(receipts) == writes
+    if case in ("baseline", "crlf"):
+        assert (tmp_path / "a.py").read_bytes() == b"x = 1\n"
+        effect = receipts[0].payload["receipt"]["effects"][0]
+        assert effect["changed"] is (case == "crlf")
     if case == "baseline":
         assert "reuse_verified_write" not in decisions
         assert any(item.obligation.id == "o-a" for item in result.debt)

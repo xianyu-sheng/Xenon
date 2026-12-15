@@ -50,9 +50,9 @@ def inspect(root, event):
         source = "PR description"
     else:
         sample = event["inputs"]["sample"]
-        row = json.loads(Path(__file__).with_name("results.json").read_text())[
-            {"532": 0, "533": 1}[sample]
-        ]
+        row = json.loads(
+            Path(__file__).with_name("results.json").read_text(encoding="utf-8")
+        )[{"532": 0, "533": 1}[sample]]
         head, target, paths = row["head"], row["base"], row["declared"]
         source = "Historical maintainer sample"
     if not all(re.fullmatch("[0-9a-f]{40}", x) for x in (head, target)):
@@ -118,13 +118,18 @@ if __name__ == "__main__":
     try:
         result = inspect(
             Path(sys.argv[1]).resolve(),
-            json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
+            json.loads(
+                Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")
+            ),
         )
-        Path("xenon-review.json").write_text(json.dumps(result, indent=2) + "\n")
-        output.write_text(summary(result))
+        Path("xenon-review.json").write_text(
+            json.dumps(result, indent=2) + "\n", encoding="utf-8"
+        )
+        output.write_text(summary(result), encoding="utf-8")
     except Exception:
         output.write_text(
-            "## Xenon Review · unavailable\n\nCheck the path block, revisions and workflow logs. No verification granted.\n"
+            "## Xenon Review · unavailable\n\nCheck the path block, revisions and workflow logs. No verification granted.\n",
+            encoding="utf-8",
         )
         raise
     if result["paths_agree"] is None:
