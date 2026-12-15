@@ -23,6 +23,7 @@ from xenon.kernel.failure_advice import (
     advice_for_failure,
     advice_for_run_failure,
 )
+from xenon.ledger.projections import latest_run_events
 
 __all__ = [
     "blocking_reason",
@@ -421,12 +422,15 @@ def open_debt_events(events: Iterable[Any]) -> list[Any]:
 
 
 def metrics(events: Sequence[Any]) -> dict[str, Any]:
-    """Deterministic totals: cost, work done, and where it stopped."""
+    """Count work across the ledger and report the latest run's outcome."""
 
-    return _metrics(events, open_debt_events(events))
+    current = latest_run_events(tuple(events))
+    return _metrics(events, open_debt_events(current), run_start=len(events) - len(current))
 
 
-def _metrics(events: Sequence[Any], pending: Sequence[Any]) -> dict[str, Any]:
+def _metrics(
+    events: Sequence[Any], pending: Sequence[Any], *, run_start: int = 0
+) -> dict[str, Any]:
     tokens = 0
     estimated_calls = 0
     model_calls = 0
@@ -451,7 +455,7 @@ def _metrics(events: Sequence[Any], pending: Sequence[Any]) -> dict[str, Any]:
     first_ts = ""
     last_ts = ""
 
-    for event in events:
+    for index, event in enumerate(events):
         kind = getattr(getattr(event, "kind", None), "value", "")
         payload = _payload(event)
         ts = str(getattr(event, "ts", "") or "")
@@ -507,6 +511,9 @@ def _metrics(events: Sequence[Any], pending: Sequence[Any]) -> dict[str, Any]:
         elif kind == "policy_decision":
             if str(payload.get("reason") or "").startswith("repeated identical"):
                 repairs += 1
+        elif index < run_start:
+            # Counters above are historical. Never inherit a previous outcome.
+            continue
         elif kind == "state_transition":
             phase = str(payload.get("to") or phase)
             reason = str(payload.get("reason") or reason)
@@ -568,12 +575,10 @@ def blocking_reason(ledger_path: Any, *, task_id: str = "") -> str:
     try:
         from xenon.ledger.store import Ledger
 
-        events = list(
-            Ledger(ledger_path, task_id or Path(str(ledger_path)).stem).read()
-        )
+        events = Ledger(ledger_path, task_id or Path(str(ledger_path)).stem).read()
     except Exception:  # noqa: BLE001 — reporting must never fail the caller
         return ""
-    return _last_blocking(events)
+    return _last_blocking(latest_run_events(events))
 
 
 def _answered_approvals(events: Sequence[Any]) -> set[int]:
@@ -1288,12 +1293,12 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
     not deliver?" is answerable after the worktree is gone.
     """
 
-    events = list(events)
+    history = tuple(events)
+    events = latest_run_events(history)
     pending = open_debt_events(events)
     totals = _metrics(events, pending)
     blocking = _last_blocking(events)
-    # `delivered` is what the finalizer accepted; `finalized` alone means the
-    # run closed without a delivery, which is the case worth explaining.
+    # Keep the legacy diagnostic's finalization signal within this run.
     delivered = bool(totals["accepted"])
     # The gate's own words first: a state transition's reason can be a bare
     # token ("test"), which is useless as an answer to "why not delivered?".
@@ -1365,7 +1370,7 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
     candidates.sort(key=lambda fact: (-fact["weight"], -fact["seq"]))
     facts = sorted(candidates[:_WHY_LIMIT], key=lambda fact: fact["seq"])
     return {
-        "events": totals["events"],
+        "events": len(history),
         "delivered": delivered,
         "status": "delivered" if delivered else "not delivered",
         "evidence_status": totals["evidence_status"],

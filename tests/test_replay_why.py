@@ -711,3 +711,39 @@ def test_an_aborted_run_carries_its_own_code_not_a_failure_kind() -> None:
     fact = data["facts"][0]
     assert fact["advice_input"]["cause"] == "needs_user_input"
     assert "run_failure" not in fact["advice_input"]
+
+
+def test_latest_run_explains_only_current_blockers_but_preserves_cost(tmp_path):
+    from xenon.replay import blocking_reason, metrics
+
+    path = tmp_path / "again.jsonl"
+    ledger = Ledger(path, "again")
+    _append(ledger, EventKind.TASK_STARTED, objective="first")
+    _append(ledger, EventKind.MODEL_USAGE, total_tokens=21)
+    _append(ledger, EventKind.POLICY_DECISION, kind="veto", reason="old veto")
+    _append(ledger, EventKind.DEBT_OPENED, obligation_id="old", reason="old gap")
+    _append(ledger, EventKind.DELIVERED, answer="done", finalize={"verified_paths": ["old.py"]})
+    _append(ledger, EventKind.FINALIZED, commit="abc", evidence_status="verified")
+    _append(ledger, EventKind.STATE_TRANSITION, to="finalized", reason="old outcome")
+    assert why(ledger.read())["delivered"]
+    assert "old veto" in blocking_reason(path)
+
+    _append(ledger, EventKind.TASK_STARTED, objective="second")
+    boundary = ledger.watermark()
+    current = why(iter(ledger.read()))
+    assert not current["delivered"]
+    assert not current["proof"] and not current["facts"]
+    assert not current["reason"] and not current["open_debt"]
+    assert not blocking_reason(path)
+    _append(ledger, EventKind.DEBT_OPENED, obligation_id="new", reason="new gap")
+    _append(ledger, EventKind.MODEL_USAGE, total_tokens=13)
+    current = why(ledger.read())
+    assert current["open_debt"] == ["new gap"]
+    assert [fact["seq"] for fact in current["facts"]] == [boundary + 1]
+    totals = metrics(ledger.read())
+    assert totals["events"] == current["events"] == ledger.watermark()
+    assert totals["tokens"] == 34 and totals["model_calls"] == 2
+    assert totals["open_debt"] == ["new"]
+    assert not totals["accepted"] and not totals["finalize_sha"]
+    assert not totals["final_phase"] and not totals["final_reason"]
+    assert not totals["evidence_status"]

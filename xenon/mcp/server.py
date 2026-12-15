@@ -654,7 +654,7 @@ class McpServer:
         from xenon.replay import why
 
         try:
-            return dict(why(list(Ledger(ledger_path, task_id).read())))
+            return dict(why(Ledger(ledger_path, task_id).read()))
         except Exception:  # noqa: BLE001 — the result above is still true
             return {}
 
@@ -861,7 +861,7 @@ class McpServer:
         from xenon.ledger.store import Ledger
         from xenon.replay import why
 
-        events = list(Ledger(path, path.stem).read())
+        events = Ledger(path, path.stem).read()
         if not events:
             raise ToolError(f"ledger is empty: {path}")
         return json.dumps(why(events), ensure_ascii=False, indent=2, default=str)
@@ -931,7 +931,7 @@ class McpServer:
         rows: list[dict[str, Any]] = []
         for path in files:
             try:
-                events = list(Ledger(path, path.stem).read())
+                events = Ledger(path, path.stem).read()
             except Exception:  # noqa: BLE001 — one unreadable ledger must not hide the rest
                 rows.append(
                     {"ledger": path.name, "readable": False, "note": "unreadable ledger"}
@@ -960,7 +960,8 @@ class McpServer:
                     "directory": str(directory),
                     "ledgers": len(rows),
                     "note": (
-                        "One row per ledger (one turn). Full report per turn: "
+                        "One row per ledger. Event counts cover history, outcomes "
+                        "cover the latest run. Full report: "
                         "xenon_evidence with that ledger's path."
                     ),
                 },

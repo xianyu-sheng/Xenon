@@ -1410,3 +1410,25 @@ def test_evidence_distinguishes_receipt_paths_from_failed_changes(
     assert effect["status"] == "timeout" and effect["type"] == "fs_delete"
     assert effect["path"] == "a" and effect["sha256"] is None
     assert not report["delivery"]["verified_paths"]
+
+
+def test_session_and_diagnosis_follow_the_latest_task_start(tmp_path):
+    from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.store import Ledger
+
+    path = _ledger_with(tmp_path, "again.jsonl", delivered=True)
+    ledger = Ledger.open(path)
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "next"})
+    original = path.read_bytes()
+    server = _server(workspace=str(tmp_path))
+    args = {"ledger": str(path)}
+    task = json.loads(_text(_call(server, "xenon_evidence", args)))
+    why = json.loads(_text(_call(server, "xenon_blocking_reason", args)))
+    session = json.loads(_text(_call(server, "xenon_evidence", {
+        "scope": "session", "ledger_dir": str(path.parent),
+    })))
+    row, = session["turns"]
+    assert task["status"]["delivered"] is why["delivered"] is row["delivered"] is False
+    assert row["events"] == why["events"] == task["integrity"]["events"] == 3
+    assert row["evidence"] == why["evidence_status"] == ""
+    assert path.read_bytes() == original
