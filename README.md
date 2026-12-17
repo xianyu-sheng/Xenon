@@ -43,6 +43,7 @@ The log mentions `pytest -q` without independent evidence that it ran. Use `xeno
   <a href="#evidence-and-failure-semantics">Evidence</a> ·
   <a href="#benchmark">Benchmark</a> ·
   <a href="docs/README.md">Docs</a> ·
+  <a href="#community-resources">Community resources</a> ·
   <a href="docs/ROADMAP_1.2.md">Roadmap 1.2</a> ·
   <a href="https://github.com/xianyu-sheng/Xenon/issues">Issues</a> ·
   <a href="README.zh-CN.md">简体中文</a>
@@ -311,6 +312,12 @@ The screenshot above is not a mockup. It is `docs/evidence/component-matrix/capt
 - [Contributing](CONTRIBUTING.md) — where a change belongs, the three seams, claimable tasks
 - [Articles (engineering notes)](docs/articles/) · [Reproduce the OpenHands audit](docs/evidence/openhands-audit/)
 - [Changelog](CHANGELOG.md)
+
+## Community resources
+
+[Xenon: Making an Agent’s “Done” Checkable](https://code.koa.coach/xenon) is an illustrated, AI-written guide by [SaumilBapat](https://github.com/SaumilBapat) on Koa Code. New maintainers can follow the source links from [how the ledger records a run](https://code.koa.coach/xenon#chapter-ledger-is-the-record) to [how Xenon audits another agent](https://code.koa.coach/xenon#chapter-auditing-another-agent).
+
+The guide is independently maintained. The [edition shared in Discussion #523](https://github.com/xianyu-sheng/Xenon/discussions/523) references [`557e1d4`](https://github.com/xianyu-sheng/Xenon/commit/557e1d4275fbb324cb494ec268ac230e39d71bca) and may differ from `main`.
 
 ## Honest boundaries
 

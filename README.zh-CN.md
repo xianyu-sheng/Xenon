@@ -43,6 +43,7 @@ xenon demo
   <a href="#证据与失败语义">证据</a> ·
   <a href="#评测">评测</a> ·
   <a href="docs/README.md">文档</a> ·
+  <a href="#社区资源">社区资源</a> ·
   <a href="https://github.com/xianyu-sheng/Xenon/issues">Issues</a> ·
   <a href="README.md">English</a>
 </p>
@@ -356,6 +357,12 @@ cd frontend && npm ci && npm run build:release && cd ..
 | 更新日志 | [CHANGELOG](CHANGELOG.md) |
 | 文章（工程笔记）/ 复现实验 | [articles](docs/articles/) · [OpenHands 审计复现](docs/evidence/openhands-audit/) |
 | 参与贡献（改动落在哪、可认领任务） | [CONTRIBUTING](CONTRIBUTING.md) |
+
+## 社区资源
+
+[Xenon: Making an Agent’s “Done” Checkable](https://code.koa.coach/xenon) 是 [SaumilBapat](https://github.com/SaumilBapat) 使用 Koa Code 和 AI 编写的英文图解指南。新维护者可以跟着源码链接，先看[账本如何记录一次执行](https://code.koa.coach/xenon#chapter-ledger-is-the-record)，再看 [Xenon 如何审计其他 Agent](https://code.koa.coach/xenon#chapter-auditing-another-agent)。
+
+这份指南由社区独立维护。[讨论区 #523](https://github.com/xianyu-sheng/Xenon/discussions/523) 分享的版本基于 [`557e1d4`](https://github.com/xianyu-sheng/Xenon/commit/557e1d4275fbb324cb494ec268ac230e39d71bca)，部分内容可能与 `main` 不同。
 
 ## 诚实边界
 
