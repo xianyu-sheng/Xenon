@@ -452,18 +452,6 @@ function truncate(text: string, limit: number): string {
 }
 
 /** Split one input line into a slash command and its arguments. */
-/**
- * The welcome card is the empty-session identity, so it survives notices.
- *
- * `/dashboard` (or the `--dashboard` flag) appends a notice in the first
- * second; counting that as "conversation started" hid the version, model count
- * and cwd exactly when a person is looking for them.
- */
-export function showWelcomeCard(state: AppState): boolean {
-  if (!state.ready) return false;
-  return !state.transcript.some((block) => block.kind !== 'notice');
-}
-
 export function parseInput(
   text: string,
 ): { kind: 'command'; name: string; args: string } | { kind: 'objective'; objective: string } | null {

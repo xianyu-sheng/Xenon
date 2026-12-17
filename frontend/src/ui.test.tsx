@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
+import test from 'node:test';
+import { stripVTControlCharacters } from 'node:util';
+import { render } from 'ink';
+import React from 'react';
+
+import { settledMark } from './brand.js';
+import { appendNotice, emptyApp, reduce, type TranscriptBlock } from './state.js';
+import { StatusBar, Transcript } from './ui.js';
+
+function terminal(columns: number) {
+  const stdout = Object.assign(new PassThrough(), { columns, rows: 30 });
+  let raw = '';
+  stdout.on('data', (chunk) => { raw += chunk.toString(); });
+  return { stdout: stdout as unknown as NodeJS.WriteStream, read: () => stripVTControlCharacters(raw) };
+}
+
+test('welcome precedes early notices and stays in scrollback across commands and turns', () => {
+  const { stdout, read } = terminal(100);
+  const { ready, transcript } = appendNotice(reduce(emptyApp(), {
+    v: 1, type: 'ready', models: ['m'], cwd: '/example',
+  }), 'dashboard-started');
+  const view = render(<Transcript ready={null} blocks={transcript} />, { stdout, patchConsole: false });
+  try {
+    view.rerender(<Transcript ready={ready} blocks={transcript} />);
+    const blocks: TranscriptBlock[] = [...transcript];
+    for (const kind of ['command', 'turn', 'turn'] as const) {
+      blocks.push({ id: 100 + blocks.length, kind, title: kind, lines: ['result-' + blocks.length], tone: 'normal' });
+      view.rerender(<Transcript ready={ready} blocks={[...blocks]} />);
+    }
+    view.rerender(<Transcript ready={ready} blocks={blocks} expanded />);
+  } finally {
+    view.unmount();
+  }
+  const output = read();
+  assert.match(output, /\/example.*Your AI coding workspace.*dashboard-started.*result-1.*result-2.*result-3/s);
+  const logo = settledMark().map(row => row.map(segment => segment.text).join('').trim())[2]!;
+  for (const text of [logo, '/example', 'Your AI coding workspace', 'dashboard-started', 'result-3']) {
+    assert.equal(output.split(text).length, 2, output);
+  }
+});
+
+test('footer keeps permission visible and does not repeat the live phase', () => {
+  for (const columns of [40, 160]) {
+    const { stdout, read } = terminal(columns);
+    const view = render(<StatusBar status={{
+      v: 1, type: 'status', cwd: '/', models: ['deepseek/deepseek-flash'],
+      mode: '单循环', level: 'read_only', phase: 'executing', steps: 7,
+      context_used_pct: 0.069, max_tokens: 128000, messages: 4,
+    }} />, { stdout, patchConsole: false });
+    view.unmount();
+    const output = read().trim();
+    assert.match(output, /read_only.*6.9%.*4m/s);
+    assert.doesNotMatch(output, /executing|step 7/);
+    if (columns === 160) assert.match(output, /read_only.*6.9%.*4m/);
+  }
+});

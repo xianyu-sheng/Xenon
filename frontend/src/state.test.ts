@@ -15,7 +15,6 @@ import {
   emptyApp,
   parseInput,
   reduce,
-  showWelcomeCard,
   type AppState,
 } from './state.js';
 
@@ -462,16 +461,6 @@ test('the status frame keeps the live and accounting fields', () => {
   assert.equal(state.status?.max_tokens, 128000);
   assert.equal(state.status?.cache_hit_pct, 42);
   assert.equal(state.status?.session_elapsed_seconds, 73);
-});
-
-test('a notice does not hide the welcome card, a turn does', () => {
-  // `--dashboard` appends its URL notice before the first turn; the version,
-  // model count and cwd are exactly what a person is looking for at boot.
-  const ready = feed([{ v: 1, type: 'ready', models: ['m'], cwd: '/x' }]);
-  assert.equal(showWelcomeCard(ready), true);
-  const noticed = feed([{ v: 1, type: 'command.result', id: 'c-1', name: '/x', output: 'note' }], ready);
-  assert.equal(showWelcomeCard(noticed), false);
-  assert.equal(showWelcomeCard(emptyApp()), false);
 });
 
 test('a status poll with the same facts keeps the same state object', () => {

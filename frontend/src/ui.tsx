@@ -11,6 +11,7 @@
 import { Box, Static, Text, Transform, useStdout } from 'ink';
 import React, { useEffect, useState } from 'react';
 
+import { settledMark } from './brand.js';
 import { linkPaths } from './links.js';
 import { parseMarkdown, type InlineSpan } from './markdown.js';
 import type {
@@ -302,17 +303,31 @@ export function Answer({ text, title = 'Assistant' }: { text: string; title?: st
 // ── transcript ──────────────────────────────────────────────────────
 
 export function Transcript({
+  ready,
   blocks,
   expanded = false,
 }: {
+  ready: ReadyState | null;
   blocks: TranscriptBlock[];
   expanded?: boolean;
 }): React.ReactElement {
+  // Ink appends by index. Hold early dashboard notices until the intro settles
+  // so the welcome is always item zero, never part of the live prompt.
+  const items = ready ? [ready, ...blocks] : [];
   return (
-    <Static items={blocks}>
-      {(block) => (
-        <Box key={block.id} flexDirection="column" marginTop={block.kind === 'turn' ? 1 : 0}>
-          {renderBlock(block, expanded)}
+    <Static items={items}>
+      {(item) => 'kind' in item ? (
+        <Box key={item.id} flexDirection="column" marginTop={item.kind === 'turn' ? 1 : 0}>
+          {renderBlock(item, expanded)}
+        </Box>
+      ) : (
+        <Box key="welcome" flexDirection="column">
+          <BrandLogo rows={settledMark()} />
+          <Box marginTop={1}>
+            <Text bold wrap="truncate-middle">{`Xenon  ·  ${item.cwd}`}</Text>
+          </Box>
+          <WelcomeCard ready={item} />
+          <StartupSummary ready={item} />
         </Box>
       )}
     </Static>
@@ -635,13 +650,7 @@ export function StatusBar({ status }: { status: StatusFrame | null }): React.Rea
   const pct =
     status.context_used_pct !== undefined ? status.context_used_pct * 100 : undefined;
   const window = status.max_tokens ? ` ${formatWindow(status.max_tokens)}` : '';
-  const live: string[] = [];
-  if (status.phase) live.push(status.phase);
-  if (status.steps) live.push(`step ${status.steps}`);
-  if (status.tool_calls) live.push(`tool ${status.tool_calls}`);
-  if (status.stalled_seconds !== undefined && status.stalled_seconds >= 5) {
-    live.push(`停滞 ${status.stalled_seconds.toFixed(0)}s`);
-  }
+  // StatusLine already owns the live phase, step count and stall clock.
   const cache: string[] = [];
   if (status.cache_hit_pct !== undefined) cache.push(`💾${status.cache_hit_pct.toFixed(0)}%`);
   if (status.cost_cny !== undefined) {
@@ -661,18 +670,16 @@ export function StatusBar({ status }: { status: StatusFrame | null }): React.Rea
     ...(status.streaming !== undefined ? [status.streaming ? '⚡' : '⏸'] : []),
   ].join(' · ');
   return (
-    <Box flexDirection="column">
+    <Box flexWrap="wrap">
       <Text color="gray" wrap="truncate-end">
-        {`· ${model}  ·  ${status.mode || '?'}${status.level ? `  ·  ${status.level}` : ''}${
-          pct !== undefined ? `  ${tokenBar(pct)} ${pct.toFixed(1)}%${window}` : ''
-        }`}
-        {live.length > 0 ? `  ·  ${live.join(' · ')}` : ''}
+        {[status.level, model, status.mode].filter(Boolean).join(' · ')}
       </Text>
-      {stats ? (
-        <Text dimColor wrap="truncate-end">
-          {stats}
+      {pct !== undefined && (
+        <Text color="gray" wrap="truncate-end">
+          {`  ${tokenBar(pct)} ${pct.toFixed(1)}%${window}`}
         </Text>
-      ) : null}
+      )}
+      {stats && <Text dimColor wrap="truncate-end">{`  ${stats}`}</Text>}
     </Box>
   );
 }

@@ -14,7 +14,6 @@ import {
   ANIMATION_FPS,
   animationEnabled,
   renderFrame,
-  settledMark,
 } from './brand.js';
 import { DashboardServer } from './dashboard/server.js';
 import { KernelHost } from './host.js';
@@ -24,7 +23,6 @@ import {
   activeFileQuery,
   applyFileCompletion,
   completeCommand,
-  showWelcomeCard,
 } from './state.js';
 import { TerminalTitle } from './terminalTitle.js';
 import {
@@ -32,12 +30,10 @@ import {
   BrandLogo,
   Completer,
   PromptPanel,
-  StartupSummary,
   StatusBar,
   StatusLine,
   Timeline,
   Transcript,
-  WelcomeCard,
 } from './ui.js';
 
 export interface CliArgs {
@@ -411,31 +407,15 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
   const elapsedSeconds = turn.running
     ? Math.max(turn.elapsedSeconds, turn.startedAt ? (now - turn.startedAt) / 1000 : 0)
     : turn.elapsedSeconds;
-  const showWelcome = showWelcomeCard(state);
 
   return (
     <Box flexDirection="column">
-      {logoFrame === null ? (
-        <BrandLogo rows={settledMark()} />
-      ) : (
-        <BrandLogo rows={renderFrame(logoFrame)} />
-      )}
-
-      <Box flexDirection="column" marginTop={1}>
-        <Text bold>
-          Xenon{state.ready ? `  ·  ${state.ready.cwd}` : '  ·  启动中…'}
-        </Text>
-        <StatusBar status={state.status} />
-      </Box>
-
-      {showWelcome && state.ready ? (
-        <>
-          <WelcomeCard ready={state.ready} />
-          <StartupSummary ready={state.ready} />
-        </>
-      ) : null}
-
-      <Transcript blocks={state.transcript} expanded={detailsExpanded} />
+      <Transcript
+        ready={logoFrame === null ? state.ready : null}
+        blocks={state.transcript}
+        expanded={detailsExpanded}
+      />
+      {logoFrame !== null && <BrandLogo rows={renderFrame(logoFrame)} />}
 
       {showTurn && (
         <Box flexDirection="column" marginTop={1}>
@@ -470,7 +450,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
 
       {state.error ? <Text color="red">{state.error}</Text> : null}
 
-      {!turn.approval && (
+      {!turn.approval && !state.prompt && (
         <>
           {fileVisible.length > 0 && (
             <Box flexDirection="column">
@@ -489,6 +469,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
           </Box>
         </>
       )}
+      <StatusBar status={state.status} />
     </Box>
   );
 }
