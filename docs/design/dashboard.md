@@ -58,10 +58,10 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
   `command` 必须以 `/` 开头；`args` 与 `prompt.value` 可以省略或为空字符串
   （无参数命令 `/cost`、回车接受默认答案都是合法输入，不能只在终端成立）；
   `approval.choice` 只能是 `once` / `turn` / `allow` / `deny` / `cancel`。
-- **提问期间的 `submit` 就是答案**：内核阻塞在 `prompt.request` 时（`/set_model`、
-  `/setup`、`/skill create`），输入框提交的文本交给 `prompt.response`，不会开启
-  新一轮；内核同时拒绝在命令线程存活时接受 `turn.start`，两侧都不会再出现
-  「选择器卡住 + 数字被当成任务跑」。
+- 浏览器收到提问时保留草稿，改用单独的回答框。回答和审批带上 `requestId`，
+  停止操作带上当前轮的 `startedAt`。如果终端已切换请求或轮次，服务器返回 409。
+  浏览器提交新任务时使用 `idleOnly`，避免把草稿当作另一端刚触发的提问答案。
+  旧客户端省略这些字段时仍使用原协议。
 - 不存在的 `/api/*` → 404；其他方法 → 405。
 - SSE 并发连接上限 16；每 15 秒发一次 `: ping` 心跳；`retry: 3000`。
 
@@ -165,10 +165,12 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 | 8 | 成本 | 各模型调用数/token/命中率/费用 | `report.get` |
 | 9 | 工作区 / 会话 | 分支、脏文件（来源角标）、baseline 污染、已核验 vs 归因 vs 未核验、交付 commit；会话 fork 树 + 已保存会话 + 记忆/MCP | `workspace.status` `sessions.tree` `sessions.list` `memory.list` `mcp.status` |
 
-布局：窗口 ≥1400px 时右侧为四宫格（总览 / Diff / 执行过程 / 证据链，2.5s 节流刷新），
-可点「▦ 宫格」切回；点击任一标签进入标签模式。窄屏退化为左侧单栏 + 标签页。
+新会话打开总览。按 1–4 查看总览、改动、执行、证据，按 5–9 或打开「更多」
+查看计划、审批、成本、工作区、会话。数字快捷键在输入框外生效。
+宽屏（≥1400px）有任务时默认显示四宫格，点击标签看详情，点击「宫格」切回。
+选择过单页后不会因任务更新强制切换布局。窄屏下对话和面板上下排列。
 
-页面交互：`Tab` 切换面板、`j/k` 滚动、`?` 帮助、数字键直达、`#event=<seq>` 深链。
+按 `?` 查看快捷键，`j/k` 滚动单页面板，`#event=<seq>` 定位事件。
 页面是单个自包含 HTML 字符串（内联样式与脚本），不依赖 CDN 或前端构建产物中的额外文件。
 
 ## 6. 双端一致性

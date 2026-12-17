@@ -29,9 +29,9 @@ Python 侧不再有 prompt_toolkit 会话：没有固定底栏、补全菜单或
              ···█  Xenon  ·  D:\proj
         ╭──────────────────────────────────────────╮
         │  Xenon · v1.2.0                          │
-        │  让每一步都留下证据。                     │
-        │  LOOP   单循环 · Plan → React → Reflect  │
-        │  MODEL  deepseek/deepseek-v4-flash …     │
+        │  输入任务开始工作                         │
+        │  循环   单循环 · Plan → React → Reflect  │
+        │  模型   deepseek/deepseek-v4-flash …     │
         ╰──────────────────────────────────────────╯
         · 模型按需加载，首次调用时再探测 provider
 ```
@@ -54,8 +54,9 @@ Python 侧不再有 prompt_toolkit 会话：没有固定底栏、补全菜单或
   read_only · deepseek/deepseek-v4-flash · 单循环  █████░░░░░ 47.8% 128K  💾42% · 💰<0.01
 ```
 
-轮次结束后，结果块保留：`💭 N 步 · N 个工具 · 证据` 摘要、Markdown 答案、
-`⚠️ 待人工核验清单`（内核 `debt`）、账本路径；`Ctrl+O` 展开完整执行详情。
+执行时默认展示最近几条操作，按 `Ctrl+O` 可展开本轮全部记录。普通任务草稿会保留，
+当前操作结束后按 Enter 发送。轮次结束后，结果块保留：`💭 N 步 · N 个工具 · 证据` 摘要、Markdown 答案、
+`⚠️ 待人工核验清单`（内核 `debt`）、账本路径。
 退出时内核发一次 `session.report`，前端把它写成「本次会话省钱报告」。
 
 审批、计划确认和命令内提问（`/model`、`/resume`、`/permissions`、`/setup`）都渲染为面板，

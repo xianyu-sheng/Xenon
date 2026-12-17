@@ -387,6 +387,20 @@ export class DashboardServer {
     }
     const action = body as Record<string, unknown>;
     const kind = action.action;
+    const { state, commandRunning } = this.controller.getSnapshot();
+    const { turn, prompt } = state;
+    // The terminal can advance while a browser action is in flight. Older
+    // API clients without these optional preconditions retain their contract.
+    const command = typeof action.text === 'string' && action.text.trimStart().startsWith('/');
+    const blocked = prompt || turn.approval || (!command && (commandRunning || turn.running));
+    if ((kind === 'submit' && action.idleOnly && blocked) ||
+        (kind === 'cancel' && action.startedAt !== undefined &&
+          (!turn.running || turn.cancelling || action.startedAt !== turn.startedAt)) ||
+        (kind === 'prompt' && action.requestId !== undefined && action.requestId !== prompt?.id) ||
+        (kind === 'approval' && action.requestId !== undefined && action.requestId !== turn.approval?.id)) {
+      this.sendJson(res, 409, { error: '会话已更新，请检查当前任务或请求后再操作。' });
+      return;
+    }
     try {
       switch (kind) {
         case 'submit': {

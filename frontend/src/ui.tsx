@@ -90,6 +90,8 @@ export function useSpinner(active: boolean, intervalMs = 110): string {
 // ── brand ───────────────────────────────────────────────────────────
 
 export function BrandLogo({ rows }: { rows: BrandRow[] }): React.ReactElement {
+  const { stdout } = useStdout();
+  if (stdout.columns && stdout.columns < 50) return <Text bold color="cyan">XENON</Text>;
   return (
     <Box flexDirection="column" marginTop={1} paddingLeft={4}>
       {rows.map((row, index) => (
@@ -115,10 +117,10 @@ export function WelcomeCard({ ready }: { ready: ReadyState }): React.ReactElemen
   const { stdout } = useStdout();
   const first = ready.models[0];
   const extra = ready.models.length > 1 ? ` +${ready.models.length - 1}` : '';
-  const model = first ? `${first}${extra}` : '未配置 — 输入 /setup 开始';
+  const model = first ? `${first}${extra}` : '未设置';
   // Same clamp as the Python panel: never wider than the terminal.
   const columns = stdout?.columns || 80;
-  const width = Math.min(76, Math.max(48, columns - 4));
+  const width = Math.min(76, Math.max(1, columns - 2));
   return (
     <Box
       flexDirection="column"
@@ -134,42 +136,32 @@ export function WelcomeCard({ ready }: { ready: ReadyState }): React.ReactElemen
         {ready.version ? <Text dimColor>{`  v${ready.version}`}</Text> : null}
       </Text>
       <Text bold color="#f8fafc">
-        Your AI coding workspace
+        {ready.setupNeeded ? '先连接一个模型' : '输入任务开始工作'}
       </Text>
-      <Text color="#94a3b8">Plan, build, and iterate without leaving the terminal.</Text>
+      <Text color="#94a3b8">
+        {ready.setupNeeded ? '输入 /setup 打开配置向导，按提示完成设置。' : '描述你想完成的工作，按 Enter 发送。'}
+      </Text>
       <Box marginTop={1}>
         {/* One loop, fixed phases.  The internal preset name is not shown:
             it is configuration, not something the user chooses. */}
-        <Text color="#94a3b8">{'LOOP    '}</Text>
+        <Text color="#94a3b8">{'循环    '}</Text>
         <Text bold color="#c4b5fd">
           {ready.mode || '?'}
         </Text>
         {ready.modeDescription ? <Text dimColor>{`  ${ready.modeDescription}`}</Text> : null}
       </Box>
       <Box>
-        <Text color="#94a3b8">{'MODEL   '}</Text>
+        <Text color="#94a3b8">{'模型    '}</Text>
         <Text bold color={first ? 'green' : 'gray'}>
           {model}
         </Text>
       </Box>
       <Box>
-        <Text color="#64748b">{'TIP     '}</Text>
-        <Text dimColor>{tipFor(ready)}</Text>
+        <Text color="#64748b">{'命令    '}</Text>
+        <Text dimColor>/help 查看命令 · /model 切换模型 · /dashboard 打开面板</Text>
       </Box>
     </Box>
   );
-}
-
-const CARD_TIPS = [
-  '/help 查看命令  ·  /mode 查看循环',
-  'Ctrl+O 展开执行详情  ·  Ctrl+C 取消/退出',
-  '/setup 配置向导  ·  /tools 查看工具',
-];
-
-function tipFor(ready: ReadyState): string {
-  // Stable per session: picking at render time would reshuffle on every frame.
-  const seed = (ready.version + ready.mode).split('').reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
-  return CARD_TIPS[seed % CARD_TIPS.length]!;
 }
 
 /** The startup summary line(s): local facts only, never a guessed provider. */
@@ -177,11 +169,7 @@ export function StartupSummary({ ready }: { ready: ReadyState }): React.ReactEle
   const loaded = ready.loadedModels || ready.modelCount;
   return (
     <Box flexDirection="column">
-      {ready.setupNeeded ? (
-        <Text dimColor>
-          {'· 尚未配置 API Key，输入 /setup 进入配置向导'}
-        </Text>
-      ) : loaded > 0 ? (
+      {!ready.setupNeeded && loaded > 0 ? (
         <Text dimColor>
           {ready.probed
             ? `· 已准备 ${loaded} 个模型${ready.availableProviders ? ` · ${ready.availableProviders} 个提供商` : ''} · auto 按任务难度选择`
@@ -206,9 +194,17 @@ export function Timeline({
   entries: TimelineEntry[];
   expanded?: boolean;
 }): React.ReactElement {
+  // Keep the live region shorter than the terminal. Ink clears and replays
+  // scrollback when the live frame alone fills the screen.
+  const { stdout } = useStdout();
+  const limit = Math.max(2, Math.min(8, (stdout.rows || 24) - 12));
+  const visible = expanded ? entries : entries.slice(-limit);
   return (
     <Box flexDirection="column">
-      {entries.map((entry) => (
+      {visible.length < entries.length && (
+        <Text dimColor>{`  另有 ${entries.length - visible.length} 条记录 · Ctrl+O 展开`}</Text>
+      )}
+      {visible.map((entry) => (
         <LinkLine
           key={entry.id}
           color={TONE_COLOR[entry.tone]}
@@ -530,11 +526,11 @@ export function PromptPanel({
     <Box flexDirection="column" borderStyle="round" borderColor="cyan" paddingX={1}>
       <Text bold>{request.message}</Text>
       {request.choices.length > 0 && (
-        <Text color="gray">{request.choices.join('  ')}</Text>
+        <Text color="gray">{request.choices.join(request.choices.length <= 6 ? '\n' : '  ')}</Text>
       )}
       <Text>{`${shown}█`}</Text>
       <Text color="gray">
-        {request.default ? `默认 ${request.default} · ` : ''}Enter 确认
+        {!request.secret && request.default ? `默认 ${request.default} · ` : ''}Enter 确认
       </Text>
     </Box>
   );

@@ -21,6 +21,7 @@ var lastTurnId = '';
 var gridLoadedAt = 0;
 var lastGridKey = '';
 var lastRev = -1;
+var sending = false;
 var refreshTimer = null;
 var lastPanelKey = '';
 var answeredApproval = null;
@@ -115,10 +116,12 @@ function kv(rows) {
 function render(payload) {
   // A malformed bootstrap answer must not blank the panel: keep the last
   // good state and wait for the SSE snapshot.
-  if (!payload || !payload.state) return;
+  if (!payload || !payload.state || payload.rev < lastRev) return;
+  var oldPrompt = state && state.prompt && state.prompt.id;
+  var wasEditing = document.activeElement === $('input') || document.activeElement === $('promptValue');
   state = payload.state;
   commandRunning = payload.commandRunning;
-  var turnId = state.turn && state.turn.id ? String(state.turn.id) : '';
+  var turnId = String(state.turn && (state.turn.startedAt || state.turn.id) || '');
   if (turnId !== lastTurnId) { lastTurnId = turnId; lastDiff = null; answeredApproval = null; }
   // An answered approval is acknowledged until the turn it belonged to ends.
   if (answeredApproval && answeredApproval.turn && !(state.turn && state.turn.running)) {
@@ -135,22 +138,40 @@ function render(payload) {
   renderLive();
   renderCards();
   renderComposerHint();
+  if (wasEditing && oldPrompt !== (state.prompt && state.prompt.id)) {
+    var field = $(state.prompt ? 'promptValue' : 'input');
+    if (field && document.activeElement !== field) field.focus();
+  }
   $('banner').textContent = state.error || '';
   applyLayout();
   if (document.body.classList.contains('gridmode')) loadGrid(false);
   scheduleRefresh();
 }
 
+function isCommand() {
+  return $('input').value.trim().charAt(0) === '/';
+}
+
 function renderComposerHint() {
-  var input = $('input');
-  if (!input) return;
-  // While the kernel waits on a question, this box is the answer field: the
-  // terminal is blocked inside that prompt, so the same line goes back as the
-  // answer instead of opening a turn.
-  var hint = state.prompt
-    ? '回答上方的问题（Enter 提交）'
+  var turn = state.turn || {};
+  var running = !!turn.running;
+  var busy = ((running || !!commandRunning) && !isCommand()) || !!turn.approval;
+  $('phase').textContent = state.prompt ? '等待回答' : turn.cancelling ? '正在停止'
+    : turn.approval ? '等待审批' : running ? '执行中' : commandRunning ? '命令执行中'
+    : !state.ready ? '正在启动' : state.ready.setupNeeded && !(state.status && state.status.models && state.status.models.length)
+    ? '待配置模型' : '等待输入';
+  // Keep drafts separate from answers, especially passwords.
+  $('composer').classList.toggle('hidden', !!state.prompt);
+  $('input').placeholder = state.prompt ? '回答上方的问题（Enter 提交）'
+    : busy ? '可先写下下一条任务，当前操作结束后发送'
     : '输入任务，或 /命令。Enter 执行，Shift+Enter 换行';
-  if (input.placeholder !== hint) input.placeholder = hint;
+  $('send').disabled = busy || sending;
+  $('send').textContent = sending ? '发送中…' : '发送';
+  $('send').classList.toggle('hidden', running && !isCommand());
+  $('stop').classList.toggle('hidden', !running);
+  $('stop').disabled = !!turn.cancelling;
+  $('stop').textContent = turn.cancelling ? '停止中…' : '停止';
+  if (state.prompt || busy) hideAcMenu();
 }
 
 function formatWindow(tokens) {
@@ -203,7 +224,7 @@ function renderMeta() {
   if (state.turn && state.turn.running) parts.push('<b style="color:var(--accent)">轮次运行中</b>');
   if (commandRunning) parts.push('命令 <b>' + esc(commandRunning) + '</b>');
   if (state.prompt) parts.push('<b style="color:var(--amber)">等待回答</b>');
-  paint($('meta'), parts.join('<span style="color:var(--line)">│</span>'));
+  paint($('meta'), '<span>' + parts.join('</span><span>') + '</span>');
 }
 
 function hasConversation(blocks) {
@@ -223,16 +244,19 @@ function welcomeCard() {
   var first = models[0];
   var extra = models.length > 1 ? ' +' + (models.length - 1) : '';
   var model = first ? first + extra : '未配置 — 输入 /setup 开始';
+  var setup = ready.setupNeeded && !(state.status && state.status.models && state.status.models.length);
   var html = '<div class="card welcome"><div class="brand">XENON';
   if (ready.version) html += ' <small>v' + esc(ready.version) + '</small>';
-  html += '</div>';
-  html += '<div class="tagline">Your AI coding workspace</div>';
-  html += '<div class="sub">Plan, build, and iterate without leaving the terminal.</div>';
-  html += '<div class="kv">';
-  html += '<div><span>LOOP</span><b>' + esc(ready.mode || '?') + '</b>' +
-    (ready.modeDescription ? '<small>' + esc(ready.modeDescription) + '</small>' : '') + '</div>';
-  html += '<div><span>MODEL</span><b>' + esc(model) + '</b></div>';
-  html += '</div><div class="summary">' + startupSummary(ready) + '</div></div>';
+  html += '</div><div class="tagline">' + (setup ? '先连接一个模型' : '今天想完成什么？') + '</div>';
+  html += '<div class="sub">' + (setup
+    ? '选择「配置模型」，再按 Enter 启动向导。配置完成后就可以在这里发送任务。'
+    : '在下方描述任务，或选一条命令填入输入框。按 Enter 发送。') + '</div>';
+  html += '<div class="btns"><button class="primary" data-fill="' + (setup ? '/setup' : '/model') + '">' +
+    (setup ? '配置模型' : '切换模型') + '</button><button data-fill="/help">查看命令</button></div>';
+  html += '<details class="summary"><summary>启动信息</summary><div class="kv">';
+  html += '<div><span>循环</span><b>' + esc(ready.mode || '?') + '</b><small>' + esc(ready.modeDescription || '') + '</small></div>';
+  html += '<div><span>模型</span><b>' + esc(model) + '</b></div></div>';
+  html += startupSummary(ready) + '</details></div>';
   return html;
 }
 
@@ -249,15 +273,20 @@ function startupSummary(ready) {
   for (var i = 0; i < (ready.failures || []).length; i += 1) {
     lines.push('<span class="warn">' + esc(ready.failures[i].name) + ' 模型列表不可用：' + esc(ready.failures[i].reason) + '；已跳过</span>');
   }
-  return lines.join('<br>');
+  return lines.length ? '<div class="sub">' + lines.join('<br>') + '</div>' : '';
 }
 
 function renderTranscript() {
   var blocks = state.transcript || [];
   var html = '';
-  if (state.ready && !hasConversation(blocks)) html += welcomeCard();
+  if (state.ready && !state.turn.running && !hasConversation(blocks)) html += welcomeCard();
   for (var i = 0; i < blocks.length; i += 1) {
     var block = blocks[i];
+    // The terminal's launch notice includes the bearer URL. The browser
+    // already opened it, so don't repeat it in the visible transcript.
+    if (block.kind === 'notice' && token && (block.lines || []).some(function (line) {
+      return line.indexOf('?t=' + token) >= 0;
+    })) continue;
     html += '<div class="block">';
     html += '<div class="head"><span class="title">' + esc(block.title || labelFor(block.kind)) + '</span>';
     if (block.evidence) html += badge(block.evidence);
@@ -285,7 +314,23 @@ function renderTranscript() {
   var box = $('transcript');
   var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
   var changed = paint(box, html || '<div class="empty">还没有对话。在下方输入任务，或在终端里继续。</div>');
-  if (changed && atBottom) box.scrollTop = box.scrollHeight;
+  if (changed) {
+    var fills = box.querySelectorAll('button[data-fill]');
+    for (var f = 0; f < fills.length; f += 1) {
+      fills[f].onclick = function () {
+        if (state.prompt || commandRunning) return;
+        var input = $('input');
+        if (!input.value.trim() || input.value === '/help' || input.value === '/model' || input.value === '/setup') {
+          input.value = this.getAttribute('data-fill');
+          hideAcMenu();
+        } else {
+          banner('输入框中已有草稿，请先处理草稿。');
+        }
+        input.focus();
+      };
+    }
+  }
+  if (changed && atBottom && hasConversation(blocks)) box.scrollTop = box.scrollHeight;
 }
 
 function labelFor(kind) {
@@ -322,7 +367,9 @@ function renderLive() {
   if (turn.providerNote) html += ' · ' + esc(turn.providerNote);
   if (turn.cancelling) html += ' · 正在取消…';
   html += '</div></div>';
-  paint($('live'), html);
+  var live = $('live');
+  var follow = live.scrollTop + live.clientHeight >= live.scrollHeight - 40;
+  if (paint(live, html) && follow) live.scrollTop = live.scrollHeight;
 }
 
 function toneColor(tone) {
@@ -346,8 +393,8 @@ function promptChoiceValue(label) {
  *  answer box.  The terminal shows the same choices as a static line; here a
  *  click answers directly instead of asking the person to retype the number. */
 function promptCard(prompt, inputId) {
-  var html = '<div class="card"><h4>输入 · ' + esc(prompt.message) + '</h4>';
-  html += '<div class="why">默认：' + esc(prompt.default || '（空）') + (prompt.secret ? ' · 敏感输入' : '') + '</div>';
+  var html = '<div class="card" data-request="' + esc(prompt.id) + '"><h4>输入 · ' + esc(prompt.message) + '</h4>';
+  html += '<div class="why">默认：' + (prompt.secret ? '••••' : esc(prompt.default || '（空）')) + (prompt.secret ? ' · 敏感输入' : '') + '</div>';
   var choices = prompt.choices || [];
   if (choices.length) {
     html += '<div class="btns">';
@@ -356,14 +403,41 @@ function promptCard(prompt, inputId) {
     }
     html += '</div>';
   }
-  html += '<div class="btns"><input id="' + inputId + '" type="' + (prompt.secret ? 'password' : 'text') +
+  html += '<div class="btns"><input aria-label="回答问题" autocomplete="off" id="' + inputId + '" type="' + (prompt.secret ? 'password' : 'text') +
     '" style="flex:1;background:#0a0f1c;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px">';
   html += '<button id="' + inputId + 'Send" class="primary">提交</button></div></div>';
   return html;
 }
 
-function submitPrompt(value) {
-  act({ action: 'prompt', value: value });
+// Bind to the request that produced these controls, even if the other
+// renderer answers it before the next snapshot reaches this page.
+function bindCards(root, inputId) {
+  var approval = state.turn && state.turn.approval;
+  var buttons = root.querySelectorAll('button[data-approval]');
+  for (var b = 0; b < buttons.length; b += 1) {
+    buttons[b].onclick = function () {
+      if (approval && state.turn.approval && approval.id === state.turn.approval.id) {
+        chooseApproval(this.getAttribute('data-approval'));
+      }
+    };
+  }
+  var prompt = state.prompt;
+  if (!prompt) return;
+  function answer(value) {
+    act({ action: 'prompt', requestId: prompt.id, value: value });
+  }
+  var choices = root.querySelectorAll('button[data-prompt]');
+  for (var p = 0; p < choices.length; p += 1) {
+    choices[p].onclick = function () { answer(this.getAttribute('data-prompt')); };
+  }
+  var input = $(inputId);
+  $(inputId + 'Send').onclick = function () { answer(input.value); };
+  input.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      answer(input.value);
+    }
+  });
 }
 
 function renderCards() {
@@ -394,20 +468,7 @@ function renderCards() {
   // Only touch the DOM when the cards actually changed: rebuilding this box on
   // every frame is what wiped a half-typed prompt answer and dropped focus.
   if (!paint($('cards'), html)) return;
-  var buttons = document.querySelectorAll('button[data-approval]');
-  for (var b = 0; b < buttons.length; b += 1) {
-    buttons[b].onclick = function () { chooseApproval(this.getAttribute('data-approval')); };
-  }
-  var promptBtns = document.querySelectorAll('button[data-prompt]');
-  for (var p = 0; p < promptBtns.length; p += 1) {
-    promptBtns[p].onclick = function () { submitPrompt(this.getAttribute('data-prompt')); };
-  }
-  var send = $('promptSend');
-  if (send) {
-    send.onclick = function () {
-      act({ action: 'prompt', value: $('promptValue').value });
-    };
-  }
+  bindCards($('cards'), 'promptValue');
 }
 
 /** Send an approval choice and say so immediately, before the kernel answers. */
@@ -421,7 +482,7 @@ function chooseApproval(choice) {
   };
   renderCards();
   if (activeTab === 'approvals') loadPanel();
-  act({ action: 'approval', choice: choice }).then(function (body) {
+  act({ action: 'approval', requestId: approval.id, choice: choice }).then(function (body) {
     if (body && body.ok) return;
     // The request never reached the server: bring the card back rather than
     // show an acknowledgement that is not real.
@@ -460,6 +521,7 @@ function hideAcMenu() {
 }
 
 function renderAcMenu() {
+  if (!state || state.prompt) return hideAcMenu();
   var text = $('input').value;
   var trimmed = text.trim();
   if (!trimmed || trimmed.charAt(0) !== '/' || trimmed.indexOf(' ') >= 0) return hideAcMenu();
@@ -519,13 +581,27 @@ function query(kind, params) {
 }
 
 // ── tabs ───────────────────────────────────────────────────────────
+var GUIDES = {
+  overview: '查看当前任务、工作区与交付状态',
+  diff: '对比文件变化，区分已有改动和本轮修改',
+  timeline: '按时间查看每一步调用与执行结果',
+  evidence: '核对哪些声明有证据支持，还有哪些需要人工确认',
+  plan: '查看任务拆分、依赖和当前步骤',
+  approvals: '处理等待授权的操作或尚未回答的问题',
+  cost: '查看模型调用、用量与费用',
+  workspace: '检查工作区状态和改动归属',
+  sessions: '查找已保存的会话及分支'
+};
+
 function renderTabs() {
   var html = '';
   for (var i = 0; i < TABS.length; i += 1) {
-    html += '<button data-tab="' + TABS[i][0] + '" class="' + (TABS[i][0] === activeTab ? 'active' : '') + '">' +
-      (i + 1) + '. ' + TABS[i][1] + '</button>';
+    if (i === 4) html += '<details id="more"><summary>更多</summary><div>';
+    var id = TABS[i][0];
+    html += '<button data-tab="' + id + '" title="' + (i + 1) + ' · ' + GUIDES[id] + '">' +
+      (i < 4 ? ['总览', '改动', '执行', '证据'][i] : TABS[i][1] + '<kbd>' + (i + 1) + '</kbd>') + '</button>';
   }
-  html += '<button id="gridbtn" title="四宫格">▦ 宫格</button>';
+  html += '</div></details><button id="gridbtn" title="四宫格">▦ 宫格</button>';
   $('tabs').innerHTML = html;
   var buttons = $('tabs').querySelectorAll('button[data-tab]');
   for (var b = 0; b < buttons.length; b += 1) {
@@ -536,20 +612,33 @@ function renderTabs() {
 }
 
 function switchTab(name) {
+  if (name !== activeTab) {
+    // Detach the old target: a slow reply must not overwrite a newer tab.
+    var previous = $('panel');
+    if (previous.replaceWith) previous.replaceWith(previous.cloneNode(false));
+  }
   activeTab = name;
+  $('more').open = false;
   layout = 'tabs';
   lastPanelKey = '';  // the newly opened tab must load on the next frame
   applyLayout();
-  renderTabs();
   loadPanel();
 }
 
 function applyLayout() {
   var wide = window.innerWidth >= 1400;
-  var grid = wide && (layout === 'grid' || layout === 'auto');
+  var task = state && (state.turn.running || state.turn.approval ||
+    (state.transcript || []).some(function (block) { return block.kind === 'turn'; }));
+  var grid = wide && (layout === 'grid' || (layout === 'auto' && !!task));
+  $('guide').textContent = grid ? '四宫格 · 选择标签查看完整内容' : GUIDES[activeTab];
+  $('more').classList.toggle('selected', !grid && !['overview', 'diff', 'timeline', 'evidence'].includes(activeTab));
   document.body.classList.toggle('gridmode', grid);
   var button = $('gridbtn');
   if (button) button.classList.toggle('active', grid);
+  var tabs = $('tabs').querySelectorAll('button[data-tab]');
+  for (var i = 0; i < tabs.length; i += 1) {
+    tabs[i].classList.toggle('active', !grid && tabs[i].getAttribute('data-tab') === activeTab);
+  }
 }
 
 window.addEventListener('resize', function () {
@@ -570,7 +659,7 @@ function panelKey() {
   var approval = turn.approval;
   var prompt = state.prompt;
   return [
-    turn.id || '', turn.running ? '1' : '0',
+    turn.startedAt || turn.id || '', turn.running ? '1' : '0',
     approval ? String(approval.id || approval.capability || 'a') : '',
     prompt ? String(prompt.id || 'p') : '',
     (state.transcript || []).length,
@@ -610,7 +699,7 @@ function loadGrid(force) {
     var html = '<h4>总览</h4>' + kv([
       ['目录', snap.cwd],
       ['循环', snap.mode || ''],
-      ['模型', (snap.models || []).join(', ')],
+      ['模型', (snap.models || []).join(', ') || '未设置'],
       ['证据', snap.evidence ? snap.evidence.status : ''],
       ['债务', String((snap.debt || []).length)],
       ['交付', snap.delivery ? (snap.delivery.commit || '未提交') : '未交付']
@@ -660,6 +749,9 @@ function loadPanel() {
 }
 
 function fail(panel, error) {
+  var hint = error === '工作区不是 git 仓库' ? '请从 Git 仓库目录启动 Xenon，再查看文件改动。'
+    : error === '没有可读的账本' ? '运行任务并生成账本后，可在这里查看记录。' : '';
+  if (hint) return paint(panel, '<h3>' + esc(error) + '</h3><div class="empty">' + hint + '</div>');
   paint(panel, '<div class="err">' + esc(error || '查询失败') + '</div>');
 }
 
@@ -669,11 +761,19 @@ function loadOverview(panel) {
     var snap = both[0], ws = both[1];
     if (snap.error && !snap.cwd) return fail(panel, snap.error);
     var delivery = snap.delivery || ws.delivery;
-    var html = '<h3>总览</h3>';
+    var html = '<h3>工作区</h3>';
+    var hasTurn = snap.turn && (snap.turn.id || snap.turn.objective);
+    if (!hasTurn) {
+      html += '<div class="start">' +
+        '<button data-open="diff"><b>查看有哪些改动</b><span>文件列表与代码对比</span></button>' +
+        '<button data-open="timeline"><b>追踪任务执行</b><span>步骤、工具与耗时</span></button>' +
+        '<button data-open="evidence"><b>核验交付结果</b><span>声明、事实与待确认项</span></button></div>';
+    }
+    html += '<details class="facts"' + (hasTurn ? ' open' : '') + '><summary>会话详情</summary>';
     html += kv([
       ['目录', snap.cwd],
       ['循环', snap.mode],
-      ['模型', (snap.models || []).join(', ')],
+      ['模型', (snap.models || []).join(', ') || '未设置'],
       ['轮次', snap.turn ? snap.turn.id : ''],
       ['目标', snap.turn ? snap.turn.objective : ''],
       ['证据', snap.evidence ? snap.evidence.status : ''],
@@ -682,9 +782,10 @@ function loadOverview(panel) {
       ['脏文件', String(ws.dirty_count == null ? 0 : ws.dirty_count) + (ws.baseline_count ? '（既有 ' + ws.baseline_count + '）' : '')],
       ['交付 commit', delivery ? (delivery.commit || '未提交') : '未交付']
     ]);
-    html += '<h4>内核状态</h4>' + kv(Object.keys(snap.status || {}).map(function (k) {
+    html += '</details><details class="facts"><summary>内核状态</summary>' + kv(Object.keys(snap.status || {}).map(function (k) {
       return [k, String(snap.status[k])];
     }));
+    html += '</details>';
     if (snap.debt && snap.debt.length) {
       html += '<h4>债务清单 · ' + snap.debt.length + '</h4>';
       html += table(['义务', '原因', '尝试', '下一步'], snap.debt.map(function (d) {
@@ -696,7 +797,12 @@ function loadOverview(panel) {
       html += '<div>审批：' + esc((snap.approvals || []).join(', ') || '无') + '</div>';
       html += '<div>提问：' + esc((snap.prompts || []).join(', ') || '无') + '</div>';
     }
-    paint(panel, html);
+    if (paint(panel, html)) {
+      var links = panel.querySelectorAll('[data-open]');
+      for (var i = 0; i < links.length; i += 1) {
+        links[i].onclick = function () { switchTab(this.getAttribute('data-open')); };
+      }
+    }
   }).catch(function (error) { fail(panel, error.message); });
 }
 
@@ -1054,19 +1160,7 @@ function loadApprovals(panel) {
       html += '<div class="empty">这张卡片已经应答过，不会再接受第二次选择。</div>';
     }
     if (state.prompt) html += promptCard(state.prompt, 'panelPromptValue');
-    paint(panel, html);
-    var buttons = panel.querySelectorAll('button[data-approval]');
-    for (var b = 0; b < buttons.length; b += 1) {
-      buttons[b].onclick = function () { chooseApproval(this.getAttribute('data-approval')); };
-    }
-    var panelPromptBtns = panel.querySelectorAll('button[data-prompt]');
-    for (var p = 0; p < panelPromptBtns.length; p += 1) {
-      panelPromptBtns[p].onclick = function () { submitPrompt(this.getAttribute('data-prompt')); };
-    }
-    var send = document.getElementById('panelPromptSend');
-    if (send) {
-      send.onclick = function () { act({ action: 'prompt', value: document.getElementById('panelPromptValue').value }); };
-    }
+    if (paint(panel, html)) bindCards(panel, 'panelPromptValue');
   }).catch(function (error) { fail(panel, error.message); });
 }
 
@@ -1232,19 +1326,43 @@ function short(text, limit) {
 
 // ── wiring ─────────────────────────────────────────────────────────
 renderTabs();
+document.addEventListener('click', function (event) {
+  if (!$('more').contains(event.target)) $('more').open = false;
+});
 
 $('composer').addEventListener('submit', function (event) {
   event.preventDefault();
+  if (!state || sending || state.prompt || state.turn.approval) return;
+  if ((commandRunning || state.turn.running) && !isCommand()) return;
   var input = $('input');
-  var text = input.value.trim();
-  if (!text) return;
-  act({ action: 'submit', text: text });
-  input.value = '';
-  hideAcMenu();
+  var draft = input.value;
+  if (!draft.trim()) return;
+  sending = true;
+  renderComposerHint();
+  act({ action: 'submit', text: draft.trim(), idleOnly: true }).then(function (body) {
+    sending = false;
+    if (body && body.ok && input.value === draft) {
+      input.value = '';
+      hideAcMenu();
+    }
+    renderComposerHint();
+  });
 });
 
-$('input').addEventListener('input', renderAcMenu);
+$('stop').onclick = function () {
+  if (state && state.turn.running && !state.turn.cancelling) {
+    act({ action: 'cancel', startedAt: state.turn.startedAt });
+  }
+};
+$('shortcuts').onclick = function () { $('help').classList.toggle('hidden'); };
+$('dismiss').onclick = function () { $('help').classList.add('hidden'); };
+
+$('input').addEventListener('input', function () {
+  if (state) renderComposerHint();
+  renderAcMenu();
+});
 $('input').addEventListener('keydown', function (event) {
+  if (event.isComposing || event.keyCode === 229) return;
   if (acItems.length && !$('acmenu').classList.contains('hidden')) {
     if (event.key === 'ArrowDown') { event.preventDefault(); acIndex = (acIndex + 1) % acItems.length; renderAcMenu(); return; }
     if (event.key === 'ArrowUp') { event.preventDefault(); acIndex = (acIndex - 1 + acItems.length) % acItems.length; renderAcMenu(); return; }
@@ -1258,6 +1376,7 @@ $('input').addEventListener('keydown', function (event) {
 });
 
 document.addEventListener('keydown', function (event) {
+  if (event.key === 'Escape') { $('help').classList.add('hidden'); $('more').open = false; }
   var tag = (event.target && event.target.tagName) || '';
   if (tag === 'TEXTAREA' || tag === 'INPUT') return;
   if (event.key === '?') { $('help').classList.toggle('hidden'); return; }
@@ -1272,15 +1391,16 @@ source.addEventListener('state', function (event) {
   var payload = JSON.parse(event.data);
   render(payload);
   $('conn').classList.add('on');
-  $('conn').title = '已连接';
+  $('conn').textContent = $('conn').title = '已连接';
 });
 source.onerror = function () {
   $('conn').classList.remove('on');
+  $('conn').textContent = '重连中';
   $('conn').title = '连接中断，正在重连…';
 };
 source.onopen = function () {
   $('conn').classList.add('on');
-  $('conn').title = '已连接';
+  $('conn').textContent = $('conn').title = '已连接';
 };
 
 fetch('/api/state?t=' + encodeURIComponent(token))

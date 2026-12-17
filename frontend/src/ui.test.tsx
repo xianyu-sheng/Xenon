@@ -7,7 +7,7 @@ import React from 'react';
 
 import { settledMark } from './brand.js';
 import { appendNotice, emptyApp, reduce, type TranscriptBlock } from './state.js';
-import { StatusBar, Transcript } from './ui.js';
+import { StatusBar, Timeline, Transcript } from './ui.js';
 
 function terminal(columns: number) {
   const stdout = Object.assign(new PassThrough(), { columns, rows: 30 });
@@ -34,9 +34,9 @@ test('welcome precedes early notices and stays in scrollback across commands and
     view.unmount();
   }
   const output = read();
-  assert.match(output, /\/example.*Your AI coding workspace.*dashboard-started.*result-1.*result-2.*result-3/s);
+  assert.match(output, /\/example.*输入任务开始工作.*dashboard-started.*result-1.*result-2.*result-3/s);
   const logo = settledMark().map(row => row.map(segment => segment.text).join('').trim())[2]!;
-  for (const text of [logo, '/example', 'Your AI coding workspace', 'dashboard-started', 'result-3']) {
+  for (const text of [logo, '/example', '输入任务开始工作', 'dashboard-started', 'result-3']) {
     assert.equal(output.split(text).length, 2, output);
   }
 });
@@ -54,5 +54,21 @@ test('footer keeps permission visible and does not repeat the live phase', () =>
     assert.match(output, /read_only.*6.9%.*4m/s);
     assert.doesNotMatch(output, /executing|step 7/);
     if (columns === 160) assert.match(output, /read_only.*6.9%.*4m/);
+  }
+});
+
+test('long live timelines stay compact and expansion still shows the full history', () => {
+  const entries = Array.from({ length: 20 }, (_, id) => ({
+    id, kind: 'tool' as const, tone: 'normal' as const, text: 'tool-' + id, detail: 'details-' + id,
+  }));
+  for (const expanded of [false, true]) {
+    const { stdout, read } = terminal(90);
+    const view = render(<Timeline entries={entries} expanded={expanded} />, { stdout, patchConsole: false });
+    view.unmount();
+    if (expanded) assert.match(read(), /details-0.*details-19/s);
+    else {
+      assert.match(read(), /12 条记录.*Ctrl\+O.*tool-19/s);
+      assert.doesNotMatch(read(), /tool-0/);
+    }
   }
 });

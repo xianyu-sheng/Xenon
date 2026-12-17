@@ -599,7 +599,7 @@ test('the welcome card disappears once a real turn starts', async () => {
   const { context, element } = buildPage();
   await settle();
   // Notice-only transcript still shows the card.
-  assert.match(element('transcript').innerHTML, /Your AI coding workspace/);
+  assert.match(element('transcript').innerHTML, /今天想完成什么？/);
   context.render({
     ...SNAPSHOT,
     state: {
@@ -607,7 +607,7 @@ test('the welcome card disappears once a real turn starts', async () => {
       transcript: [{ kind: 'report', title: '会话报告', lines: ['done'] }],
     },
   });
-  assert.doesNotMatch(element('transcript').innerHTML, /Your AI coding workspace/);
+  assert.doesNotMatch(element('transcript').innerHTML, /今天想完成什么？/);
 });
 
 test('the meta bar shows the live context, cost and compact facts', async () => {
@@ -641,4 +641,85 @@ test('the meta bar shows the live context, cost and compact facts', async () => 
   assert.match(meta, /省 50%/);
   assert.match(meta, /12 条消息/);
   assert.match(meta, /⚠ \/compact/);
+});
+
+test('a slow bootstrap cannot replace a newer secret prompt or reuse the composer', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  element('input').value = 'unfinished draft';
+  context.render({ ...SNAPSHOT, rev: 5, state: {
+    ...SNAPSHOT.state,
+    prompt: { id: 'secret-1', message: 'Key', secret: true, default: 'never-render' },
+  } });
+  context.render(SNAPSHOT);
+  assert.equal(element('composer').classList.contains('hidden'), true);
+  assert.match(element('cards').innerHTML, /type="password"/);
+  assert.doesNotMatch(element('cards').innerHTML, /never-render/);
+  const actions: unknown[] = [];
+  context.act = async (payload: unknown) => { actions.push(JSON.stringify(payload)); };
+  element('promptValue').value = 'test';
+  element('promptValueSend').onclick!();
+  assert.deepEqual(actions, ['{"action":"prompt","requestId":"secret-1","value":"test"}']);
+  context.render({ ...SNAPSHOT, rev: 6 });
+  assert.equal(element('input').value, 'unfinished draft');
+  assert.equal(element('composer').classList.contains('hidden'), false);
+});
+
+test('composer preserves a failed or edited draft and sends only one request at a time', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  context.render({ ...SNAPSHOT, state: { ...SNAPSHOT.state, turn: { running: false } } });
+  const input = element('input');
+  input.value = 'first draft';
+  let count = 0;
+  context.act = async () => { count++; return { ok: count > 1 }; };
+  element('composer').requestSubmit();
+  element('composer').requestSubmit();
+  await settle();
+  assert.equal(count, 1);
+  assert.equal(input.value, 'first draft');
+  element('composer').requestSubmit();
+  input.value = 'second draft';
+  await settle();
+  assert.equal(input.value, 'second draft');
+  element('composer').requestSubmit();
+  await settle();
+  assert.equal(input.value, '');
+});
+
+test('running turn replaces welcome and send with a targeted stop action', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  context.render({ ...SNAPSHOT, state: {
+    ...SNAPSHOT.state, turn: { running: true, startedAt: 123, entries: [] },
+  } });
+  assert.doesNotMatch(element('transcript').innerHTML, /今天想完成什么？/);
+  assert.equal(element('send').classList.contains('hidden'), true);
+  assert.equal(element('stop').classList.contains('hidden'), false);
+  let action = '';
+  context.act = async (payload: unknown) => { action = JSON.stringify(payload); };
+  element('stop').onclick!();
+  assert.equal(action, '{"action":"cancel","startedAt":123}');
+});
+
+test('idle sessions start in overview and keep every panel and the wide grid reachable', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  const turn = { running: false, approval: null };
+  context.render({ ...SNAPSHOT, rev: 3, state: {
+    ...SNAPSHOT.state, turn, transcript: [{ kind: 'notice', lines: ['http://localhost/?t=secret'] }],
+  } });
+  assert.equal(element('body').classList.contains('gridmode'), false);
+  const tabs = element('tabs').innerHTML;
+  assert.equal(tabs.match(/data-tab=/g)?.length, 9);
+  assert.match(tabs, /<summary>更多.*计划.*审批.*成本.*工作区.*会话/s);
+  assert.doesNotMatch(element('transcript').innerHTML, /\?t=secret/);
+  context.render({ ...SNAPSHOT, rev: 4, state: {
+    ...SNAPSHOT.state, turn: { ...turn, running: true, startedAt: 123 },
+  } });
+  assert.equal(element('body').classList.contains('gridmode'), true);
+  context.switchTab('cost');
+  context.render({ ...SNAPSHOT, rev: 5 });
+  assert.equal(element('body').classList.contains('gridmode'), false);
+  assert.equal(context.activeTab, 'cost');
 });

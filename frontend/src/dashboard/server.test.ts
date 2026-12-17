@@ -278,3 +278,22 @@ test('XENON_DASHBOARD=0 refuses to start, and close makes the port unreachable',
   await running.server.close();
   await assert.rejects(fetch(`${running.base}/api/state?t=${running.token}`));
 });
+
+test('browser actions cannot land on a newer terminal question or turn', async () => {
+  await withServer(async (controller, running) => {
+    const { state } = controller.snapshot;
+    state.prompt = {
+      v: 1, type: 'prompt.request', id: 'next', message: 'Pick', choices: [], secret: false, default: '',
+    };
+    assert.equal((await post(running, { action: 'prompt', requestId: 'old', value: 'x' })).status, 409);
+    assert.equal((await post(running, { action: 'submit', idleOnly: true, text: 'draft' })).status, 409);
+    assert.equal((await post(running, { action: 'approval', requestId: 'old', choice: 'once' })).status, 409);
+    state.turn.running = true;
+    state.turn.startedAt = 456;
+    assert.equal((await post(running, { action: 'cancel', startedAt: 123 })).status, 409);
+    assert.deepEqual(controller.calls, []);
+    assert.equal((await post(running, { action: 'prompt', requestId: 'next', value: '' })).status, 202);
+    assert.equal((await post(running, { action: 'cancel', startedAt: 456 })).status, 202);
+    assert.deepEqual(controller.calls, ['prompt:', 'cancel']);
+  });
+});

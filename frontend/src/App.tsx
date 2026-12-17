@@ -49,7 +49,7 @@ export interface CliArgs {
 export function App({ args }: { args: CliArgs }): React.ReactElement {
   const { exit } = useApp();
   const [buffer, setBuffer] = useState('');
-  const [promptValue, setPromptValue] = useState('');
+  const [answerDraft, setAnswerDraft] = useState<{ id: string; text: string } | null>(null);
   const [completionIndex, setCompletionIndex] = useState(0);
   const [fileIndex, setFileIndex] = useState(0);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -148,6 +148,13 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
   const state = snapshot.state;
   const commandRunning = snapshot.commandRunning;
   const fileResults = snapshot.fileResults;
+
+  // The dashboard can answer a prompt while the terminal still has a draft.
+  // Never carry it (especially a secret) into a different question.
+  const promptValue = answerDraft && answerDraft.id === state.prompt?.id ? answerDraft.text : '';
+  useEffect(() => {
+    if (!state.prompt) setAnswerDraft(null);
+  }, [state.prompt]);
 
   useEffect(() => {
     // Ask for the command catalog once: it powers completion and /help hints.
@@ -310,15 +317,15 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
     if (state.prompt) {
       if (key.return) {
         controller.answerPrompt(promptValue);
-        setPromptValue('');
+        setAnswerDraft(null);
         return;
       }
-      if (key.backspace || key.delete) {
-        setPromptValue((current) => current.slice(0, -1));
-        return;
-      }
-      if (!key.ctrl && !key.meta && input) {
-        setPromptValue((current) => current + input);
+      const id = state.prompt.id;
+      if (key.backspace || key.delete || (!key.ctrl && !key.meta && input)) {
+        setAnswerDraft((prior) => {
+          const text = prior?.id === id ? prior.text : '';
+          return { id, text: key.backspace || key.delete ? text.slice(0, -1) : text + input };
+        });
       }
       return;
     }
@@ -385,6 +392,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
       }
     }
     if (key.return) {
+      if ((state.turn.running || commandRunning) && !buffer.trimStart().startsWith('/')) return;
       submit(buffer);
       setBuffer('');
       setCompletionIndex(0);
@@ -463,9 +471,16 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
           )}
           <Completer matches={menuVisible} active={completionIndex} />
           <Box marginTop={1}>
-            <Text color={turn.running ? 'gray' : 'green'}>{turn.running ? '… ' : '❯ '}</Text>
+            <Text color={turn.running || commandRunning ? 'gray' : 'green'}>
+              {turn.running || commandRunning ? '… ' : '❯ '}
+            </Text>
             <Text>{buffer}</Text>
-            {!turn.running && <Text color="gray">▏</Text>}
+            <Text color="gray">▏</Text>
+            {(turn.running || commandRunning) && (
+              <Text dimColor wrap="truncate-end">
+                {buffer ? (buffer.trimStart().startsWith('/') ? '' : '  结束后按 Enter 发送') : turn.running && !turn.cancelling ? '  Ctrl+C 中断任务' : ''}
+              </Text>
+            )}
           </Box>
         </>
       )}
