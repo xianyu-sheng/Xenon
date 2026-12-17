@@ -34,6 +34,7 @@ import {
   StatusLine,
   Timeline,
   Transcript,
+  TurnTrace,
 } from './ui.js';
 
 export interface CliArgs {
@@ -147,6 +148,16 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
   );
   const state = snapshot.state;
   const commandRunning = snapshot.commandRunning;
+  const [historyIndex, setHistoryIndex] = useState(0);
+  const history = useMemo(() => state.transcript.filter(block =>
+    block.kind === 'turn' && (block.ledger || block.lines.length)
+  ).reverse(), [state.transcript]);
+  const showHistory = detailsExpanded && !state.turn.running && !state.prompt && !state.turn.approval;
+  const selected = showHistory ? history[historyIndex] : undefined;
+  useEffect(() => {
+    setHistoryIndex(0);
+    setDetailsExpanded(false);
+  }, [state.turn.running]);
   const fileResults = snapshot.fileResults;
 
   // The dashboard can answer a prompt while the terminal still has a draft.
@@ -298,7 +309,17 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
     }
 
     if (key.ctrl && input === 'o') {
+      setHistoryIndex(0);
       setDetailsExpanded((value) => !value);
+      return;
+    }
+
+    if (showHistory && key.escape) {
+      setDetailsExpanded(false);
+      return;
+    }
+    if (selected && !buffer && (key.leftArrow || key.rightArrow)) {
+      setHistoryIndex(index => Math.max(0, Math.min(history.length - 1, index + (key.leftArrow ? 1 : -1))));
       return;
     }
 
@@ -421,7 +442,6 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
       <Transcript
         ready={logoFrame === null ? state.ready : null}
         blocks={state.transcript}
-        expanded={detailsExpanded}
       />
       {logoFrame !== null && <BrandLogo rows={renderFrame(logoFrame)} />}
 
@@ -458,6 +478,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
 
       {state.error ? <Text color="red">{state.error}</Text> : null}
 
+      {selected && <TurnTrace block={selected} />}
       {!turn.approval && !state.prompt && (
         <>
           {fileVisible.length > 0 && (
@@ -484,7 +505,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
           </Box>
         </>
       )}
-      <StatusBar status={state.status} />
+      <StatusBar status={state.status} expanded={detailsExpanded} />
     </Box>
   );
 }

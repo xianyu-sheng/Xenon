@@ -44,6 +44,8 @@ export interface TranscriptBlock {
   lines: string[];
   /** Full text behind each line, for Ctrl+O expansion. */
   details?: string[];
+  /** Warnings and errors stay visible outside collapsed tool traces. */
+  alerts?: string[];
   tone: 'normal' | 'muted' | 'warn' | 'error' | 'success';
   /** Turn blocks only: the kernel's final answer, rendered as Markdown. */
   answer?: string;
@@ -246,6 +248,8 @@ export function reduce(state: AppState, frame: KernelFrame, now = Date.now()): A
         title: turn.objective,
         lines: turn.entries.map((entry) => entry.text),
         details: turn.entries.map((entry) => entry.detail),
+        alerts: turn.entries.filter((entry) => entry.tone === 'error' || entry.tone === 'warn')
+          .map((entry) => entry.text),
         tone: frame.cancelled
           ? 'muted'
           : frame.error

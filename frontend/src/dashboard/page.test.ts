@@ -723,3 +723,41 @@ test('idle sessions start in overview and keep every panel and the wide grid rea
   assert.equal(element('body').classList.contains('gridmode'), false);
   assert.equal(context.activeTab, 'cost');
 });
+
+test('a turn separates the answer and warnings from optional technical records', async () => {
+  const { context } = buildPage();
+  await settle();
+  const block = {
+    id: 71, title: '<task>', answer: '检查完成', tone: 'normal', evidence: 'partial',
+    debt: [{ kind: 'test', reason: '缺少回归测试' }], alerts: ['检查超时'],
+    metrics: { steps: 5, tool_calls: 4 }, lines: ['<log>'], ledger: '/tmp/task.jsonl',
+  };
+  const html = context.renderTurn(block);
+  assert.match(html, /部分核验.*检查完成.*检查超时.*缺少回归测试.*<details class="trace" data-record="71">.*5 步.*4 次工具调用.*&lt;log&gt;.*task.jsonl/s);
+  assert.doesNotMatch(html, /<task>|<log>/);
+  assert.match(context.renderTurn({ ...block, answer: '', tone: 'error' }), /执行出错.*data-record="71" open/s);
+  assert.match(context.renderTurn({ ...block, evidence: 'new_status' }), /new_status/);
+});
+
+test('a short turn refreshes the grid at completion and a late running snapshot cannot replace it', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  let finishOld!: (snapshot: unknown) => void;
+  const earlier = new Promise(resolve => { finishOld = resolve; });
+  const original = context.query;
+  let calls = 0;
+  context.query = (kind: string) => {
+    if (kind !== 'dashboard.snapshot') return original(kind);
+    calls++;
+    return calls === 1 ? earlier : Promise.resolve({ delivery: { commit: 'current' } });
+  };
+  const state = { ...SNAPSHOT.state, turn: { startedAt: 102, running: true } };
+  context.render({ rev: 2, state });
+  context.render({ rev: 3, state: { ...state, turn: { ...state.turn, running: false },
+    transcript: [{ id: 1, kind: 'turn', title: 'task', answer: 'done' }] } });
+  await settle();
+  assert.match(element('cell-overview').innerHTML, /current/);
+  finishOld({ delivery: { commit: 'expired' } });
+  await settle();
+  assert.doesNotMatch(element('cell-overview').innerHTML, /expired/);
+});

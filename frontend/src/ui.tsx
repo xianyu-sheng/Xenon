@@ -12,6 +12,7 @@ import { Box, Static, Text, Transform, useStdout } from 'ink';
 import React, { useEffect, useState } from 'react';
 
 import { settledMark } from './brand.js';
+import { evidenceLabels } from './presentation.js';
 import { linkPaths } from './links.js';
 import { parseMarkdown, type InlineSpan } from './markdown.js';
 import type {
@@ -301,11 +302,9 @@ export function Answer({ text, title = 'Assistant' }: { text: string; title?: st
 export function Transcript({
   ready,
   blocks,
-  expanded = false,
 }: {
   ready: ReadyState | null;
   blocks: TranscriptBlock[];
-  expanded?: boolean;
 }): React.ReactElement {
   // Ink appends by index. Hold early dashboard notices until the intro settles
   // so the welcome is always item zero, never part of the live prompt.
@@ -314,7 +313,7 @@ export function Transcript({
     <Static items={items}>
       {(item) => 'kind' in item ? (
         <Box key={item.id} flexDirection="column" marginTop={item.kind === 'turn' ? 1 : 0}>
-          {renderBlock(item, expanded)}
+          {renderBlock(item)}
         </Box>
       ) : (
         <Box key="welcome" flexDirection="column">
@@ -330,33 +329,31 @@ export function Transcript({
   );
 }
 
-/**
- * What the kernel says cannot be auto-verified.
- *
- * Mirrors ``render_verification_reminders``: the debt list when there is one,
- * otherwise the evidence status itself — a turn can be ``unverified`` with no
- * itemised obligation, and that still has to be disclosed.
- */
-function verificationItems(block: TranscriptBlock): string[] {
-  if (block.debt && block.debt.length > 0) {
-    return block.debt.map((item) =>
-      item.kind ? `${item.kind}: ${item.reason}` : item.reason,
-    );
-  }
-  // Chat answers carry no task evidence; only a kernel turn (the one that
-  // reports run metrics) can be disclosed as partial/unverified.
-  const taskTurn = block.metrics !== undefined;
-  if (taskTurn && (block.evidence === 'partial' || block.evidence === 'unverified')) {
-    return [`证据状态：${block.evidence}`];
-  }
-  return [];
+/** Static output cannot be expanded in place. Recall a turn above the input. */
+export function TurnTrace({ block }: { block: TranscriptBlock }): React.ReactElement {
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      <Text color="cyan" wrap="truncate-end">{`执行记录 · ${block.title}`}</Text>
+      {(block.details ?? block.lines).map((line, index) => (
+        <LinkLine key={index} text={`  ${line}`} />
+      ))}
+      {block.ledger && <LinkLine dimColor text={`账本 ${block.ledger}`} />}
+      <Text dimColor>← / → 切换任务 · Esc 收起</Text>
+    </Box>
+  );
 }
 
-function renderBlock(block: TranscriptBlock, expanded: boolean): React.ReactElement {
+function renderBlock(block: TranscriptBlock): React.ReactElement {
   if (block.kind === 'report' && block.report) {
     return <SessionReport report={block.report} />;
   }
-  const details = expanded && block.details ? block.details : block.lines;
+  const isTurn = block.kind === 'turn';
+  const fold = isTurn && !!block.answer;
+  const details = fold ? (block.alerts ?? []).filter(line => line !== block.answer)
+    : block.lines;
+  const evidence = block.evidence;
+  const label = evidence && Object.hasOwn(evidenceLabels, evidence) ? evidenceLabels[evidence] : evidence;
+  const facts = block.metrics ? [`${block.metrics.steps} 步`, `${block.metrics.tool_calls} 次工具调用`] : [];
   return (
     <>
       {block.title ? (
@@ -370,24 +367,27 @@ function renderBlock(block: TranscriptBlock, expanded: boolean): React.ReactElem
         // `Transform` after truncation — see `LinkLine`.
         <LinkLine
           key={index}
-          color={TONE_COLOR[block.tone]}
-          wrap={expanded ? 'wrap' : 'truncate-end'}
+          color={fold ? 'yellow' : TONE_COLOR[block.tone]}
+          wrap={fold ? 'wrap' : 'truncate-end'}
           text={block.kind === 'command' ? `  ${line}` : line}
         />
       ))}
-      {block.cancelled ? (
+      {block.cancelled && !block.answer ? (
         <Text dimColor>{'  ⏹ 本轮已中断（Ctrl+C），未交付任何结论'}</Text>
       ) : null}
-      {block.kind === 'turn' && block.metrics && !expanded && !block.cancelled ? (
-        <Text dimColor>
-          {`  💭 ${block.metrics.steps} 步 · ${block.metrics.tool_calls} 个工具${
-            block.evidence ? ` · 证据 ${block.evidence}` : ''
-          }`}
+      {block.answer ? <Answer text={block.answer} title={
+        block.cancelled ? 'Xenon · 已中断' : block.tone === 'error' ? 'Xenon · 执行出错' : 'Xenon'
+      } /> : null}
+      {isTurn && (label || facts.length > 0) && (
+        <Text>
+          {label && <Text color={evidence === 'verified' ? 'green' : evidence === 'contradicted' ? 'red' : 'yellow'}>
+            {`  ${label}`}
+          </Text>}
+          {facts.length > 0 && <Text dimColor>{`  ${facts.join(' · ')}`}</Text>}
         </Text>
-      ) : null}
-      {block.answer ? <Answer text={block.answer} /> : null}
+      )}
       {block.planned ? <Text dimColor>{'· 计划已接受，执行等待确认；本轮未写盘。'}</Text> : null}
-      {!block.cancelled && verificationItems(block).length > 0 ? (
+      {!block.cancelled && block.debt && block.debt.length > 0 ? (
         // The reason can name every dirty file in the worktree.  Without a
         // width the box stretched past the terminal and its border wrapped
         // into three broken rows; 100% keeps it inside and lets the text wrap.
@@ -399,22 +399,15 @@ function renderBlock(block: TranscriptBlock, expanded: boolean): React.ReactElem
           marginTop={1}
           width="100%"
         >
-          <Text color="yellow" bold>
-            {block.evidence === 'unverified'
-              ? '⚠️ 降级发布：部分内容无法自动核验，请人工核对'
-              : '⚠️ 待人工核验清单'}
-          </Text>
-          {verificationItems(block).map((line, index) => (
+          <Text color="yellow" bold>待人工核对</Text>
+          {block.debt.map(({ kind, reason }, index) => (
             <Text key={index} color="yellow" wrap="wrap">
-              {`- ${line}`}
+              {kind ? `- ${kind} · ${reason}` : `- ${reason}`}
             </Text>
           ))}
-          <Text dimColor wrap="wrap">
-            以上项目 Xenon 无法自动验证真伪。答案已照常输出，请自行核对后再信任相应结论。
-          </Text>
         </Box>
       ) : null}
-      {block.ledger ? (
+      {block.ledger && !isTurn ? (
         <LinkLine dimColor wrap="truncate-end" text={`账本 ${block.ledger}`} />
       ) : null}
     </>
@@ -440,12 +433,12 @@ export function SessionReport({ report }: { report: SessionReportFrame }): React
         const hit = row.cache_hit_pct === null ? 'n/a' : `${row.cache_hit_pct.toFixed(0)}%`;
         return (
           <Text key={row.model} dimColor wrap="truncate-end">
-            {`${short}  ${row.calls} 次 · ${row.tokens.toLocaleString()}t · 💾${hit} · 💰¥${row.cost_cny.toFixed(4)}`}
+            {`${short}  ${row.calls} 次 · ${row.tokens.toLocaleString()}t · 缓存 ${hit} · 💰¥${row.cost_cny.toFixed(4)}`}
           </Text>
         );
       })}
       <Text>
-        {`合计  ${totals.tokens.toLocaleString()} tokens · 💾${rate} · 💰¥${totals.cost_cny.toFixed(4)} · 💡省 ¥${totals.saved_cny.toFixed(4)} (${totals.savings_pct}%)`}
+        {`合计  ${totals.tokens.toLocaleString()} tokens · 缓存 ${rate} · 💰¥${totals.cost_cny.toFixed(4)} · 💡省 ¥${totals.saved_cny.toFixed(4)} (${totals.savings_pct}%)`}
       </Text>
     </Box>
   );
@@ -640,7 +633,7 @@ export function StatusLine({
  * count, duration and stream mode, plus cache/cost when the provider reported
  * them.  Missing facts are omitted, never invented.
  */
-export function StatusBar({ status }: { status: StatusFrame | null }): React.ReactElement {
+export function StatusBar({ status, expanded = false }: { status: StatusFrame | null; expanded?: boolean }): React.ReactElement {
   if (!status) return <Text color="gray">· 正在连接内核…</Text>;
   const model = status.models.join(', ') || '(未设置)';
   const pct =
@@ -648,34 +641,37 @@ export function StatusBar({ status }: { status: StatusFrame | null }): React.Rea
   const window = status.max_tokens ? ` ${formatWindow(status.max_tokens)}` : '';
   // StatusLine already owns the live phase, step count and stall clock.
   const cache: string[] = [];
-  if (status.cache_hit_pct !== undefined) cache.push(`💾${status.cache_hit_pct.toFixed(0)}%`);
+  if (status.cache_hit_pct !== undefined) cache.push(`缓存 ${status.cache_hit_pct.toFixed(0)}%`);
   if (status.cost_cny !== undefined) {
-    cache.push(`💰${status.cost_cny < 0.01 ? '<0.01' : status.cost_cny.toFixed(2)}`);
+    cache.push(`¥${status.cost_cny < 0.01 ? '<0.01' : status.cost_cny.toFixed(2)}`);
   }
-  if (status.savings_pct !== undefined) cache.push(`💡${status.savings_pct}%`);
-  if (status.needs_compact) cache.push('⚠ /compact');
+  if (status.savings_pct !== undefined) cache.push(`节省 ${status.savings_pct}%`);
   const stats = [
     ...cache,
-    ...(status.tool_calls ? [`🔧${status.tool_calls}`] : []),
-    ...(status.messages !== undefined ? [`${status.messages}m`] : []),
+    ...(status.tool_calls ? [`${status.tool_calls} 次工具调用`] : []),
+    ...(status.messages !== undefined ? [`${status.messages} 条消息`] : []),
     // The bar shows how long the *session* has been open, like the Python
     // toolbar; the in-turn clock lives on the live status line.
     ...(status.session_elapsed_seconds !== undefined
       ? [formatDuration(status.session_elapsed_seconds)]
       : []),
-    ...(status.streaming !== undefined ? [status.streaming ? '⚡' : '⏸'] : []),
+    ...(status.streaming !== undefined ? [status.streaming ? '流式' : '非流式'] : []),
   ].join(' · ');
   return (
     <Box flexWrap="wrap">
       <Text color="gray" wrap="truncate-end">
-        {[status.level, model, status.mode].filter(Boolean).join(' · ')}
+        {[status.needs_compact ? '⚠ /compact' : '', status.level, model, expanded && status.mode].filter(Boolean).join(' · ')}
       </Text>
       {pct !== undefined && (
         <Text color="gray" wrap="truncate-end">
           {`  ${tokenBar(pct)} ${pct.toFixed(1)}%${window}`}
         </Text>
       )}
-      {stats && <Text dimColor wrap="truncate-end">{`  ${stats}`}</Text>}
+      {expanded ? (
+        <Text dimColor>{stats ? `  ${stats}` : ''}</Text>
+      ) : (
+        <Text dimColor wrap="truncate-end">  Ctrl+O 详情</Text>
+      )}
     </Box>
   );
 }

@@ -29,13 +29,17 @@ ${DASHBOARD_CSS}
 <body>
 <header>
   <div class="brand"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M2 3h6l14 18h-6Z" fill="currentColor"/><path d="M16 3h6l-6 8-3-4ZM8 13l3 4-3 4H2Z" fill="#a2a4ff"/></svg>XENON</div>
-  <div class="meta" id="meta"></div>
+  <span id="project"></span>
+  <details id="session">
+    <summary>会话信息</summary>
+    <div class="meta" id="meta"></div>
+  </details>
   <div class="dot" id="conn" role="status" title="正在连接">正在连接</div>
   <button id="shortcuts" aria-label="快捷键" title="快捷键 (?)">?</button>
 </header>
 <main>
   <section class="left">
-    <div class="panehead"><strong>对话</strong><span id="phase" role="status"></span></div>
+    <div class="panehead"><strong>对话</strong><span id="phase" role="status"></span><span id="context"></span></div>
     <div class="banner" id="banner" role="alert"></div>
     <div class="transcript" id="transcript"></div>
     <div id="live"></div>
@@ -45,6 +49,7 @@ ${DASHBOARD_CSS}
       <textarea id="input" aria-label="任务或命令" rows="2" placeholder="输入任务，或 /命令。Enter 执行，Shift+Enter 换行"></textarea>
       <button id="send" class="primary" type="submit">发送</button>
       <button id="stop" class="hidden" type="button">停止</button>
+      <div id="runtime"></div>
     </form>
   </section>
   <section class="right">

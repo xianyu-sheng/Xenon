@@ -1,12 +1,14 @@
 /**
  * The dashboard's inline script, kept as a raw template literal.
  *
- * It is deliberately free of backticks and `${` so regex backslashes survive
- * in `String.raw`; it runs as one browser `<script>` (a single unit with no
- * imports), and `page.ts` splices it into `DASHBOARD_HTML`.
+ * Only the static evidence label dictionary is interpolated at build time.
+ * Browser data is escaped where it is rendered.
  */
 
+import { evidenceLabels } from '../presentation.js';
+
 export const DASHBOARD_SCRIPT = String.raw`'use strict';
+var evidenceLabels = ${JSON.stringify(evidenceLabels)};
 var BT = String.fromCharCode(96);
 var token = new URLSearchParams(location.search).get('t') || '';
 var state = null;
@@ -19,6 +21,7 @@ var lastDiff = null;
 var lastDiffMode = 'unified';
 var lastTurnId = '';
 var gridLoadedAt = 0;
+var gridGeneration = 0;
 var lastGridKey = '';
 var lastRev = -1;
 var sending = false;
@@ -86,10 +89,14 @@ function inline(text) {
   return text.replace(code, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 }
 
+function evidenceLabel(value) {
+  return Object.prototype.hasOwnProperty.call(evidenceLabels, value) ? evidenceLabels[value] : value;
+}
+
 function badge(status) {
   var value = String(status || '未报告');
   var cls = ['verified', 'partial', 'unverified', 'contradicted'].indexOf(value) >= 0 ? value : 'muted';
-  return '<span class="badge ' + cls + '">' + esc(value) + '</span>';
+  return '<span class="badge ' + cls + '" title="' + esc(value) + '">' + esc(evidenceLabel(value)) + '</span>';
 }
 
 function table(headers, rows) {
@@ -117,10 +124,12 @@ function render(payload) {
   // A malformed bootstrap answer must not blank the panel: keep the last
   // good state and wait for the SSE snapshot.
   if (!payload || !payload.state || payload.rev < lastRev) return;
+  var wasRunning = !!(state && state.turn && state.turn.running);
   var oldPrompt = state && state.prompt && state.prompt.id;
   var wasEditing = document.activeElement === $('input') || document.activeElement === $('promptValue');
   state = payload.state;
   commandRunning = payload.commandRunning;
+  var previousTurnId = lastTurnId;
   var turnId = String(state.turn && (state.turn.startedAt || state.turn.id) || '');
   if (turnId !== lastTurnId) { lastTurnId = turnId; lastDiff = null; answeredApproval = null; }
   // An answered approval is acknowledged until the turn it belonged to ends.
@@ -144,7 +153,10 @@ function render(payload) {
   }
   $('banner').textContent = state.error || '';
   applyLayout();
-  if (document.body.classList.contains('gridmode')) loadGrid(false);
+  if (document.body.classList.contains('gridmode')) {
+    // A short turn can finish entirely within the polling interval.
+    loadGrid(wasRunning !== !!state.turn.running || turnId !== previousTurnId);
+  }
   scheduleRefresh();
 }
 
@@ -198,8 +210,14 @@ function formatDuration(seconds) {
 function renderMeta() {
   var status = state.status || {};
   var ready = state.ready || {};
+  var path = status.cwd || ready.cwd || '';
+  $('project').textContent = path;
+  $('project').title = path;
+  var models = status.models || ready.models || [];
+  paint($('runtime'), (models.length ? '<span>' + esc(models.join(', ')) + '</span>' : '') +
+    (status.level ? '<b>' + esc(status.level) + '</b>' : ''));
   var parts = [];
-  parts.push('目录 <b>' + esc(ready.cwd || status.cwd || '') + '</b>');
+  parts.push('目录 <b>' + esc(path) + '</b>');
   if (status.mode || ready.mode) parts.push('循环 <b>' + esc(status.mode || ready.mode) + '</b>');
   if (status.level) parts.push('级别 <b>' + esc(status.level) + '</b>');
   if (status.models && status.models.length) parts.push('模型 <b>' + esc(status.models.join(', ')) + '</b>');
@@ -208,6 +226,8 @@ function renderMeta() {
   // drop: context window, cache/cost/savings, the /compact warning, message
   // count and session duration.
   var pct = status.context_used_pct != null ? status.context_used_pct * 100 : undefined;
+  paint($('context'), (status.needs_compact ? '<b>⚠ /compact</b> ' : '') +
+    (pct == null ? '' : '上下文 ' + esc(pct.toFixed(1)) + '% <meter aria-label="上下文用量" min="0" max="100" value="' + esc(pct) + '"></meter>'));
   if (pct !== undefined) {
     parts.push('上下文 <b>' + esc(pct.toFixed(1)) + '%' +
       (status.max_tokens ? ' · ' + esc(formatWindow(status.max_tokens)) : '') + '</b>');
@@ -218,12 +238,9 @@ function renderMeta() {
   if (status.savings_pct != null) led.push('省 ' + esc(status.savings_pct) + '%');
   if (status.messages != null) led.push(esc(status.messages) + ' 条消息');
   if (status.session_elapsed_seconds != null) led.push(esc(formatDuration(status.session_elapsed_seconds)));
-  if (status.streaming != null) led.push(status.streaming ? '⚡' : '⏸');
+  if (status.streaming != null) led.push(status.streaming ? '流式输出' : '非流式输出');
   if (led.length) parts.push(led.join(' · '));
   if (status.needs_compact) parts.push('<b style="color:var(--amber)">⚠ /compact</b>');
-  if (state.turn && state.turn.running) parts.push('<b style="color:var(--accent)">轮次运行中</b>');
-  if (commandRunning) parts.push('命令 <b>' + esc(commandRunning) + '</b>');
-  if (state.prompt) parts.push('<b style="color:var(--amber)">等待回答</b>');
   paint($('meta'), '<span>' + parts.join('</span><span>') + '</span>');
 }
 
@@ -276,6 +293,41 @@ function startupSummary(ready) {
   return lines.length ? '<div class="sub">' + lines.join('<br>') + '</div>' : '';
 }
 
+// The kernel owns the verdict. Keep the answer and outstanding checks in
+// view even for turns with hundreds of tool events.
+function renderTurn(block) {
+  var html = '<article class="turn"><div class="question">' + esc(block.title) + '</div>';
+  html += '<div class="speaker"><i aria-hidden="true"></i>Xenon';
+  if (block.cancelled) html += '<span class="badge muted">已中断</span>';
+  else if (block.tone === 'error') html += '<span class="badge contradicted">执行出错</span>';
+  if (block.planned) html += '<span class="badge muted">仅计划</span>';
+  if (block.evidence) html += badge(block.evidence);
+  html += '</div>';
+  if (block.answer) html += '<div class="answer">' + md(block.answer) + '</div>';
+  (block.alerts || []).forEach(function (message) {
+    if (message !== block.answer) html += '<div class="alert-line">' + esc(message) + '</div>';
+  });
+  if (block.debt && block.debt.length) {
+    html += '<div class="debt"><strong>待人工核对</strong><ul>';
+    for (var d = 0; d < block.debt.length; d += 1) {
+      var item = block.debt[d];
+      html += '<li>' + (item.kind ? '<code>' + esc(item.kind) + '</code> ' : '') + esc(item.reason) + '</li>';
+    }
+    html += '</ul></div>';
+  }
+  var lines = block.lines || [];
+  var counts = block.metrics ? block.metrics.steps + ' 步 · ' + block.metrics.tool_calls + ' 次工具调用' : '';
+  if (lines.length || block.ledger) {
+    html += '<details class="trace" data-record="' + esc(block.id) + '"' +
+      (!block.answer && lines.length ? ' open' : '') + '><summary>' +
+      (lines.length ? '执行记录' : '账本') + ' <span>' + esc(counts) + '</span></summary>';
+    if (lines.length) html += '<ol class="lines"><li>' + lines.map(esc).join('</li><li>') + '</li></ol>';
+    if (block.ledger) html += '<div class="metrics">账本 ' + esc(block.ledger) + '</div>';
+    html += '</details>';
+  } else if (counts) html += '<div class="metrics">' + esc(counts) + '</div>';
+  return html + '</article>';
+}
+
 function renderTranscript() {
   var blocks = state.transcript || [];
   var html = '';
@@ -287,11 +339,12 @@ function renderTranscript() {
     if (block.kind === 'notice' && token && (block.lines || []).some(function (line) {
       return line.indexOf('?t=' + token) >= 0;
     })) continue;
+    if (block.kind === 'turn') {
+      html += renderTurn(block);
+      continue;
+    }
     html += '<div class="block">';
     html += '<div class="head"><span class="title">' + esc(block.title || labelFor(block.kind)) + '</span>';
-    if (block.evidence) html += badge(block.evidence);
-    if (block.cancelled) html += '<span class="badge muted">已中断</span>';
-    if (block.planned) html += '<span class="badge muted">仅计划</span>';
     html += '</div><div class="body">';
     if (block.answer) html += '<div class="answer">' + md(block.answer) + '</div>';
     if (block.lines && block.lines.length && block.kind !== 'report') {
@@ -300,21 +353,18 @@ function renderTranscript() {
       html += '</ul>';
     }
     if (block.report) html += renderReport(block.report);
-    if (block.metrics) html += '<div class="metrics">步骤 ' + esc(block.metrics.steps) + ' · 工具调用 ' + esc(block.metrics.tool_calls) + '</div>';
-    if (block.debt && block.debt.length) {
-      html += '<div class="debt">⚠ 降级发布：部分内容无法自动核验，请人工核对<ul>';
-      for (var d = 0; d < block.debt.length; d += 1) {
-        html += '<li>' + esc(block.debt[d].kind || '') + ' · ' + esc(block.debt[d].reason || '') + '</li>';
-      }
-      html += '</ul></div>';
-    }
-    if (block.ledger) html += '<div class="metrics">账本 ' + esc(block.ledger) + '</div>';
     html += '</div></div>';
   }
   var box = $('transcript');
   var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+  var expanded = Array.from(box.querySelectorAll('details[data-record][open]'), function (node) {
+    return node.getAttribute('data-record');
+  });
   var changed = paint(box, html || '<div class="empty">还没有对话。在下方输入任务，或在终端里继续。</div>');
   if (changed) {
+    box.querySelectorAll('details[data-record]').forEach(function (node) {
+      if (expanded.includes(node.getAttribute('data-record'))) node.open = true;
+    });
     var fills = box.querySelectorAll('button[data-fill]');
     for (var f = 0; f < fills.length; f += 1) {
       fills[f].onclick = function () {
@@ -330,7 +380,7 @@ function renderTranscript() {
       };
     }
   }
-  if (changed && atBottom && hasConversation(blocks)) box.scrollTop = box.scrollHeight;
+  if (changed && atBottom && !expanded.length && hasConversation(blocks)) box.scrollTop = box.scrollHeight;
 }
 
 function labelFor(kind) {
@@ -354,9 +404,15 @@ function renderReport(report) {
 function renderLive() {
   var turn = state.turn || {};
   if (!turn.running) { paint($('live'), ''); return; }
-  var html = '<div class="live"><div class="obj">❯ ' + esc(turn.objective) + '</div><ol>';
+  var html = '<div class="live"><div class="obj">' + esc(turn.objective) + '</div>';
   var entries = turn.entries || [];
+  var split = Math.max(0, entries.length - 3);
+  var live = $('live');
+  var prior = live.querySelectorAll('details[open]').length;
+  if (split) html += '<details' + (prior ? ' open' : '') + '><summary>较早的 ' + split + ' 条记录</summary>';
+  html += '<ol>';
   for (var i = 0; i < entries.length; i += 1) {
+    if (split && i === split) html += '</ol></details><ol start="' + (split + 1) + '">';
     html += '<li style="color:' + toneColor(entries[i].tone) + '">' + esc(entries[i].text) + '</li>';
   }
   html += '</ol><div class="status">';
@@ -367,8 +423,7 @@ function renderLive() {
   if (turn.providerNote) html += ' · ' + esc(turn.providerNote);
   if (turn.cancelling) html += ' · 正在取消…';
   html += '</div></div>';
-  var live = $('live');
-  var follow = live.scrollTop + live.clientHeight >= live.scrollHeight - 40;
+  var follow = !prior && live.scrollTop + live.clientHeight >= live.scrollHeight - 40;
   if (paint(live, html) && follow) live.scrollTop = live.scrollHeight;
 }
 
@@ -694,22 +749,25 @@ function loadGrid(force) {
   if (!force && now - gridLoadedAt < 2500) return;
   gridLoadedAt = now;
   lastGridKey = key;
+  var generation = ++gridGeneration;
+  function update(id, html) {
+    if (generation === gridGeneration) paint($(id), html);
+  }
   query('dashboard.snapshot').then(function (snap) {
     if (snap.error && !snap.cwd) return;
-    var html = '<h4>总览</h4>' + kv([
-      ['目录', snap.cwd],
-      ['循环', snap.mode || ''],
-      ['模型', (snap.models || []).join(', ') || '未设置'],
-      ['证据', snap.evidence ? snap.evidence.status : ''],
-      ['债务', String((snap.debt || []).length)],
+    var html = '<h4>总览</h4>';
+    if (snap.turn && snap.turn.objective) html += '<div class="objective">' + esc(short(snap.turn.objective, 90)) + '</div>';
+    html += kv([
+      ['证据', snap.evidence ? evidenceLabel(snap.evidence.status) : '未报告'],
+      ['待核对', String((snap.debt || []).length)],
       ['交付', snap.delivery ? (snap.delivery.commit || '未提交') : '未交付']
     ]);
-    if (snap.turn && snap.turn.objective) html += '<div class="metrics">❯ ' + esc(short(snap.turn.objective, 90)) + '</div>';
-    paint($('cell-overview'), html);
-  }).catch(function (error) { paint($('cell-overview'), '<h4>总览</h4><div class="err">' + esc(error.message) + '</div>'); });
+
+    update('cell-overview', html);
+  }).catch(function (error) { update('cell-overview', '<h4>总览</h4><div class="err">' + esc(error.message) + '</div>'); });
   query('diff.get').then(function (data) {
-    var html = '<h4>Diff</h4>';
-    if (data.error && !(data.files || []).length) return paint($('cell-diff'), html + '<div class="err">' + esc(data.error) + '</div>');
+    var html = '<h4>文件改动</h4>';
+    if (data.error && !(data.files || []).length) return update('cell-diff', html + '<div class="err">' + esc(data.error) + '</div>');
     var files = data.files || [];
     html += '<div class="metrics">' + files.length + ' 个文件' + (data.baseline_count ? ' · 既有改动 ' + data.baseline_count : '') + '</div>';
     for (var i = 0; i < files.length && i < 6; i += 1) {
@@ -717,22 +775,35 @@ function loadGrid(force) {
     }
     var lines = String(data.diff || '').split('\n').slice(0, 10);
     html += '<pre>' + esc(lines.join('\n')) + '</pre>';
-    paint($('cell-diff'), html);
-  }).catch(function (error) { paint($('cell-diff'), '<h4>Diff</h4><div class="err">' + esc(error.message) + '</div>'); });
+    update('cell-diff', html);
+  }).catch(function (error) { update('cell-diff', '<h4>Diff</h4><div class="err">' + esc(error.message) + '</div>'); });
   query('ledger.events', { limit: 80 }).then(function (data) {
     var html = '<h4>执行过程</h4>';
-    if (data.error) return paint($('cell-timeline'), html + '<div class="err">' + esc(data.error) + '</div>');
+    if (data.error) return update('cell-timeline', html + '<div class="err">' + esc(data.error) + '</div>');
     if (data.chain) html += '<div>哈希链 ' + (data.chain.valid ? '<span class="badge verified">完整</span>' : '<span class="badge contradicted">断裂</span>') + ' · ' + esc(data.chain.events) + ' 条</div>';
-    var events = (data.events || []).slice(-6);
-    for (var i = 0; i < events.length; i += 1) html += '<div class="metrics">#' + esc(events[i].seq) + ' ' + esc(events[i].kind) + '</div>';
-    paint($('cell-timeline'), html);
-  }).catch(function (error) { paint($('cell-timeline'), '<h4>执行过程</h4><div class="err">' + esc(error.message) + '</div>'); });
+    var names = new Map([
+      ['tool_call', '调用工具'], ['receipt', '收到回执'], ['verification', '核验结果'],
+      ['step_started', '开始步骤'], ['step_closed', '结束步骤'], ['task_end', '任务结束']
+    ]);
+    (data.events || []).slice(-6).forEach(function (event) {
+      html += '<div class="event" title="' + esc(event.kind) + '"><span>#' + esc(event.seq) + '</span>' +
+        esc(names.get(event.kind) || event.kind) + '</div>';
+    });
+    update('cell-timeline', html);
+  }).catch(function (error) { update('cell-timeline', '<h4>执行过程</h4><div class="err">' + esc(error.message) + '</div>'); });
   query('evidence.chain').then(function (data) {
     var html = '<h4>证据链 ' + badge(data.status) + '</h4>';
     if (data.chain) html += '<div>L0 ' + (data.chain.valid ? '<span class="badge verified">完整</span>' : '<span class="badge contradicted">断裂</span>') + '</div>';
-    html += '<div class="metrics">事实 ' + ((data.facts || []).length) + ' · 核验 ' + ((data.verdicts || []).length) + ' · 主张 ' + ((data.claims || []).length) + ' · 交付 ' + (data.delivered ? '有' : '无') + '</div>';
-    paint($('cell-evidence'), html);
-  }).catch(function (error) { paint($('cell-evidence'), '<h4>证据链</h4><div class="err">' + esc(error.message) + '</div>'); });
+    if (data.error) html += '<div class="err">' + esc(data.error) + '</div>';
+    else {
+      html += '<div class="counts">';
+      [['事实', data.facts], ['核验', data.verdicts], ['主张', data.claims]].forEach(function (entry) {
+        html += '<span><b>' + (Array.isArray(entry[1]) ? entry[1].length : '—') + '</b>' + entry[0] + '</span>';
+      });
+      html += '</div><div class="metrics">交付记录 · ' + (data.delivered ? '有' : '无') + '</div>';
+    }
+    update('cell-evidence', html);
+  }).catch(function (error) { update('cell-evidence', '<h4>证据链</h4><div class="err">' + esc(error.message) + '</div>'); });
 }
 
 function loadPanel() {
@@ -761,15 +832,19 @@ function loadOverview(panel) {
     var snap = both[0], ws = both[1];
     if (snap.error && !snap.cwd) return fail(panel, snap.error);
     var delivery = snap.delivery || ws.delivery;
-    var html = '<h3>工作区</h3>';
     var hasTurn = snap.turn && (snap.turn.id || snap.turn.objective);
+    var html = hasTurn ? '<h3>本轮交付</h3>' : '<h3>工作区</h3>';
     if (!hasTurn) {
       html += '<div class="start">' +
         '<button data-open="diff"><b>查看有哪些改动</b><span>文件列表与代码对比</span></button>' +
         '<button data-open="timeline"><b>追踪任务执行</b><span>步骤、工具与耗时</span></button>' +
         '<button data-open="evidence"><b>核验交付结果</b><span>声明、事实与待确认项</span></button></div>';
     }
-    html += '<details class="facts"' + (hasTurn ? ' open' : '') + '><summary>会话详情</summary>';
+    if (hasTurn) {
+      html += '<div class="delivery">' + badge(snap.evidence && snap.evidence.status) +
+        '<strong>' + esc(delivery ? (delivery.commit || '未提交') : '未交付') + '</strong></div>';
+    }
+    html += '<details class="facts"><summary>会话详情</summary>';
     html += kv([
       ['目录', snap.cwd],
       ['循环', snap.mode],
@@ -787,10 +862,13 @@ function loadOverview(panel) {
     }));
     html += '</details>';
     if (snap.debt && snap.debt.length) {
-      html += '<h4>债务清单 · ' + snap.debt.length + '</h4>';
-      html += table(['义务', '原因', '尝试', '下一步'], snap.debt.map(function (d) {
-        return [esc(d.kind + (d.target ? ' ' + d.target : '')), esc(d.reason), esc(d.attempts), esc(d.next_action || '—')];
-      }));
+      html += '<h4>待人工核对 · ' + snap.debt.length + '</h4>';
+      snap.debt.forEach(function (d) {
+        html += '<div class="check"><strong>' + esc(d.reason) + '</strong>';
+        if (d.next_action) html += '<div>下一步 · ' + esc(d.next_action) + '</div>';
+        html += '<div class="metrics">' + esc([d.kind, d.target].filter(Boolean).join(' ')) +
+          (d.attempts == null ? '' : ' · 已尝试 ' + esc(d.attempts) + ' 次') + '</div></div>';
+      });
     }
     if ((snap.approvals || []).length || (snap.prompts || []).length) {
       html += '<h4>等待中的交互</h4>';
@@ -1327,6 +1405,7 @@ function short(text, limit) {
 // ── wiring ─────────────────────────────────────────────────────────
 renderTabs();
 document.addEventListener('click', function (event) {
+  if (!$('session').contains(event.target)) $('session').open = false;
   if (!$('more').contains(event.target)) $('more').open = false;
 });
 
@@ -1376,7 +1455,7 @@ $('input').addEventListener('keydown', function (event) {
 });
 
 document.addEventListener('keydown', function (event) {
-  if (event.key === 'Escape') { $('help').classList.add('hidden'); $('more').open = false; }
+  if (event.key === 'Escape') { $('help').classList.add('hidden'); $('more').open = false; $('session').open = false; }
   var tag = (event.target && event.target.tagName) || '';
   if (tag === 'TEXTAREA' || tag === 'INPUT') return;
   if (event.key === '?') { $('help').classList.toggle('hidden'); return; }

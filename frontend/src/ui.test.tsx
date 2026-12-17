@@ -7,7 +7,7 @@ import React from 'react';
 
 import { settledMark } from './brand.js';
 import { appendNotice, emptyApp, reduce, type TranscriptBlock } from './state.js';
-import { StatusBar, Timeline, Transcript } from './ui.js';
+import { StatusBar, Timeline, Transcript, TurnTrace } from './ui.js';
 
 function terminal(columns: number) {
   const stdout = Object.assign(new PassThrough(), { columns, rows: 30 });
@@ -29,7 +29,7 @@ test('welcome precedes early notices and stays in scrollback across commands and
       blocks.push({ id: 100 + blocks.length, kind, title: kind, lines: ['result-' + blocks.length], tone: 'normal' });
       view.rerender(<Transcript ready={ready} blocks={[...blocks]} />);
     }
-    view.rerender(<Transcript ready={ready} blocks={blocks} expanded />);
+    view.rerender(<Transcript ready={ready} blocks={blocks} />);
   } finally {
     view.unmount();
   }
@@ -51,9 +51,9 @@ test('footer keeps permission visible and does not repeat the live phase', () =>
     }} />, { stdout, patchConsole: false });
     view.unmount();
     const output = read().trim();
-    assert.match(output, /read_only.*6.9%.*4m/s);
+    assert.match(output, /read_only.*6.9%.*Ctrl\+O/s);
     assert.doesNotMatch(output, /executing|step 7/);
-    if (columns === 160) assert.match(output, /read_only.*6.9%.*4m/);
+    if (columns === 160) assert.match(output, /read_only.*6.9%.*Ctrl\+O/);
   }
 });
 
@@ -71,4 +71,24 @@ test('long live timelines stay compact and expansion still shows the full histor
       assert.doesNotMatch(read(), /tool-0/);
     }
   }
+});
+
+test('answers, warnings and unmet checks remain readable without repeating raw tool output', () => {
+  const { stdout, read } = terminal(100);
+  const { ready } = reduce(emptyApp(), { v: 1, type: 'ready', cwd: '/x', models: ['m'] });
+  const block: TranscriptBlock = {
+    id: 1, kind: 'turn', title: '检查登录', tone: 'normal',
+    lines: ['tool-summary', '覆盖范围有限'], details: ['tool-detail', '覆盖范围有限'],
+    alerts: ['覆盖范围有限'], answer: '局部测试通过', ledger: 'run.jsonl',
+    metrics: { steps: 5, tool_calls: 4 }, evidence: 'partial',
+    debt: [{ kind: 'test', reason: '尚未运行完整测试' }],
+  };
+  const view = render(<Transcript ready={ready} blocks={[block]} />, { stdout, patchConsole: false });
+  view.unmount();
+  assert.match(read(), /覆盖范围有限.*局部测试通过.*部分核验.*尚未运行完整测试/s);
+  assert.doesNotMatch(read(), /tool-summary|tool-detail|run\.jsonl/);
+
+  const trace = terminal(100);
+  render(<TurnTrace block={block} />, { stdout: trace.stdout, patchConsole: false }).unmount();
+  assert.match(trace.read(), /tool-detail.*run\.jsonl/s);
 });
