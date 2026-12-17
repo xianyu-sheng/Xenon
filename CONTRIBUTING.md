@@ -52,6 +52,7 @@ S1/S2/S3，这里说的是**代码往哪扩**。）
 ```bash
 python -m pytest tests -q -m "not live"
 python -m ruff check xenon tests scripts
+python -m mypy
 python scripts/check_docs_refs.py      # 文档引用不能指向已删除的文件
 python scripts/check_direction.py      # 表面预算 / 单一实现守卫
 python scripts/check_broad_except.py   # 核心里的宽 except 必须写理由（#122）
@@ -106,6 +107,7 @@ Windows 上 `tests/test_startup_performance.py::test_cached_startup_is_fast` 偶
 
    ```bash
    ruff check xenon tests evals
+   python -m mypy
    pytest -q -m "not live"
    ```
 
@@ -127,6 +129,19 @@ Windows 上 `tests/test_startup_performance.py::test_cached_startup_is_fast` 偶
    `xenon: …` 这类会话提交只会在仓库历史里留下噪声（2026-11-30 清理过 27 个）。
    跑自测请在临时目录或一次性分支里做；需要留证据的，走 `docs/evidence/` 并说明它证明了什么。
 6. 文档中声明功能所属版本时，只写**已发布**的版本号：源码中的 `__version__` 始终等于最近一次发布的版本，不代表 `main` 上刚合并的功能已经发布。未发布的功能请写「下一版本」，不要写成当前版本号——这是曾经让两位贡献者白做工的坑。
+
+### Python 类型检查
+
+用 `python -m pip install -e ".[dev]"` 安装开发依赖后，在仓库根目录运行
+`python -m mypy`。本地和 CI 的 `typecheck` job 都按 Python 3.10 检查
+`pyproject.toml` 中 `[tool.mypy]` 的 `files` 白名单。
+
+1. 扩展白名单时，先用 `python -m mypy path/to/module.py` 检查候选文件。
+2. 根据报错位置和错误码修正类型注解或收窄类型。确需忽略时，使用
+   `# type: ignore[错误码]` 并就地说明原因。mypy 会报告多余的忽略。
+3. 将文件路径加入 `files`，再运行 `python -m mypy` 验证整个白名单。
+
+如果类型检查发现运行时缺陷，请另提 PR 并附回归测试。
 
 ## 依赖升级策略 (Dependency Upgrade Policy)
 
@@ -185,6 +200,7 @@ expected vs. actual results, and sanitized logs or error messages.
 
    ```bash
    ruff check xenon tests evals
+   python -m mypy
    pytest -q -m "not live"
    ```
 
@@ -212,6 +228,21 @@ expected vs. actual results, and sanitized logs or error messages.
    versions: `__version__` always equals the latest release and does not mean
    features merged into `main` have shipped. Write "next release" for
    unreleased features instead of a concrete version number.
+
+### Python type checking
+
+Install the dev dependencies with `python -m pip install -e ".[dev]"`, then run
+`python -m mypy` from the repository root. This uses the same Python 3.10 target
+and `files` allowlist in `[tool.mypy]` in `pyproject.toml` as the CI `typecheck` job.
+
+1. To extend the allowlist, check the candidate with
+   `python -m mypy path/to/module.py`.
+2. Use each diagnostic's location and error code to fix annotations or narrow
+   types. If an ignore is necessary, use `# type: ignore[code]` and explain the
+   reason beside it. Mypy reports unused ignores.
+3. Add the path to `files`, then rerun `python -m mypy` to check the entire allowlist.
+
+If type checking uncovers a runtime bug, submit a separate PR with a regression test.
 
 ## Dependency Upgrade Policy
 
