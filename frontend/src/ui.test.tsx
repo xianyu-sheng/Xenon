@@ -7,7 +7,7 @@ import React from 'react';
 
 import { settledMark } from './brand.js';
 import { appendNotice, emptyApp, reduce, type TranscriptBlock } from './state.js';
-import { ApprovalPanel, StatusBar, Timeline, Transcript, TurnTrace } from './ui.js';
+import { ApprovalPanel, PromptPanel, StatusBar, Timeline, Transcript, TurnTrace } from './ui.js';
 
 function terminal(columns: number) {
   const stdout = Object.assign(new PassThrough(), { columns, rows: 30 });
@@ -121,5 +121,23 @@ test('live activity groups only adjacent exact repeats and keeps the last warnin
     assert.match(read(), /attention/);
     if (expanded) assert.match(read(), /command A.*command A.*command B/s);
     else assert.match(read(), /×2 command….*command…/s);
+  }
+});
+
+test('prompt selection follows a bounded window and secret prompts hide all choices', () => {
+  const items = Array.from({ length: 30 }, (_, i) => ({
+    value: String(i), label: 'model-' + i, detail: 'provider', current: i === 27,
+  }));
+  for (const secret of [false, true]) {
+    const { stdout, read } = terminal(72);
+    render(<PromptPanel active={27} value="draft-key" request={{
+      v: 1, type: 'prompt.request', id: 'question', message: 'test',
+      default: 'private-default', secret, choices: [], items,
+    }} />, { stdout, patchConsole: false }).unmount();
+    if (secret) assert.doesNotMatch(read(), /draft-key|model-|private-default/);
+    else {
+      assert.match(read(), /❯ 27. model-27.*当前.*provider/s);
+      assert.doesNotMatch(read(), /model-0/);
+    }
   }
 });

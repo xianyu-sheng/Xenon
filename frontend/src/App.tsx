@@ -50,7 +50,7 @@ export interface CliArgs {
 export function App({ args }: { args: CliArgs }): React.ReactElement {
   const { exit } = useApp();
   const [buffer, setBuffer] = useState('');
-  const [answerDraft, setAnswerDraft] = useState<{ id: string; text: string } | null>(null);
+  const [answerDraft, setAnswerDraft] = useState<{ id: string; text: string; index?: number } | null>(null);
   const [completionIndex, setCompletionIndex] = useState(0);
   const [fileIndex, setFileIndex] = useState(0);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -162,7 +162,9 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
 
   // The dashboard can answer a prompt while the terminal still has a draft.
   // Never carry it (especially a secret) into a different question.
-  const promptValue = answerDraft && answerDraft.id === state.prompt?.id ? answerDraft.text : '';
+  const draft = answerDraft?.id === state.prompt?.id ? answerDraft : null;
+  const promptValue = draft?.text ?? '';
+  const promptIndex = draft?.index ?? -1;
   useEffect(() => {
     if (!state.prompt) setAnswerDraft(null);
   }, [state.prompt]);
@@ -336,8 +338,23 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
     }
 
     if (state.prompt) {
+      const items = state.prompt.secret ? undefined : state.prompt.items;
+      if (items?.length && (key.upArrow || key.downArrow)) {
+        const id = state.prompt.id;
+        setAnswerDraft(prior => {
+          const index = prior?.id === id ? prior.index ?? -1 : -1;
+          const next = index < 0 ? (key.upArrow ? items.length - 1 : 0)
+            : (index + (key.upArrow ? -1 : 1) + items.length) % items.length;
+          return { id, text: prior?.id === id ? prior.text : '', index: next };
+        });
+        return;
+      }
+      if (key.escape && promptIndex >= 0) {
+        setAnswerDraft({ id: state.prompt.id, text: promptValue });
+        return;
+      }
       if (key.return) {
-        controller.answerPrompt(promptValue);
+        controller.answerPrompt(items?.[promptIndex]?.value ?? promptValue);
         setAnswerDraft(null);
         return;
       }
@@ -473,7 +490,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
           invite a second, meaningless choice. */}
       {turn.approval && !turn.cancelling && <ApprovalPanel request={turn.approval} expanded={detailsExpanded} />}
       {state.prompt && (
-        <PromptPanel request={state.prompt} value={promptValue} />
+        <PromptPanel request={state.prompt} value={promptValue} active={promptIndex} />
       )}
 
       {state.error ? <Text color="red">{state.error}</Text> : null}

@@ -104,12 +104,20 @@ export interface ApprovalRequestFrame extends Envelope {
 }
 
 /** A question a command handler asked; the front-end owns the answer. */
+export interface PromptItem {
+  value: string;
+  label: string;
+  detail?: string;
+  current?: boolean;
+}
+
 export interface PromptRequestFrame extends Envelope {
   type: 'prompt.request';
   id: string;
   message: string;
   default: string;
   choices: string[];
+  items?: PromptItem[];
   secret: boolean;
 }
 
@@ -189,6 +197,8 @@ export interface CommandResultFrame extends Envelope {
    *  nothing of its own (it may have updated state the status bar reflects). */
   output?: string;
   error?: string;
+  error_kind?: string;
+  retryable?: boolean;
   /** The command asked to end the session (``/exit``).  Ending is the
    *  front-end's decision — the kernel does not terminate itself. */
   exit?: boolean;

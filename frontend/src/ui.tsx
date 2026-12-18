@@ -385,6 +385,7 @@ function renderBlock(block: TranscriptBlock): React.ReactElement {
       {block.answer ? <Answer text={block.answer} title={
         block.cancelled ? 'Xenon · 已中断' : block.tone === 'error' ? 'Xenon · 执行出错' : 'Xenon'
       } /> : null}
+      {block.recovery && <Text color="yellow">{block.recovery}</Text>}
       {isTurn && (label || facts.length > 0) && (
         <Text>
           {label && <Text color={evidence === 'verified' ? 'green' : evidence === 'contradicted' ? 'red' : 'yellow'}>
@@ -504,22 +505,40 @@ export function EvidenceFooter({ end }: { end: TurnEndFrame }): React.ReactEleme
 }
 
 export function PromptPanel({
-  request,
-  value,
+  request, value, active = -1,
 }: {
   request: PromptRequestFrame;
   value: string;
+  active?: number;
 }): React.ReactElement {
-  const shown = request.secret ? '•'.repeat(value.length) : value;
+  const { stdout } = useStdout();
+  const items = request.secret ? [] : request.items ?? [];
+  const selected = items[active];
+  const size = Math.max(2, Math.min(7, Math.floor(((stdout.rows || 24) - 10) / 2)));
+  const focus = selected ? active : items.findIndex(item => item.value === value || (!value && item.current));
+  const start = Math.max(0, Math.min(focus - Math.floor(size / 2), items.length - size));
+  const shown = request.secret ? '•'.repeat(value.length) : selected?.value ?? value;
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="cyan" paddingX={1}>
       <Text bold>{request.message}</Text>
-      {request.choices.length > 0 && (
-        <Text color="gray">{request.choices.join(request.choices.length <= 6 ? '\n' : '  ')}</Text>
+      {items.length > size && <Text dimColor>{start + 1}–{start + size} / {items.length}</Text>}
+      {items.slice(start, start + size).map(item => (
+        <Text key={item.value}>
+          <Text bold={item === selected} color={item === selected ? 'cyan' : undefined}>
+            {item === selected ? '❯ ' : '  '}{item.value}. {item.label}
+          </Text>
+          {item.current && <Text color="green">  当前</Text>}
+          {item.detail && item.detail !== item.label && <Text dimColor>  {item.detail}</Text>}
+        </Text>
+      ))}
+      {!items.length && !request.secret && request.choices.length > 0 && (
+        <Text dimColor>{request.choices.join('  ')}</Text>
       )}
-      <Text>{`${shown}█`}</Text>
-      <Text color="gray">
+      <Text color="cyan">{`› ${shown}█`}</Text>
+      <Text dimColor>
+        {request.secret ? '输入已隐藏 · ' : items.length ? '↑↓ 选择或输入编号 · ' : ''}
         {!request.secret && request.default ? `默认 ${request.default} · ` : ''}Enter 确认
+        {selected ? ' · Esc 撤销选择' : ''}
       </Text>
     </Box>
   );

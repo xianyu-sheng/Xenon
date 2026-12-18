@@ -859,3 +859,15 @@ test('live activity retains full escaped details behind a compact count', async 
   assert.match(html, /×2.*summary.*完整记录 · 2.*&lt;command&gt;.*&lt;command&gt;/s);
   assert.doesNotMatch(html, /<command>/);
 });
+
+test('structured picker keeps original values, current state and escaped output', () => {
+  const { context } = buildPage();
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    value: String(i), label: 'm<' + i + '>', detail: 'provider', current: i === 5,
+  }));
+  const html = context.promptCard({ id: 'pick', message: '选择模型', items }, 'promptValue');
+  assert.match(html, /promptValueFilter.*data-prompt="5".*m&lt;5&gt;.*当前.*data-prompt="11"/s);
+  const secret = context.promptCard({ id: 'pick', secret: true, default: 'hidden-key', items }, 'promptValue');
+  assert.doesNotMatch(secret, /hidden-key|provider|data-prompt/);
+  assert.match(context.renderTurn({ title: 'x', recovery: '<hint>' }), /&lt;hint&gt;/);
+});

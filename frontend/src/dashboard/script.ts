@@ -7,6 +7,7 @@
 
 import { DIFF_VIEWS } from './diff.js';
 import { approvalCopy, evidenceLabels } from '../presentation.js';
+import { PROMPT_VIEWS } from './prompts.js';
 import { REPORT_VIEWS } from './report.js';
 
 export const DASHBOARD_SCRIPT = String.raw`'use strict';
@@ -326,6 +327,10 @@ function startupSummary(ready, setup) {
 
 // The kernel owns the verdict. Keep the answer and outstanding checks in
 // view even for turns with hundreds of tool events.
+function recovery(block) {
+  return block.recovery ? '<div class="recovery">' + esc(block.recovery) + '</div>' : '';
+}
+
 function renderTurn(block) {
   var html = '<article class="turn"><div class="question">' + esc(block.title) + '</div>';
   html += '<div class="speaker"><i aria-hidden="true"></i>Xenon';
@@ -335,6 +340,7 @@ function renderTurn(block) {
   if (block.evidence) html += badge(block.evidence);
   html += '</div>';
   if (block.answer) html += '<div class="answer">' + md(block.answer) + '</div>';
+  html += recovery(block);
   (block.alerts || []).forEach(function (message) {
     if (message !== block.answer) html += '<div class="alert-line">' + esc(message) + '</div>';
   });
@@ -383,6 +389,7 @@ function renderTranscript() {
       for (var j = 0; j < block.lines.length; j += 1) html += '<li>' + esc(block.lines[j]) + '</li>';
       html += '</ul>';
     }
+    html += recovery(block);
     if (block.report) html += renderReport(block.report);
     html += '</div></div>';
   }
@@ -475,34 +482,7 @@ function toneColor(tone) {
   return 'var(--fg)';
 }
 
-function promptChoiceValue(label) {
-  // The kernel's picker labels rows "1. alias — detail"; answering the leading
-  // number is what the host resolves back to the value.  A plain list of
-  // choices (["y","n"], ["ok","cancel"]) is answered verbatim.
-  var text = label == null ? '' : String(label);
-  var m = /^\s*(\d+)\s*[.)]\s?/.exec(text);
-  return m ? m[1] : text;
-}
-
-/** One prompt card: the question, its pickable choices (when any) and a free
- *  answer box.  The terminal shows the same choices as a static line; here a
- *  click answers directly instead of asking the person to retype the number. */
-function promptCard(prompt, inputId) {
-  var html = '<div class="card" data-request="' + esc(prompt.id) + '"><h4>输入 · ' + esc(prompt.message) + '</h4>';
-  html += '<div class="why">默认：' + (prompt.secret ? '••••' : esc(prompt.default || '（空）')) + (prompt.secret ? ' · 敏感输入' : '') + '</div>';
-  var choices = prompt.choices || [];
-  if (choices.length) {
-    html += '<div class="btns">';
-    for (var c = 0; c < choices.length; c += 1) {
-      html += '<button data-prompt="' + esc(promptChoiceValue(choices[c])) + '">' + esc(choices[c]) + '</button>';
-    }
-    html += '</div>';
-  }
-  html += '<div class="btns"><input aria-label="回答问题" autocomplete="off" id="' + inputId + '" type="' + (prompt.secret ? 'password' : 'text') +
-    '" style="flex:1;background:#0a0f1c;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px">';
-  html += '<button id="' + inputId + 'Send" class="primary">提交</button></div></div>';
-  return html;
-}
+${PROMPT_VIEWS}
 
 // Bind to the request that produced these controls, even if the other
 // renderer answers it before the next snapshot reaches this page.
@@ -516,23 +496,7 @@ function bindCards(root, inputId) {
       }
     };
   }
-  var prompt = state.prompt;
-  if (!prompt) return;
-  function answer(value) {
-    act({ action: 'prompt', requestId: prompt.id, value: value });
-  }
-  var choices = root.querySelectorAll('button[data-prompt]');
-  for (var p = 0; p < choices.length; p += 1) {
-    choices[p].onclick = function () { answer(this.getAttribute('data-prompt')); };
-  }
-  var input = $(inputId);
-  $(inputId + 'Send').onclick = function () { answer(input.value); };
-  input.addEventListener('keydown', function (event) {
-    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
-      event.preventDefault();
-      answer(input.value);
-    }
-  });
+  if (state.prompt) bindPrompt(root, inputId, state.prompt);
 }
 
 function renderCards() {

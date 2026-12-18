@@ -546,6 +546,7 @@ class ProtocolHost:
             rich_prompt.IntPrompt.ask,
             selector_mod.ask_choice,
             setup_wizard_mod._masked_input,
+            setup_wizard_mod._setup_menu,
         )
 
         def masked_input(prompt_text: str = "") -> str:
@@ -590,19 +591,35 @@ class ProtocolHost:
             except (TypeError, ValueError):
                 return int(default or 0)
 
+        def setup_menu(
+            title: str, rows: list[tuple[str, str, str]], *, default: str = "", table=None
+        ) -> str:
+            return self._protocol_prompt(
+                title,
+                default=default,
+                items=[
+                    {"value": key, "label": label, "detail": detail}
+                    for key, label, detail in rows
+                ],
+            ).strip() or default
+
         def ask_choice(
             repl: Any, *, title: str, choices: Any, attempts: int = 2
         ) -> str | None:
             rows = list(choices)
             if not rows:
                 return None
-            labels = [
-                f"{index + 1}. {getattr(row, 'label', row)}"
-                + (f" — {row.detail}" if getattr(row, "detail", "") else "")
-                for index, row in enumerate(rows)
-            ]
             answer = self._protocol_prompt(
-                str(title), default="", choices=labels
+                str(title),
+                items=[
+                    {
+                        "value": str(i),
+                        "label": str(getattr(row, "label", row)),
+                        "detail": str(getattr(row, "detail", "") or ""),
+                        "current": bool(getattr(row, "current", False)),
+                    }
+                    for i, row in enumerate(rows, 1)
+                ],
             ).strip()
             if answer.isdigit():
                 index = int(answer) - 1
@@ -620,6 +637,7 @@ class ProtocolHost:
         rich_prompt.IntPrompt.ask = int_ask
         selector_mod.ask_choice = ask_choice
         setup_wizard_mod._masked_input = masked_input
+        setup_wizard_mod._setup_menu = setup_menu
         previous_flush = getattr(self, "_prompt_flush", None)
         self._prompt_flush = flush
         try:
@@ -632,6 +650,7 @@ class ProtocolHost:
                 rich_prompt.IntPrompt.ask,
                 selector_mod.ask_choice,
                 setup_wizard_mod._masked_input,
+                setup_wizard_mod._setup_menu,
             ) = originals
 
     def _protocol_prompt(
@@ -640,8 +659,16 @@ class ProtocolHost:
         *,
         default: str = "",
         choices: list[str] | None = None,
+        items: list[dict[str, Any]] | None = None,
         secret: bool = False,
     ) -> str:
+        # Keep legacy text rows and structured pickers in the same order.
+        if items and not secret:
+            choices = [
+                f"{item['value']}. {item['label']}"
+                + (f" — {item['detail']}" if item.get("detail") else "")
+                for item in items
+            ]
         message_id = self._next_id("p")
         event = threading.Event()
         # Anything the command printed before asking belongs on screen first.
@@ -657,6 +684,7 @@ class ProtocolHost:
             default=default,
             choices=list(choices or []),
             secret=secret,
+            **({"items": items} if items and not secret else {}),
         )
         if not event.wait(timeout=_approval_timeout()):
             with self._pending_lock:
@@ -671,10 +699,10 @@ class ProtocolHost:
     def resolve_prompt(self, message_id: str, value: str) -> bool:
         with self._pending_lock:
             event = self._prompt_waiters.get(message_id)
-            if event is None:
+            if event is None or event.is_set():
                 return False
             self._prompt_answers[message_id] = str(value)
-        event.set()
+            event.set()
         return True
 
     def cancel_turn(self) -> bool:
@@ -765,6 +793,7 @@ class ProtocolHost:
         )
         outcome = None
         failure = ""
+        issue = None
         prompt = objective
         memory_answer = ""
         try:
@@ -807,6 +836,9 @@ class ProtocolHost:
                     execution_policy=contract.to_execution_policy(),
                 )
         except Exception as exc:  # noqa: BLE001 — a frame, not a crash
+            from xenon.utils.errors import envelope
+
+            issue = envelope(exc)
             failure = f"{type(exc).__name__}: {exc}"
         finally:
             delegated = bool(getattr(outcome, "delegated", False))
@@ -869,6 +901,8 @@ class ProtocolHost:
                 answer=answer,
                 accepted=bool(answer),
                 error=error,
+                error_kind=issue.kind if issue else getattr(outcome, "error_kind", ""),
+                retryable=issue.retryable if issue else getattr(outcome, "retryable", False),
                 # A memory receipt is produced by a deterministic write, so the
                 # claim on screen is backed by the service, not by the model.
                 evidence={"status": "verified" if memory_answer else "unverified"},
@@ -1197,8 +1231,12 @@ class ProtocolHost:
             self.frame(type="command.result", id=command_id, name=name, exit=True)
             return
         except Exception as exc:  # noqa: BLE001 — a command is never fatal
+            from xenon.utils.errors import envelope
+
+            problem = envelope(exc)
             self.frame(
-                type="command.result", id=command_id, name=name, error=str(exc)[:2000]
+                type="command.result", id=command_id, name=name, error=problem.message,
+                error_kind=problem.kind, retryable=problem.retryable,
             )
             return
         self._sync_kernel_view(previous_run)

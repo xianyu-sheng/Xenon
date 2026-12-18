@@ -523,3 +523,18 @@ test('repeated warnings are counted without losing any replay entries', () => {
   assert.deepEqual(end.transcript[0]?.alerts, ['×2 late', 'other', 'late']);
   assert.deepEqual(end.transcript[0]?.details, ['late', 'late', 'other', 'late']);
 });
+
+test('turn and command recovery use the same host classification, never message keywords', () => {
+  const error = 'raw provider message';
+  const issue = { error, error_kind: 'network', retryable: true };
+  const { transcript } = feed([
+    { v: 1, type: 'turn.end', phase: 'failed', answer: '', ...issue },
+    { v: 1, type: 'command.result', name: '/model', id: 'c', ...issue },
+    { v: 1, type: 'command.result', name: '/setup', id: 'd', error: 'network', error_kind: 'permission', retryable: false },
+  ]);
+  assert.equal(transcript[0]?.answer, error);
+  assert.equal(transcript[0]?.recovery, transcript[1]?.recovery);
+  assert.match(transcript[0]?.recovery ?? '', /网络.*重试/);
+  assert.match(transcript[2]?.recovery ?? '', /permissions/);
+  assert.doesNotMatch(transcript[2]?.recovery ?? '', /网络|重试/);
+});

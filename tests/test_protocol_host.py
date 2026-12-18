@@ -1685,3 +1685,63 @@ def test_a_failing_extension_bootstrap_never_blocks_boot() -> None:
     host.repl = types.SimpleNamespace(bootstrap_extensions=boom)
 
     host._bootstrap_extensions()  # must not raise
+
+
+def test_model_picker_keeps_number_alias_and_current_separate() -> None:
+    import xenon.repl.selector as selector
+
+    host, frames = _host()
+    picked = []
+
+    def ask() -> None:
+        with host._protocol_prompts():
+            picked.append(selector.ask_choice(host.repl, title="选择模型", choices=[
+                selector.Choice("a", "A", "vendor/a", current=True),
+                selector.Choice("b", "B", "vendor/b"),
+            ]))
+
+    worker = threading.Thread(target=ask)
+    worker.start()
+    request = _wait_for(frames, "prompt.request")
+    assert request["items"][0] == {
+        "value": "1", "label": "A", "detail": "vendor/a", "current": True
+    }
+    assert host.resolve_prompt(request["id"], "2")
+    assert not host.resolve_prompt(request["id"], "1")
+    worker.join(timeout=2)
+    assert picked == ["b"]
+
+
+def test_setup_menu_preserves_zero_and_restores_rich_picker() -> None:
+    import xenon.repl.setup_wizard as wizard
+
+    host, frames = _host()
+    original = wizard._setup_menu
+
+    def ask() -> None:
+        with host._protocol_prompts():
+            wizard.interactive_setup(None)
+
+    worker = threading.Thread(target=ask)
+    worker.start()
+    request = _wait_for(frames, "prompt.request")
+    assert request["items"][-1]["value"] == request["default"] == "0"
+    assert request["items"][0]["label"] == "配置 API Key"
+    assert host.resolve_prompt(request["id"], "0")
+    worker.join(timeout=2)
+    assert wizard._setup_menu is original
+
+
+def test_direct_failure_reports_kind_and_preserves_message() -> None:
+    host, frames = _host()
+
+    def offline(*args, **kwargs):
+        raise TimeoutError("offline")
+
+    host.repl = types.SimpleNamespace(
+        _run_direct=offline, _session_events=types.SimpleNamespace(session_id="s1")
+    )
+    host._run_chat("你好", types.SimpleNamespace(to_execution_policy=lambda: None))
+    end = frames.read()[-1]
+    assert end["error_kind"] == "network" and end["retryable"]
+    assert end["error"] == "TimeoutError: offline"

@@ -67,6 +67,18 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 
 [查看交付报告](img/delivery-report.png) · [查看第 4–6 步的工具回执](img/step-timeline.png)
 
+## 模型、权限与配置
+
+[模型选择](img/picker-model.png) · [权限模式](img/picker-permissions.png) · [配置菜单](img/picker-setup.png)
+
+截图来自本机安装包与临时配置，模型名称为离线示例。超过七项的列表可按名称和说明筛选。
+点击选项会直接提交原始编号。筛选框只用于查找，底部输入框仍可手动填写。
+密钥输入框隐藏字符，不显示默认值和候选项。
+
+对话区与审批收件箱使用同一个提问组件。终端和网页共享宿主提供的 `prompt.request.items`，
+旧版客户端仍可使用 `choices`。命令或任务失败时，两端保留原错误，根据宿主的
+`error_kind` 和 `retryable` 提供处理建议，不会自动重试。
+
 ## 审批与文件变更
 
 ![示例会话的审批范围与并排补丁](img/approval-diff.png)

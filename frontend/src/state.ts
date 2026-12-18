@@ -11,6 +11,7 @@
  * turn must not clear what a command just printed.
  */
 
+import { recoveryHint } from './presentation.js';
 import type {
   ActionFrame,
   ApprovalRequestFrame,
@@ -45,6 +46,7 @@ export interface TranscriptBlock {
   details?: string[];
   /** Warnings and errors stay visible outside collapsed tool traces. */
   alerts?: string[];
+  recovery?: string;
   tone: 'normal' | 'muted' | 'warn' | 'error' | 'success';
   /** Turn blocks only: the kernel's final answer, rendered as Markdown. */
   answer?: string;
@@ -172,6 +174,7 @@ export function reduce(state: AppState, frame: KernelFrame, now = Date.now()): A
     case 'turn.start':
       return {
         ...state,
+        error: '',
         turn: {
           ...emptyTurn(),
           objective: frame.objective,
@@ -232,17 +235,21 @@ export function reduce(state: AppState, frame: KernelFrame, now = Date.now()): A
         cancelling: false,
         end: frame,
       };
+      const alerts = activityRows(turn.entries, Infinity).flatMap(({ index, count }) => {
+        const entry = turn.entries[index]!;
+        if (entry.tone !== 'error' && entry.tone !== 'warn') return [];
+        return [count > 1 ? `×${count} ${entry.text}` : entry.text];
+      });
+      if (frame.answer && frame.error && frame.answer !== frame.error && !alerts.includes(frame.error)) {
+        alerts.push(frame.error);
+      }
       const block: TranscriptBlock = {
         id: nextId++,
         kind: 'turn',
         title: turn.objective,
         lines: turn.entries.map((entry) => entry.text),
         details: turn.entries.map((entry) => entry.detail),
-        alerts: activityRows(turn.entries, Infinity).flatMap(({ index, count }) => {
-          const entry = turn.entries[index]!;
-          if (entry.tone !== 'error' && entry.tone !== 'warn') return [];
-          return [count > 1 ? `×${count} ${entry.text}` : entry.text];
-        }),
+        alerts,
         tone: frame.cancelled
           ? 'muted'
           : frame.error
@@ -250,6 +257,7 @@ export function reduce(state: AppState, frame: KernelFrame, now = Date.now()): A
             : frame.evidence?.status === 'verified'
               ? 'success'
               : 'normal',
+        recovery: frame.error && !frame.cancelled ? recoveryHint(frame.error_kind, frame.retryable) : undefined,
         answer: frame.cancelled
           ? frame.answer || '本轮已中断'
           : frame.answer || frame.error || '',
@@ -293,6 +301,7 @@ export function reduce(state: AppState, frame: KernelFrame, now = Date.now()): A
           title: frame.name,
           lines: text.split('\n'),
           tone: frame.error ? 'error' : 'normal',
+          recovery: frame.error ? recoveryHint(frame.error_kind, frame.retryable) : undefined,
         }),
       };
     }

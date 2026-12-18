@@ -209,6 +209,19 @@ def _purge_provider_models(registry: "ModelRegistry", provider_key: str) -> int:
     return removed
 
 
+def _setup_menu(
+    title: str, rows: list[tuple[str, str, str]], *, default: str = "", table=None
+) -> str:
+    """Native Rich picker. The protocol adapter renders the same rows inline."""
+    keys = [row[0] for row in rows]
+    if table is not None:
+        console.print(table)
+        return str(IntPrompt.ask(title, choices=keys))
+    for key, label, detail in rows:
+        console.print(f"  [cyan]{key}[/cyan]. {label} [dim]{detail}[/dim]")
+    return Prompt.ask(title, choices=keys, default=default)
+
+
 def interactive_setup(registry: ModelRegistry, model_pool=None) -> None:
     """
     交互式配置引导。
@@ -218,17 +231,18 @@ def interactive_setup(registry: ModelRegistry, model_pool=None) -> None:
     console.print("\n[bold cyan]═══ Xenon 配置向导 ═══[/bold cyan]\n")
 
     while True:
-        console.print("[bold]请选择操作:[/bold]")
-        console.print("  [cyan]1[/cyan]. 配置 API Key")
-        console.print("  [cyan]2[/cyan]. 查看已配置的厂商")
-        console.print("  [cyan]3[/cyan]. 选择/切换模型")
-        console.print("  [cyan]4[/cyan]. 查看当前循环 [dim](单一循环，无需切换)[/dim]")
-        console.print("  [cyan]5[/cyan]. 删除 API Key")
-        console.print("  [cyan]6[/cyan]. 注册自定义模型商 [dim](v0.4.0)[/dim]")
-        console.print("  [cyan]0[/cyan]. 退出配置\n")
-
-        choice = Prompt.ask(
-            "请输入数字", choices=["0", "1", "2", "3", "4", "5", "6"], default="0"
+        choice = _setup_menu(
+            "请选择配置操作",
+            [
+                ("1", "配置 API Key", ""),
+                ("2", "查看已配置的厂商", ""),
+                ("3", "选择/切换模型", ""),
+                ("4", "查看当前循环", "单一循环，无需切换"),
+                ("5", "删除 API Key", ""),
+                ("6", "注册自定义模型商", ""),
+                ("0", "退出配置", ""),
+            ],
+            default="0",
         )
 
         if choice == "0":
@@ -260,6 +274,7 @@ def _setup_api_key(model_pool=None) -> None:
     table.add_column("状态")
 
     creds = load_credentials()
+    rows = []
     for i, p in enumerate(providers, 1):
         status = (
             "[green]已配置[/green]"
@@ -268,6 +283,8 @@ def _setup_api_key(model_pool=None) -> None:
         )
         models_str = ", ".join(p.models[:3]) + ("..." if len(p.models) > 3 else "")
         table.add_row(str(i), p.name, models_str, status)
+        configured = "已配置" if creds.get(p.key) else "未配置"
+        rows.append((str(i), p.name, f"{configured} · {models_str}"))
     # v0.4.0: add custom provider entry
     custom_idx = len(providers) + 1
     table.add_row(
@@ -277,13 +294,12 @@ def _setup_api_key(model_pool=None) -> None:
         "[dim]手动添加[/dim]",
     )
 
-    console.print(table)
-    console.print()
-
-    idx = IntPrompt.ask(
-        "输入厂商编号",
-        choices=[str(i) for i in range(1, len(providers) + 2)],
-    )
+    rows.append((str(custom_idx), "自定义模型商", "任意 OpenAI 兼容 API"))
+    selected = _setup_menu("输入厂商编号", rows, table=table)
+    if selected not in {row[0] for row in rows}:
+        console.print("[yellow]未选择有效厂商，已返回配置菜单。[/yellow]")
+        return
+    idx = int(selected)
     if idx == custom_idx:
         _register_custom(registry=None, model_pool=model_pool)
         return
@@ -296,7 +312,7 @@ def _setup_api_key(model_pool=None) -> None:
 
     api_key = _clean_api_key(
         _masked_input(
-            f"请输入 {provider.name} 的 API Key（可粘贴，输入会显示，回车确认）"
+            f"请输入 {provider.name} 的 API Key（可粘贴，回车确认）"
         )
     )
 
@@ -570,7 +586,6 @@ def _register_custom(registry=None, model_pool=None) -> None:
         default="https://api.example.com/v1",
     )
 
-    console.print("[dim]（输入 API Key，会显示输入，回车确认）[/dim]")
     api_key = _clean_api_key(_masked_input(f"请输入 {name} 的 API Key"))
 
     if not api_key:

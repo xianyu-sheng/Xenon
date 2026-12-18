@@ -251,6 +251,19 @@ kbd { color: var(--dim); }
 .del { color: var(--red); }
 .hunk { color: var(--violet); }
 #cards:has(.approval) { max-height: 56dvh; }
+#cards:has(.picker) { max-height: 70dvh; }
+.card.picker { border-color: var(--line); background: var(--panel2); padding: 14px; }
+.picker h4 { color: var(--accent); font-size: 15px; margin-bottom: 10px; }
+.picker .options { display: grid; gap: 5px; max-height: 36dvh; overflow-y: auto; }
+.picker .options button:not([hidden]) { display: flex; align-items: baseline; gap: 10px; text-align: left; padding: 7px 10px; background: var(--panel); }
+.picker .options button:has(b) { border-color: #41635f; }
+.picker kbd { min-width: 2em; text-align: center; border-radius: 4px; color: var(--dim); background: var(--bg); }
+.picker b { margin-left: auto; flex-shrink: 0; color: var(--accent); font-size: 12px; }
+.picker small { display: block; font-size: 13px; color: var(--dim); }
+.picker input { flex: 1; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
+.picker .filter { width: 100%; margin-bottom: 8px; }
+.picker .btns { margin-top: 10px; }
+.recovery { padding: 8px 12px; margin: 10px 0; border-left: 2px solid var(--amber); color: var(--amber); background: #272219; }
 .approval pre { white-space: pre-wrap; }
 .decisions { display: grid; gap: 4px; }
 .decisions button { display: flex; flex-wrap: wrap; gap: 0 12px; text-align: left; align-items: baseline; padding: 6px 9px; }

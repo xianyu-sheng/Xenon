@@ -553,7 +553,7 @@ def _cmd_model(*, session_state: dict, registry: ModelRegistry, **kwargs: Any) -
 
     models = registry.list_models()
     if not models:
-        return "暂无已注册模型。请先执行 /set_model 注册模型。"
+        return "暂无已注册模型。输入 /setup 配置厂商，或用 /set_model 注册模型。"
 
     console = kwargs.get("console") or _Console()
     current_aliases = registry.role_priority.get("planner", [])

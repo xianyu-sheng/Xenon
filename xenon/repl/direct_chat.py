@@ -60,6 +60,8 @@ class DirectChatOutcome:
     #: The operator stopped this turn.  Not an error: the caller reports an
     #: aborted turn, and no partial answer is recorded as if it were complete.
     cancelled: bool = False
+    error_kind: str = ""
+    retryable: bool = False
 
 
 def _delegated_outcome(run: Any) -> DirectChatOutcome:
@@ -438,7 +440,14 @@ class DirectChatMixin:
             error_message,
             model_ids[0] if model_ids else None,
         )
-        return DirectChatOutcome(error=error_message)
+        if last_error is None:
+            return DirectChatOutcome(error=error_message)
+        from xenon.utils.errors import envelope
+
+        problem = envelope(last_error)
+        return DirectChatOutcome(
+            error=error_message, error_kind=problem.kind, retryable=problem.retryable
+        )
 
 
 
