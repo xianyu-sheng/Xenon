@@ -352,7 +352,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
     }
 
     if (state.turn.approval && !state.turn.cancelling) {
-      const index = Number.parseInt(input, 10);
+      const index = /^[1-5]$/.test(input) ? Number(input) : NaN;
       if (!Number.isNaN(index) && index >= 1 && index <= state.turn.approval.options.length) {
         const choice = state.turn.approval.options[index - 1];
         if (choice) answer(choice);
@@ -471,7 +471,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
 
       {/* A cancel answers the pending request; keeping the card up would
           invite a second, meaningless choice. */}
-      {turn.approval && !turn.cancelling && <ApprovalPanel request={turn.approval} />}
+      {turn.approval && !turn.cancelling && <ApprovalPanel request={turn.approval} expanded={detailsExpanded} />}
       {state.prompt && (
         <PromptPanel request={state.prompt} value={promptValue} />
       )}

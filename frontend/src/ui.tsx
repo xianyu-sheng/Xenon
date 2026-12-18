@@ -12,7 +12,7 @@ import { Box, Static, Text, Transform, useStdout } from 'ink';
 import React, { useEffect, useState } from 'react';
 
 import { settledMark } from './brand.js';
-import { evidenceLabels } from './presentation.js';
+import { approvalCopy, evidenceLabels } from './presentation.js';
 import { linkPaths } from './links.js';
 import { parseMarkdown, type InlineSpan } from './markdown.js';
 import type {
@@ -24,7 +24,6 @@ import type {
   TurnEndFrame,
 } from './protocol.js';
 import {
-  approvalLabel,
   type ReadyState,
   type TimelineEntry,
   type TranscriptBlock,
@@ -447,47 +446,36 @@ export function SessionReport({ report }: { report: SessionReportFrame }): React
 // ── panels ──────────────────────────────────────────────────────────
 
 export function ApprovalPanel({
-  request,
+  request, expanded = false,
 }: {
   request: ApprovalRequestFrame;
+  expanded?: boolean;
 }): React.ReactElement {
+  const plan = request.kind === 'plan';
+  const copy = plan ? approvalCopy.plan : approvalCopy.tool;
+  const preview = request.diff_preview?.split('\n') ?? [];
+  const options = request.options ?? [];
+  const risk = request.risk && !plan ? '风险等级 ' + request.risk : '';
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
-      <Text bold>
-        {request.kind === 'plan' ? '📋 计划待审批' : `需要授权 · ${request.risk}`}
-      </Text>
-      <Text>{`能力 ${request.capability}（${request.tool}）`}</Text>
-      {request.targets.length > 0 && (
-        <Text color="cyan" wrap="truncate-end">{`作用范围 ${request.targets.join('、')}`}</Text>
-      )}
-      <Text color="gray">{request.reason}</Text>
-      {request.advisories && request.advisories.length > 0 && (
-        <Text color="yellow">
-          {`⚠️ 附带 ${request.advisories.length} 条可疑内容提示（内核标注，非结论）`}
-        </Text>
-      )}
-      {request.diff_preview && (
-        <Box flexDirection="column" marginTop={1}>
-          {request.diff_preview.split('\n').slice(0, 30).map((line, index) => (
-            <Text key={index} color="gray" wrap="truncate-end">
-              {line}
-            </Text>
-          ))}
-        </Box>
-      )}
-      <Box marginTop={1}>
-        <Text color="gray">
-          {request.options
-            .map((choice, index) => `[${index + 1}] ${approvalLabel(choice)}`)
-            .join('   ')}
-        </Text>
+      <Text bold color="yellow">{plan ? '计划待审批' : '需要授权 · ' + request.tool}</Text>
+      <Text>{[risk, !plan && request.capability !== request.tool && request.capability,
+        request.reason !== risk && request.reason].filter(Boolean).join(' · ')}</Text>
+      {request.targets.map((target, i) => <Text key={i} color="cyan">{target}</Text>)}
+      {!!request.advisories?.length && <Text color="yellow">内核标记了 {request.advisories.length} 条可疑内容提示</Text>}
+      {(expanded ? preview : preview.slice(0, 8)).map((line, i) => (
+        <Text key={i} color={plan ? undefined : line.startsWith('+') ? 'green' : line.startsWith('-') ? 'red' : 'gray'}>{line}</Text>
+      ))}
+      {!expanded && preview.length > 8 && <Text color="yellow">另有 {preview.length - 8} 行 · Ctrl+O 展开</Text>}
+      <Box flexDirection="column" marginTop={1}>
+        {options.map((choice, index) => (
+          <Text key={choice}>
+            <Text bold>{'[' + (index + 1) + '] ' + (copy[choice]?.[0] ?? choice)}</Text>
+            <Text dimColor>{'  ' + (copy[choice]?.[1] ?? '')}</Text>
+          </Text>
+        ))}
       </Box>
-      {/* The input line is hidden while an approval is pending, so a terminal
-          user saw a card with no cursor and reported "终端没法输入" — while the
-          browser worked.  Say that the digits *are* the input. */}
-      <Text color="gray">
-        {`⌨ 按数字键 ${request.options.length ? `1-${request.options.length}` : '1-N'} 立即选择，无需回车`}
-      </Text>
+      <Text color="gray">{options.length ? '按数字键立即选择，无需回车' : '当前请求未提供可用选项'}</Text>
     </Box>
   );
 }
@@ -537,6 +525,7 @@ export function Completer({
   active: number;
 }): React.ReactElement | null {
   if (matches.length === 0) return null;
+  const width = Math.min(22, Math.max(...matches.map(item => item.name.length)));
   return (
     <Box flexDirection="column" marginLeft={2}>
       {matches.map((match, index) => (
@@ -546,7 +535,7 @@ export function Completer({
           inverse={index === active}
           wrap="truncate-end"
         >
-          {`${match.name}  ${match.summary}`}
+          {`${match.name.padEnd(width)}  ${match.summary}`}
         </Text>
       ))}
     </Box>

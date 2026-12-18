@@ -288,6 +288,9 @@ test('browser actions cannot land on a newer terminal question or turn', async (
     assert.equal((await post(running, { action: 'prompt', requestId: 'old', value: 'x' })).status, 409);
     assert.equal((await post(running, { action: 'submit', idleOnly: true, text: 'draft' })).status, 409);
     assert.equal((await post(running, { action: 'approval', requestId: 'old', choice: 'once' })).status, 409);
+    state.turn.approval = { v: 1, type: "approval.request", id: "current", tool: "plan", capability: "plan",
+      targets: [], risk: "PLAN", reason: "", diff_preview: null, options: ["once", "deny", "cancel"] };
+    assert.equal((await post(running, { action: "approval", requestId: "current", choice: "allow" })).status, 400);
     state.turn.running = true;
     state.turn.startedAt = 456;
     assert.equal((await post(running, { action: 'cancel', startedAt: 123 })).status, 409);

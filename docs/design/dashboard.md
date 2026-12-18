@@ -55,6 +55,14 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 
 [查看交付报告](img/delivery-report.png) · [查看第 4–6 步的工具回执](img/step-timeline.png)
 
+## 审批与文件变更
+
+![示例会话的审批范围与并排补丁](img/approval-diff.png)
+
+图中使用临时 Git 仓库与模拟审批请求。左侧显示待执行命令，右侧展示已暂存的
+`auth.py` 修改和未跟踪的 `notes.md`。点击补丁文件名可展开 Git 头信息。
+“已归因”只说明路径与记录有关，无法证明测试已经通过。来源未确认的改动也可能在会话期间产生。
+
 ## 1. 启动与生命周期
 
 | 入口 | 行为 |
@@ -135,7 +143,7 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 | kind | 数据来源 | 主要字段 |
 |------|----------|----------|
 | `dashboard.snapshot` | 最近一轮结果 + 宿主状态 | `cwd` `models` `mode` `turn{id,objective,running,elapsed_s}` `status` `ledger` `evidence{status,accepted}` `debt[{kind,reason,obligation_id,target,next_action,attempts,acceptable,user_accepted}]` `delivery{commit,verified_paths,unverified_paths,attributed_paths}` `approvals[]` `prompts[]` |
-| `workspace.status` | `git status/rev-parse` + 会话工作记忆 | `is_git` `branch` `head` `dirty[{status,path}]` `dirty_count` `baseline[]` `baseline_count`（会话开始前就存在的改动） `session_created` `session_modified` `delivery` `ledger` |
+| `workspace.status` | `git status/rev-parse` + 会话工作记忆 | `is_git` `branch` `head` `dirty[{status,path,origin,previous_path?}]` `dirty_count` `baseline[]` `baseline_count`（未匹配会话路径记录） `session_created` `session_modified` `delivery` `ledger` |
 | `diff.get` | `git status` + `git diff --no-ext-diff` + 未跟踪文件内容 | `files[{status,path,origin,verification}]` `diff` `baseline[]` `baseline_count` `delivery` `truncated` `ledger`（上限 200 KB / 100 文件；未跟踪文件最多内联 10 个） |
 | `ledger.events` | L0 账本 JSONL | `events[{seq,kind,ts,source,hash,payload}]` `total` `shown` `folded` `hidden_by_kind`（`group=step` 时含 `steps` 和 `loose`） `chain{valid,reason,events,last_seq,last_hash,truncated_tail}` `ledger` |
 | `evidence.chain` | 账本投影 | `facts[]` `verdicts[]` `claims[]` `delivered` `status` `projection` `chain` `ledger` |
@@ -189,13 +197,13 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 |---|------|------|------|
 | 1 | 概览 | 会话事实、最近一轮、证据角标、债务、审批/提问收件箱 | `dashboard.snapshot` + 实时帧 |
 | 2 | 主交互 | 对话块（Markdown、证据角标、降级发布提示）、输入框、`/` 斜杠补全（↑/↓ + Tab/Esc）、实时轮次 | SSE + `submit` + `commands[]` |
-| 3 | Diff | 改动文件列表（origin + verification 角标）、unified / 并排切换、baseline 污染区、截断提示、交付 commit | `diff.get` |
+| 3 | Diff | 改动文件列表（origin + verification 角标）、unified / 并排切换、按会话记录分组、截断提示、交付 commit | `diff.get` |
 | 4 | 执行过程 | 瀑布条：事件间隔、超过 30 秒的长间隔、连续同类事件、取消/中断、token 合计；与 `step_started`…`step_closed` 一一对应 | `ledger.events` + SSE |
 | 5 | 证据链 | L0 哈希链校验结果、fact → verdict → claim → delivery、单条 JSON、投影 JSON | `evidence.chain` |
 | 6 | 计划 | 步骤流（`depends_on` 依赖）、状态、当前步骤高亮、待批准/已批准/已驳回横幅、版本号 | `plan.get` |
-| 7 | 审批 | 五档按钮（本次/本轮/30 分钟/拒绝/取消）与提问输入框；与终端互斥且幂等 | SSE + `approval`/`prompt` action |
+| 7 | 审批 | 按请求显示选项（工具五项、计划三项）与提问输入框；与终端互斥且幂等 | SSE + `approval`/`prompt` action |
 | 8 | 成本 | 各模型调用数/token/命中率/费用 | `report.get` |
-| 9 | 工作区 / 会话 | 分支、脏文件（来源角标）、baseline 污染、已核验 vs 归因 vs 未核验、交付 commit；会话 fork 树 + 已保存会话 + 记忆/MCP | `workspace.status` `sessions.tree` `sessions.list` `memory.list` `mcp.status` |
+| 9 | 工作区 / 会话 | 分支、脏文件（来源角标）、来源未确认、已核验 vs 归因 vs 未核验、交付 commit；会话 fork 树 + 已保存会话 + 记忆/MCP | `workspace.status` `sessions.tree` `sessions.list` `memory.list` `mcp.status` |
 
 新会话打开总览。按 1–4 查看总览、改动、执行、证据，按 5–9 或打开「更多」
 查看计划、审批、成本、工作区、会话。数字快捷键在输入框外生效。

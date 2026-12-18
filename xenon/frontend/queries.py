@@ -468,21 +468,28 @@ class DashboardQueries:
             "attributed_paths": attributed,
         }
 
-    @staticmethod
-    def _normalized(path: str) -> str:
-        text = str(path).replace("\\", "/")
-        while text.startswith("./"):
-            text = text[2:]
-        return text
+    def _covers(self, path: str, candidates: list[str]) -> bool:
+        # A basename match cannot distinguish a.txt from src/a.txt.
+        target = self.cwd / path
+        return any(self.cwd / candidate == target for candidate in candidates)
 
-    @classmethod
-    def _covers(cls, path: str, candidates: list[str]) -> bool:
-        target = cls._normalized(path)
-        for candidate in candidates:
-            other = cls._normalized(candidate)
-            if other == target or other.endswith("/" + target):
-                return True
-        return False
+    def _dirty_files(self) -> list[dict[str, str]]:
+        # Porcelain -z preserves whitespace. Renames and copies have a second
+        # NUL-terminated field containing the original path.
+        # Porcelain paths are rooted at the repository, even if Xenon was
+        # launched in a subdirectory. Only inspect the selected workspace.
+        prefix = (self._git("rev-parse", "--show-prefix") or "").removesuffix("\n")
+        raw = self._git("status", "--porcelain=v1", "-z", "--", ".") or ""
+        entries = iter(raw.split("\0"))
+        files = []
+        for entry in entries:
+            if len(entry) < 4:
+                continue
+            item = {"status": entry[:2].strip(), "path": entry[3:].removeprefix(prefix)}
+            if "R" in entry[:2] or "C" in entry[:2]:
+                item["previous_path"] = next(entries, "").removeprefix(prefix)
+            files.append(item)
+        return files
 
     # ── the panels ─────────────────────────────────────────────────
     def snapshot(self) -> dict[str, Any]:
@@ -569,28 +576,24 @@ class DashboardQueries:
             ],
         }
 
+    def _origin(self, path: str, created: list[str], modified: list[str]) -> str:
+        if self._covers(path, created):
+            return "created"
+        if self._covers(path, modified):
+            return "modified"
+        return "baseline"
+
     def workspace(self) -> dict[str, Any]:
         """Branch, head and the files this session (or git) says changed."""
 
         is_git = self._git("rev-parse", "--is-inside-work-tree") is not None
         branch = (self._git("rev-parse", "--abbrev-ref", "HEAD") or "").strip() or None
         head = (self._git("rev-parse", "--short", "HEAD") or "").strip() or None
-        dirty: list[dict[str, str]] = []
-        porcelain = self._git("status", "--porcelain=v1", "-z") or ""
-        for entry in porcelain.split("\0"):
-            if not entry.strip():
-                continue
-            # Porcelain v1 is ``XY <path>``; the leading status column is a
-            # space for an unstaged change, so splitting on the first space
-            # misread " M tracked.txt" as a path of "M tracked.txt".
-            dirty.append({"status": entry[:2].strip(), "path": entry[2:].strip()})
+        dirty = self._dirty_files()
         created, modified = self._session_paths()
-        baseline = [
-            item
-            for item in dirty
-            if not self._covers(item["path"], created)
-            and not self._covers(item["path"], modified)
-        ]
+        for item in dirty:
+            item["origin"] = self._origin(item["path"], created, modified)
+        baseline = [item for item in dirty if item["origin"] == "baseline"]
         return {
             "cwd": str(self.cwd),
             "is_git": is_git,
@@ -618,45 +621,53 @@ class DashboardQueries:
                 "delivery": None,
                 "error": "工作区不是 git 仓库",
             }
-        porcelain = self._git("status", "--porcelain=v1", "-z") or ""
-        files: list[dict[str, str]] = []
-        for entry in porcelain.split("\0"):
-            if not entry.strip():
-                continue
-            files.append({"status": entry[:2].strip(), "path": entry[2:].strip()})
-            if len(files) >= MAX_DIFF_FILES:
-                break
-        # ``--no-ext-diff`` keeps an external diff driver out of the panel, and
-        # the path list keeps a giant worktree from producing a giant frame.
-        paths = [item["path"] for item in files]
+        dirty = self._dirty_files()
+        files = dirty[:MAX_DIFF_FILES]
+        paths = [item["path"] for item in files if item["status"] != "??"]
+        paths.extend(item["previous_path"] for item in files if item.get("previous_path"))
         patch = ""
         if paths:
-            patch = self._git("diff", "--no-color", "--no-ext-diff", "--", *paths) or ""
-            # Untracked files have no diff of their own; show their content so a
-            # "new file" row is not an empty panel.
-            untracked = [item["path"] for item in files if item["status"].startswith("??")]
-            for path in untracked[:10]:
-                target = (self.cwd / path).resolve()
-                try:
-                    target.relative_to(self.cwd.resolve())
-                    text = target.read_text(encoding="utf-8", errors="replace")
-                except (OSError, ValueError):
+            args = ["--literal-pathspecs", "diff", "--relative", "--no-color", "--no-ext-diff", "--no-textconv"]
+            # Show the net change including staged edits. An unborn branch
+            # has no HEAD; show its index and working tree in sequence.
+            if self._git("rev-parse", "--verify", "HEAD"):
+                patch = self._git(*args, "HEAD", "--", *paths) or ""
+            else:
+                patch = (self._git(*args, "--cached", "--", *paths) or "") + (
+                    self._git(*args, "--", *paths) or ""
+                )
+        untracked = [item["path"] for item in files if item["status"] == "??"]
+        truncated = len(dirty) > len(files) or len(untracked) > 10
+        for path in untracked[:10]:
+            if len(patch) >= MAX_DIFF_BYTES:
+                truncated = True
+                break
+            target = self.cwd / path
+            try:
+                target.resolve().relative_to(self.cwd.resolve())
+                if target.is_symlink() or not target.is_file():
                     continue
-                patch += f"\n--- /dev/null\n+++ b/{path}\n{text}"
-                if len(patch) > MAX_DIFF_BYTES:
-                    break
+                with target.open("rb") as stream:
+                    raw = stream.read(MAX_DIFF_BYTES + 1)
+            except (OSError, ValueError):
+                continue
+            truncated |= len(raw) > MAX_DIFF_BYTES
+            name = path.replace("\n", r"\n").replace("\r", r"\r")
+            patch += f"diff --git a/{name} b/{name}\n"
+            if b"\0" in raw:
+                patch += "Binary file\n"
+            elif raw:
+                lines = raw.decode("utf-8", errors="replace").removesuffix("\n").split("\n")
+                patch += f"--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{len(lines)} @@\n"
+                patch += "".join(f"+{line}\n" for line in lines)
         created, modified = self._session_paths()
         delivery = self._delivery() or {}
         verified = list(delivery.get("verified_paths") or [])
         attributed = list(delivery.get("attributed_paths") or [])
         baseline: list[dict[str, str]] = []
         for item in files:
-            if self._covers(item["path"], created):
-                item["origin"] = "created"
-            elif self._covers(item["path"], modified):
-                item["origin"] = "modified"
-            else:
-                item["origin"] = "baseline"
+            item["origin"] = self._origin(item["path"], created, modified)
+            if item["origin"] == "baseline":
                 baseline.append(item)
             if self._covers(item["path"], verified):
                 item["verification"] = "verified"
@@ -678,8 +689,12 @@ class DashboardQueries:
         if commit and committed:
             names = (
                 self._git(
+                    "--literal-pathspecs",
                     "show",
+                    "--relative",
+                    "--no-textconv",
                     "--name-status",
+                    "-z",
                     "--format=",
                     "--no-color",
                     "--no-ext-diff",
@@ -690,12 +705,12 @@ class DashboardQueries:
                 )
                 or ""
             )
-            for line in names.splitlines():
-                parts = line.split("\t")
-                if len(parts) < 2 or not parts[-1].strip():
+            entries = iter(names.split("\0"))
+            for code in entries:
+                path = next(entries, "")
+                if not code or not path:
                     continue
-                path = parts[-1].strip()
-                status = (parts[0].strip()[:1] or "M").upper()
+                status = code[0].upper()
                 files.append(
                     {
                         "status": status,
@@ -710,7 +725,10 @@ class DashboardQueries:
                 )
             committed_patch = (
                 self._git(
+                    "--literal-pathspecs",
                     "show",
+                    "--relative",
+                    "--no-textconv",
                     "--no-color",
                     "--no-ext-diff",
                     "--format=",
@@ -726,7 +744,7 @@ class DashboardQueries:
         return {
             "files": files,
             "diff": patch[:MAX_DIFF_BYTES],
-            "truncated": len(patch) > MAX_DIFF_BYTES,
+            "truncated": truncated or len(patch) > MAX_DIFF_BYTES,
             "baseline": baseline,
             "baseline_count": len(baseline),
             "delivery": delivery or None,

@@ -74,6 +74,7 @@ class _ApprovalRequest:
     message_id: str
     settled: threading.Event
     choice: str = ""
+    options: tuple[str, ...] = ("once", "turn", "allow", "deny", "cancel")
 
 
 class ProtocolCallback:
@@ -1609,23 +1610,26 @@ class ProtocolHost:
             risk=risk,
             diff_preview=diff_preview,
             advisories=advisories,
-            options=["once", "turn", "allow", "deny", "cancel"],
+            # Older protocol clients may still reply turn/allow for plan approval.
+            # _confirm_plan treats both as once and never grants tool access.
+            options=["once", "deny", "cancel"] if kind == "plan" else list(pending.options),
         )
-        if not pending.settled.wait(timeout=_approval_timeout()):
-            _log(f"approval {message_id} timed out; denying")
-            return "deny"
+        answered = pending.settled.wait(timeout=_approval_timeout())
         with self._pending_lock:
             self._pending.pop(message_id, None)
+        if not answered:
+            _log(f"approval {message_id} timed out; denying")
+            return "deny"
         return pending.choice or "deny"
 
     def resolve_approval(self, message_id: str, choice: str) -> bool:
         with self._pending_lock:
             pending = self._pending.get(message_id)
-        if pending is None:
-            return False
-        pending.choice = str(choice or "deny")
-        pending.settled.set()
-        return True
+            if pending is None or pending.settled.is_set():
+                return False
+            pending.choice = choice if choice in pending.options else "deny"
+            pending.settled.set()
+            return True
 
 
 _LEVELS = {

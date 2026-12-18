@@ -7,7 +7,7 @@ import React from 'react';
 
 import { settledMark } from './brand.js';
 import { appendNotice, emptyApp, reduce, type TranscriptBlock } from './state.js';
-import { StatusBar, Timeline, Transcript, TurnTrace } from './ui.js';
+import { ApprovalPanel, StatusBar, Timeline, Transcript, TurnTrace } from './ui.js';
 
 function terminal(columns: number) {
   const stdout = Object.assign(new PassThrough(), { columns, rows: 30 });
@@ -91,4 +91,17 @@ test('answers, warnings and unmet checks remain readable without repeating raw t
   const trace = terminal(100);
   render(<TurnTrace block={block} />, { stdout: trace.stdout, patchConsole: false }).unmount();
   assert.match(trace.read(), /tool-detail.*run\.jsonl/s);
+});
+
+test('terminal approvals retain long targets and label the actual requested scope', () => {
+  const { stdout, read } = terminal(56);
+  const view = render(<ApprovalPanel request={{
+    v: 1, type: 'approval.request', id: 'a', tool: 'write_file', capability: 'write',
+    targets: ['long/'.repeat(14) + 'end.txt'], risk: 'HIGH', reason: '风险等级 HIGH',
+    options: ['once', 'allow'], diff_preview: null,
+  }} />, { stdout, patchConsole: false });
+  view.unmount();
+  assert.match(read(), /end.txt/);
+  assert.match(read(), /限时允许/);
+  assert.doesNotMatch(read(), /本轮允许/);
 });

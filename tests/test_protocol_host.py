@@ -115,7 +115,13 @@ def test_finish_does_not_duplicate_the_answer() -> None:
 # ── approval: blocking, and fail-closed ─────────────────────────────
 
 
-def test_an_answered_approval_returns_the_choice() -> None:
+@pytest.mark.parametrize(
+    ("kind", "choice", "result_choice"),
+    [("plan", "once", "once"), ("tool", "allow", "allow"), ("plan", "unknown", "deny")],
+)
+def test_an_answered_approval_returns_the_choice(
+    kind: str, choice: str, result_choice: str
+) -> None:
     host, frames = _host()
     result: dict[str, str] = {}
 
@@ -125,6 +131,7 @@ def test_an_answered_approval_returns_the_choice() -> None:
             tool="bash",
             targets=["ls"],
             reason="needs approval",
+            kind=kind,
         )
 
     worker = threading.Thread(target=ask)
@@ -137,11 +144,16 @@ def test_an_answered_approval_returns_the_choice() -> None:
             break
         threading.Event().wait(0.01)
     message = pending[0]
-    assert message["options"] == ["once", "turn", "allow", "deny", "cancel"]
-    host.resolve_approval(message["id"], "allow")
+    expected = (
+        ["once", "deny", "cancel"] if kind == "plan"
+        else ["once", "turn", "allow", "deny", "cancel"]
+    )
+    assert message["options"] == expected
+    assert host.resolve_approval(message["id"], choice)
+    assert not host.resolve_approval(message["id"], "cancel")
     worker.join(timeout=2)
 
-    assert result["choice"] == "allow"
+    assert result["choice"] == result_choice
 
 
 def test_an_unanswered_approval_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,6 +165,7 @@ def test_an_unanswered_approval_fails_closed(monkeypatch: pytest.MonkeyPatch) ->
     assert host.request_approval(
         capability="shell", tool="bash", targets=["rm -rf /"], reason="x"
     ) == "deny"
+    assert not host._pending
 
 
 def test_answering_an_unknown_id_is_refused() -> None:

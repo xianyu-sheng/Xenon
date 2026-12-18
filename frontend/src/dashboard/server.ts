@@ -422,6 +422,9 @@ export class DashboardServer {
         case 'approval': {
           const choice = requireString(action.choice, 'choice');
           if (!CHOICES.has(choice)) throw new Error(`unknown choice: ${choice}`);
+          if (turn.approval && !turn.approval.options?.includes(choice as ApprovalChoice)) {
+            throw new Error("当前请求未提供该选项");
+          }
           this.controller.answerApproval(choice as ApprovalChoice);
           break;
         }

@@ -912,3 +912,35 @@ def test_host_forwards_step_group_and_fold_without_losing_verdict(tmp_path: Path
     assert raw["folded"] == 0
     assert raw["steps"][0]["events"][0]["kind"] == "step_verdict"
     assert raw["chain"] == frame["chain"]
+
+
+def test_staged_and_untracked_patch_and_same_basename(repo: Path) -> None:
+    _git(repo, "add", "tracked.txt")
+    repl = _Repl({"session_modified_files": ["other/tracked.txt"]})
+    queries = DashboardQueries(_StubHost(repo, repl=repl))
+    payload = queries.diff()
+    assert "+two" in payload["diff"]
+    assert "@@ -0,0 +1,1 @@\n+new" in payload["diff"]
+    for files in (payload["files"], queries.workspace()["dirty"]):
+        assert next(f for f in files if f["path"] == "tracked.txt")["origin"] == "baseline"
+
+
+def test_rename_preserves_both_paths_without_a_phantom_row(repo: Path) -> None:
+    _git(repo, "restore", "tracked.txt")
+    _git(repo, "mv", "tracked.txt", " new name.txt")
+    payload = DashboardQueries(_StubHost(repo)).diff()
+    assert len(payload["files"]) == 2
+    renamed = next(f for f in payload["files"] if f["status"] == "R")
+    assert renamed["path"] == " new name.txt"
+    assert renamed["previous_path"] == "tracked.txt"
+
+
+def test_nested_workspace_only_displays_its_own_changes(repo: Path) -> None:
+    nested = repo / "src"
+    nested.mkdir()
+    (nested / "tracked.txt").write_text("nested\n", encoding="utf-8")
+    _git(repo, "add", "src/tracked.txt")
+    payload = DashboardQueries(_StubHost(nested)).diff()
+    assert [item["path"] for item in payload["files"]] == ["tracked.txt"]
+    assert "+nested" in payload["diff"]
+    assert "+two" not in payload["diff"]

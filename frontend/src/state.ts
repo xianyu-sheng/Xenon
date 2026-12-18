@@ -13,7 +13,6 @@
 
 import type {
   ActionFrame,
-  ApprovalChoice,
   ApprovalRequestFrame,
   CommandInfo,
   KernelFrame,
@@ -139,15 +138,6 @@ const TONES: Record<ActionFrame['kind'], TimelineEntry['tone']> = {
   tip: 'muted',
 };
 
-const APPROVAL_LABELS: Record<ApprovalChoice, string> = {
-  once: '本次允许',
-  turn: '本轮允许（该能力本轮不再问）',
-  allow: '全部允许（仅这条命令/路径，30 分钟）',
-  deny: '拒绝',
-  cancel: '取消整个任务',
-};
-
-export const approvalLabel = (choice: ApprovalChoice): string => APPROVAL_LABELS[choice];
 
 let nextId = 1;
 

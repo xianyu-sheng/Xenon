@@ -5,7 +5,8 @@
  * Browser data is escaped where it is rendered.
  */
 
-import { evidenceLabels } from '../presentation.js';
+import { DIFF_VIEWS } from './diff.js';
+import { approvalCopy, evidenceLabels } from '../presentation.js';
 import { REPORT_VIEWS } from './report.js';
 
 export const DASHBOARD_SCRIPT = String.raw`'use strict';
@@ -518,20 +519,7 @@ function renderCards() {
   // Once a choice is sent, that request is no longer a card: a stale frame
   // must not resurrect it, and the person must see that the answer landed.
   var showing = approval && !(answeredApproval && answeredApproval.id === approval.id) ? approval : null;
-  if (showing) {
-    html += '<div class="card"><h4>需要审批 · ' + esc(showing.capability || showing.tool) + '</h4>';
-    html += '<div class="why">' + esc(showing.reason || '') + '</div>';
-    if (showing.targets && showing.targets.length) {
-      html += '<div class="targets">' + esc(showing.targets.join('\n')) + '</div>';
-    }
-    if (showing.diff_preview) html += '<pre>' + esc(showing.diff_preview) + '</pre>';
-    html += '<div class="btns">';
-    var options = showing.options || [];
-    for (var i = 0; i < options.length; i += 1) {
-      html += '<button data-approval="' + esc(options[i]) + '">' + (i + 1) + '. ' + esc(choiceLabel(options[i])) + '</button>';
-    }
-    html += '</div></div>';
-  }
+  if (showing) html += approvalCard(showing);
   if (answeredApproval) {
     html += '<div class="card note"><h4>✓ 已应答：' + esc(answeredApproval.label) + '</h4>';
     html += '<div class="why">已发送给内核，等待它继续本轮。若长时间停在这里，说明内核没有确认这次应答。</div></div>';
@@ -546,10 +534,11 @@ function renderCards() {
 /** Send an approval choice and say so immediately, before the kernel answers. */
 function chooseApproval(choice) {
   var approval = state && state.turn && state.turn.approval;
-  if (!approval) return;
+  if (!approval || !(approval.options || []).includes(choice) ||
+      (answeredApproval && answeredApproval.id === approval.id)) return;
   answeredApproval = {
     id: approval.id,
-    label: choiceLabel(choice),
+    label: choiceInfo(approval, choice)[0],
     turn: !!(state.turn && state.turn.running)
   };
   renderCards();
@@ -564,9 +553,30 @@ function chooseApproval(choice) {
   });
 }
 
-function choiceLabel(choice) {
-  var labels = { once: '本次允许', turn: '本轮允许', allow: '全部允许（30 分钟）', deny: '拒绝', cancel: '取消任务' };
-  return labels[choice] || choice;
+var approvalCopy = ${JSON.stringify(approvalCopy)};
+function choiceInfo(request, choice) {
+  var copy = request.kind === 'plan' ? approvalCopy.plan : approvalCopy.tool;
+  return Object.prototype.hasOwnProperty.call(copy, choice) ? copy[choice] : [choice, ''];
+}
+
+function approvalCard(request) {
+  var plan = request.kind === 'plan', options = request.options || [];
+  var html = '<div class="card approval" data-request="' + esc(request.id) + '"><h4>' +
+    (plan ? '计划待审批' : '需要审批 · ' + esc(request.tool || request.capability)) + '</h4>';
+  var detail = [];
+  if (!plan && request.risk) detail.push('风险等级 ' + request.risk);
+  if (!plan && request.tool && request.capability !== request.tool && request.capability) detail.push(request.capability);
+  if (request.reason && detail.indexOf(request.reason) < 0) detail.push(request.reason);
+  if (detail.length) html += '<div class="why">' + esc(detail.join(' · ')) + '</div>';
+  if (request.targets && request.targets.length) html += '<div class="targets">' + esc(request.targets.join('\n')) + '</div>';
+  if (request.advisories && request.advisories.length) html += '<strong>内核标记了 ' + request.advisories.length + ' 条可疑内容提示</strong>';
+  if (request.diff_preview) html += '<pre>' + esc(request.diff_preview) + '</pre>';
+  if (!options.length) return html + '<div>当前请求未提供可用选项</div></div>';
+  return html + '<div class="decisions">' + options.map(function (choice, i) {
+    var info = choiceInfo(request, choice);
+    return '<button data-approval="' + esc(choice) + '"><b>' + (i + 1) + '. ' + esc(info[0]) +
+      '</b><span>' + esc(info[1]) + '</span></button>';
+  }).join('') + '</div></div>';
 }
 
 // ── composer slash completion ──────────────────────────────────────
@@ -655,7 +665,7 @@ function query(kind, params) {
 // ── tabs ───────────────────────────────────────────────────────────
 var GUIDES = {
   overview: '查看当前任务、工作区与交付状态',
-  diff: '对比文件变化，区分已有改动和本轮修改',
+  diff: '对照会话记录与交付证据，查看每个文件的变化',
   timeline: '按时间查看每一步调用与执行结果',
   evidence: '核对哪些声明有证据支持，还有哪些需要人工确认',
   plan: '查看任务拆分、依赖和当前步骤',
@@ -790,7 +800,7 @@ function loadGrid(force) {
     var html = '<h4>文件改动</h4>';
     if (data.error && !(data.files || []).length) return update('cell-diff', html + '<div class="err">' + esc(data.error) + '</div>');
     var files = data.files || [];
-    html += '<div class="metrics">' + files.length + ' 个文件' + (data.baseline_count ? ' · 既有改动 ' + data.baseline_count : '') + '</div>';
+    html += '<div class="metrics">' + files.length + ' 个文件' + (data.baseline_count ? ' · 来源未确认 ' + data.baseline_count : '') + '</div>';
     for (var i = 0; i < files.length && i < 6; i += 1) {
       html += '<div>' + badge(files[i].verification) + ' ' + esc(files[i].status) + ' ' + esc(files[i].path) + '</div>';
     }
@@ -880,7 +890,7 @@ function loadOverview(panel) {
       ['目标', snap.turn ? snap.turn.objective : ''],
       ['账本', snap.ledger || '（本轮无）'],
       ['分支', ws.is_git ? ws.branch + ' @ ' + (ws.head || '') : '非 git 仓库'],
-      ['脏文件', String(ws.dirty_count == null ? 0 : ws.dirty_count) + (ws.baseline_count ? '（既有 ' + ws.baseline_count + '）' : '')],
+      ['工作区变更', String(ws.dirty_count == null ? 0 : ws.dirty_count) + (ws.baseline_count ? '（来源未确认 ' + ws.baseline_count + '）' : '')],
       ['提交记录', snap.turn && snap.turn.running ? '等待结果' : delivery && delivery.commit || '未记录']
     ]);
     html += '</details><details class="facts"><summary>内核状态</summary>' + kv(Object.keys(snap.status || {}).map(function (k) {
@@ -923,97 +933,7 @@ function loadDiff(panel) {
   }).catch(function (error) { if (generation === diffGeneration) fail(panel, error.message); });
 }
 
-function originBadge(origin) {
-  if (origin === 'created') return '<span class="badge partial">新建</span>';
-  if (origin === 'modified') return '<span class="badge partial">修改</span>';
-  if (origin === 'baseline') return '<span class="badge unverified">既有改动</span>';
-  return '';
-}
-
-function renderDiff(panel) {
-  var data = lastDiff || {};
-  if (data.error && !(data.files || []).length) return fail(panel, data.error);
-  var delivery = data.delivery || {};
-  var html = '<h3>文件 Diff</h3>';
-  html += '<div class="metrics">';
-  html += '<button data-diffmode="unified" class="' + (lastDiffMode === 'unified' ? 'active' : '') + '">unified</button>';
-  html += '<button data-diffmode="side" class="' + (lastDiffMode === 'side' ? 'active' : '') + '">并排</button>';
-  if (delivery.commit) html += ' <span class="badge muted">Git 提交 ' + esc(delivery.commit) + '</span>';
-  if (data.baseline_count) html += ' <span class="badge unverified">既有改动 ' + esc(data.baseline_count) + '（非本会话）</span>';
-  html += '</div>';
-  html += table(['状态', '路径', '来源', '核验'], (data.files || []).map(function (f) {
-    return [esc(f.status), esc(f.path), originBadge(f.origin), badge(f.verification)];
-  }));
-  html += '<div class="metrics">已核验 ' + ((delivery.verified_paths || []).length) +
-    ' · 归因 ' + ((delivery.attributed_paths || []).length) +
-    ' · 未核验 ' + ((delivery.unverified_paths || []).length) + '</div>';
-  if (data.truncated) html += '<div class="banner" style="margin:0 0 8px">diff 已截断</div>';
-  if (lastDiffMode === 'side') html += renderSideDiff(String(data.diff || ''));
-  else html += renderUnifiedDiff(String(data.diff || ''));
-  if ((data.baseline || []).length) {
-    html += '<h4>baseline 污染 · ' + data.baseline.length + '</h4>';
-    html += '<div class="empty">这些改动在会话开始前就已存在，不是本次任务的产物，交付时不会被计入核验。</div>';
-    html += table(['状态', '路径'], data.baseline.map(function (f) { return [esc(f.status), esc(f.path)]; }));
-  }
-  panel.innerHTML = html;
-  var buttons = panel.querySelectorAll('button[data-diffmode]');
-  for (var b = 0; b < buttons.length; b += 1) {
-    buttons[b].onclick = function () {
-      lastDiffMode = this.getAttribute('data-diffmode');
-      renderDiff(panel);
-    };
-  }
-}
-
-function renderUnifiedDiff(patch) {
-  var html = '<pre id="diffBody">';
-  var lines = patch.split('\n');
-  for (var i = 0; i < lines.length; i += 1) {
-    var line = lines[i];
-    var cls = line.indexOf('+++') === 0 || line.indexOf('---') === 0 ? 'hunk' :
-      line.charAt(0) === '+' ? 'add' : line.charAt(0) === '-' ? 'del' :
-      line.indexOf('@@') === 0 ? 'hunk' : '';
-    html += '<span class="' + cls + '">' + esc(line) + '</span>\n';
-  }
-  return html + '</pre>';
-}
-
-function diffSideRows(patch) {
-  // Pair each removed line with the added line that replaced it.  Git emits a
-  // run of '-' lines then a run of '+' lines, so holding the deletes until the
-  // adds arrive gives a stable side-by-side reading without a diff engine.
-  var rows = [];
-  var deletes = [];
-  var lines = patch.split('\n');
-  for (var i = 0; i < lines.length; i += 1) {
-    var line = lines[i];
-    if (line.indexOf('---') === 0 || line.indexOf('+++') === 0 || line.indexOf('@@') === 0) {
-      while (deletes.length) rows.push([deletes.shift(), '']);
-      rows.push([line, '']);
-    } else if (line.charAt(0) === '-') {
-      deletes.push(line);
-    } else if (line.charAt(0) === '+') {
-      rows.push([deletes.length ? deletes.shift() : '', line]);
-    } else {
-      while (deletes.length) rows.push([deletes.shift(), '']);
-      rows.push([line, line]);
-    }
-  }
-  while (deletes.length) rows.push([deletes.shift(), '']);
-  return rows;
-}
-
-function renderSideDiff(patch) {
-  var rows = diffSideRows(patch).map(function (pair) {
-    var left = pair[0], right = pair[1];
-    var lcls = left.indexOf('@@') === 0 ? 'hunk' : left.charAt(0) === '-' ? 'del' : '';
-    var rcls = right.indexOf('@@') === 0 ? 'hunk' : right.charAt(0) === '+' ? 'add' : '';
-    return ['<span class="' + lcls + '">' + esc(left) + '</span>', '<span class="' + rcls + '">' + esc(right) + '</span>'];
-  });
-  return '<pre class="side-by-side">' + rows.map(function (pair) {
-    return '<span class="side-row">' + pair[0] + '│' + pair[1] + '</span>\n';
-  }).join('') + '</pre>';
-}
+${DIFF_VIEWS}
 
 // 执行过程默认折叠「记账事件」（状态流转 / token 用量 / 思考）。它们对回放是
 // 骨架，对读的人是噪声：一次真实任务有上百条，其中大半只是 running→thinking。
@@ -1260,17 +1180,7 @@ function loadApprovals(panel) {
     var approval = state.turn && state.turn.approval;
     var showing = approval && !(answeredApproval && answeredApproval.id === approval.id) ? approval : null;
     if (showing) {
-      html += '<div class="card"><h4>' + esc(showing.capability || showing.tool || '审批') + '</h4>';
-      if (showing.reason) html += '<div class="why">' + esc(showing.reason) + '</div>';
-      if (showing.targets && showing.targets.length) html += '<div class="targets">' + esc(showing.targets.join('\n')) + '</div>';
-      if (showing.diff_preview) html += '<pre>' + esc(showing.diff_preview) + '</pre>';
-      var options = showing.options && showing.options.length ? showing.options : ['once', 'turn', 'allow', 'deny', 'cancel'];
-      html += '<div class="btns">';
-      for (var i = 0; i < options.length; i += 1) {
-        html += '<button data-approval="' + esc(options[i]) + '">' + esc(choiceLabel(options[i])) + '</button>';
-      }
-      html += '</div>';
-      html += '<div class="empty">终端与浏览器看到的是同一个请求；任一侧作答后另一侧立即失效。</div></div>';
+      html += approvalCard(showing);
     } else if (answeredApproval) {
       html += '<div class="card note"><h4>✓ 已应答：' + esc(answeredApproval.label) + '</h4>' +
         '<div class="why">已发送给内核，等待它继续。若长时间停在这里，说明内核没有确认这次应答。</div></div>';
@@ -1313,30 +1223,15 @@ function loadWorkspace(panel) {
       ['本会话新建', (ws.session_created || []).join(', ') || '无'],
       ['本会话修改', (ws.session_modified || []).join(', ') || '无']
     ]);
-    html += '<h4>脏文件 · ' + (ws.dirty_count == null ? 0 : ws.dirty_count) + '</h4>';
+    html += '<h4>工作区变更 · ' + (ws.dirty_count == null ? 0 : ws.dirty_count) + '</h4>';
     html += table(['状态', '路径', '来源'], (ws.dirty || []).map(function (f) {
-      var origin = coveredBy(ws.session_created, f.path) ? '<span class="badge partial">新建</span>'
-        : coveredBy(ws.session_modified, f.path) ? '<span class="badge partial">修改</span>'
-        : '<span class="badge unverified">既有改动</span>';
+      var origin = f.origin === 'created' || (!f.origin && (ws.session_created || []).includes(f.path)) ? '<span class="badge partial">新建</span>'
+        : f.origin === 'modified' || (!f.origin && (ws.session_modified || []).includes(f.path)) ? '<span class="badge partial">修改</span>'
+        : '<span class="badge unverified">来源未确认</span>';
       return [esc(f.status), esc(f.path), origin];
     }));
-    if ((ws.baseline || []).length) {
-      html += '<h4>baseline 污染 · ' + ws.baseline_count + '</h4>';
-      html += '<div class="empty">会话开始前已存在，不计入本次交付。</div>';
-      html += table(['状态', '路径'], ws.baseline.map(function (f) { return [esc(f.status), esc(f.path)]; }));
-    }
     paint(panel, html);
   }).catch(function (error) { fail(panel, error.message); });
-}
-
-function coveredBy(list, path) {
-  var wanted = String(path == null ? '' : path).replace(/\\/g, '/').replace(/^\.\//, '');
-  var items = list || [];
-  for (var i = 0; i < items.length; i += 1) {
-    var candidate = String(items[i] == null ? '' : items[i]).replace(/\\/g, '/').replace(/^\.\//, '');
-    if (candidate === wanted || candidate.slice(-(wanted.length + 1)) === '/' + wanted) return true;
-  }
-  return false;
 }
 
 function loadSessions(panel) {

@@ -289,7 +289,7 @@ test('the page boots, marks a wide window as grid mode and fills the four cells'
   await settle();
   assert.match(element('cell-overview').innerHTML, /总览/);
   assert.match(element('cell-overview').innerHTML, /abc1234/);
-  assert.match(element('cell-diff').innerHTML, /既有改动/);
+  assert.match(element('cell-diff').innerHTML, /来源未确认/);
   assert.match(element('cell-timeline').innerHTML, /哈希链/);
   assert.match(element('cell-evidence').innerHTML, /证据链/);
 });
@@ -316,8 +316,8 @@ test('the diff panel shows origin/verification badges, baseline and a side-by-si
   await settle();
 
   const panel = element('panel').innerHTML;
-  assert.match(panel, /既有改动/);
-  assert.match(panel, /baseline 污染/);
+  assert.match(panel, /来源未确认/);
+  assert.equal(panel.split("stray.txt").length, 2);
   assert.match(panel, /Git 提交 abc1234/);
   assert.match(panel, /并排/);
 
@@ -391,7 +391,7 @@ test('the approval inbox renders all five actions and an input box', async () =>
   const panel = element('panel').innerHTML;
   assert.match(panel, /本次允许/);
   assert.match(panel, /本轮允许/);
-  assert.match(panel, /全部允许（30 分钟）/);
+  assert.match(panel, /限时允许.*默认 30 分钟/);
   assert.match(panel, /拒绝/);
   assert.match(panel, /取消任务/);
 });
@@ -405,8 +405,8 @@ test('the workspace panel separates session changes from baseline pollution', as
   const panel = element('panel').innerHTML;
   assert.match(panel, /Git 提交/);
   assert.match(panel, /abc1234/);
-  assert.match(panel, /baseline 污染/);
-  assert.match(panel, /既有改动/);
+  assert.match(panel, /来源未确认/);
+  assert.equal(panel.split("stray.txt").length, 2);
   assert.match(panel, /新建/);
 });
 
@@ -810,4 +810,26 @@ test('evidence jumps refuse the same sequence number from a different ledger', a
   await settle();
   assert.match(element('panel').innerHTML, /账本已切换/);
   assert.doesNotMatch(element('panel').innerHTML, /wrong/);
+});
+
+test('approval cards bind the request and never manufacture choices', () => {
+  const { context } = buildPage();
+  const card = context.approvalCard({ id: 'a', tool: '<test>', reason: '风险等级 HIGH', risk: 'HIGH' });
+  assert.match(card, /data-request="a"/);
+  assert.match(card, /&lt;test&gt;/);
+  assert.equal(card.split('HIGH').length, 2);
+  assert.doesNotMatch(card, /data-approval/);
+  const plan = context.approvalCard({ kind: 'plan', options: ['once', 'deny', 'cancel'] });
+  assert.match(plan, /批准计划.*退回修改.*取消任务/);
+  assert.doesNotMatch(plan, /限时允许/);
+});
+
+test('patch counters restart at each hunk and header-like code stays escaped', () => {
+  const { context } = buildPage();
+  const patch = '@@ -12 +30 @@\n---x\n+++<x>\n@@ -42 +61 @@\n same';
+  for (const side of [true, false]) {
+    const html = context.renderPatch(patch, side);
+    assert.match(html, /del.*<i>12<\/i>.*---x.*add.*<i>30<\/i>.*&lt;x&gt;/);
+    assert.match(html, /<i>42<\/i>.*<i>61<\/i>/);
+  }
 });
