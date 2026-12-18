@@ -886,3 +886,29 @@ def test_mcp_reads_servers_from_registry_clients(tmp_path: Path) -> None:
         {"name": "lazy-server", "pending": True},
     ]
     assert payload["tools"] == ["read_file", "write_file"]
+
+
+def test_host_forwards_step_group_and_fold_without_losing_verdict(tmp_path: Path) -> None:
+    path = tmp_path / "timeline.jsonl"
+    ledger = Ledger.open(path, task_id="timeline")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "o"})
+    ledger.append(EventKind.STATE_TRANSITION, EventSource.RUNTIME, {"to": "running"})
+    ledger.append(
+        EventKind.STEP_VERDICT, EventSource.RUNTIME, {"status": "satisfied"}, step_id="1"
+    )
+    frames = _Frames()
+    host = ProtocolHost(["test/fake"], out=frames.stream, cwd=tmp_path)
+    host.last_ledger = path
+    request = {"type": "ledger.events", "id": "q-1", "group": "step", "fold": True}
+    host.handle_query(request)
+    frame = frames.read()[-1]
+    assert frame["folded"] == 2
+    assert [event["kind"] for event in frame["loose"]] == ["task_started"]
+    assert frame["steps"][0]["status"] == "satisfied"
+    assert frame["steps"][0]["events"] == []
+    assert frame["steps"][0]["first_seq"] == frame["steps"][0]["last_seq"]
+    host.handle_query({**request, "fold": False})
+    raw = frames.read()[-1]
+    assert raw["folded"] == 0
+    assert raw["steps"][0]["events"][0]["kind"] == "step_verdict"
+    assert raw["chain"] == frame["chain"]

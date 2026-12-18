@@ -36,6 +36,25 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 
 [改版前的同一任务](img/session-before.png) · [手机宽度布局](img/session-mobile.png)
 
+## 交付报告与步骤追溯
+
+「总览」把交付是否被接受、证据状态和 Git 提交分开显示。路径分组保留宿主的原始分类，
+同一路径可能同时出现在多个分组。报告缺失的结论显示为「未报告」。
+
+「执行」按步骤列出工具回执。展开事件明细可查看时间差和原始数据。
+步骤中曾经失败的检查会保留，即便后续测试通过。判定依据是当前窗口内的
+`step_verdict`，折叠记账事件不会改变判定。步骤视图读取最近 200 条事件，
+「显示全部事件」取消折叠并读取最近 500 条。超出窗口时界面显示范围提示。
+
+从「证据」点击事件编号会定位到同一账本的原始记录。如果账本已切换，面板会提示重新定位。
+任务执行中，宿主可能仍在提供上次可用的账本，当前任务的交付报告会等待本轮结束。
+
+下面的界面使用仓库中的 [库存修复记录](../evidence/component-matrix/realbug.ledger.jsonl)
+回放。浏览器页面通过测试适配器调用 Python 宿主，任务文本和回答取自账本。
+这份记录包含文件核验与提交信息，回放没有提供整体任务的接受状态。
+
+[查看交付报告](img/delivery-report.png) · [查看第 4–6 步的工具回执](img/step-timeline.png)
+
 ## 1. 启动与生命周期
 
 | 入口 | 行为 |
@@ -118,7 +137,7 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 | `dashboard.snapshot` | 最近一轮结果 + 宿主状态 | `cwd` `models` `mode` `turn{id,objective,running,elapsed_s}` `status` `ledger` `evidence{status,accepted}` `debt[{kind,reason,obligation_id,target,next_action,attempts,acceptable,user_accepted}]` `delivery{commit,verified_paths,unverified_paths,attributed_paths}` `approvals[]` `prompts[]` |
 | `workspace.status` | `git status/rev-parse` + 会话工作记忆 | `is_git` `branch` `head` `dirty[{status,path}]` `dirty_count` `baseline[]` `baseline_count`（会话开始前就存在的改动） `session_created` `session_modified` `delivery` `ledger` |
 | `diff.get` | `git status` + `git diff --no-ext-diff` + 未跟踪文件内容 | `files[{status,path,origin,verification}]` `diff` `baseline[]` `baseline_count` `delivery` `truncated` `ledger`（上限 200 KB / 100 文件；未跟踪文件最多内联 10 个） |
-| `ledger.events` | L0 账本 JSONL | `events[{seq,kind,ts,source,hash,payload}]` `total` `chain{valid,reason,events,last_seq,last_hash,truncated_tail}` `ledger` |
+| `ledger.events` | L0 账本 JSONL | `events[{seq,kind,ts,source,hash,payload}]` `total` `shown` `folded` `hidden_by_kind`（`group=step` 时含 `steps` 和 `loose`） `chain{valid,reason,events,last_seq,last_hash,truncated_tail}` `ledger` |
 | `evidence.chain` | 账本投影 | `facts[]` `verdicts[]` `claims[]` `delivered` `status` `projection` `chain` `ledger` |
 | `plan.get` | 账本 `plan` 投影 + 会话事件里的用户决定 | `plan{plan,steps,versions}` `accepted` `proposed` `rejected` `current` `ledger` |
 | `memory.list` | 会话记忆服务 | `items[]` `count` |
@@ -171,7 +190,7 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 | 1 | 概览 | 会话事实、最近一轮、证据角标、债务、审批/提问收件箱 | `dashboard.snapshot` + 实时帧 |
 | 2 | 主交互 | 对话块（Markdown、证据角标、降级发布提示）、输入框、`/` 斜杠补全（↑/↓ + Tab/Esc）、实时轮次 | SSE + `submit` + `commands[]` |
 | 3 | Diff | 改动文件列表（origin + verification 角标）、unified / 并排切换、baseline 污染区、截断提示、交付 commit | `diff.get` |
-| 4 | 执行过程 | 瀑布条：逐事件耗时、>30s 停滞、连续同类事件标记重试、取消/中断、token 合计；与 `step_started`…`step_closed` 一一对应 | `ledger.events` + SSE |
+| 4 | 执行过程 | 瀑布条：事件间隔、超过 30 秒的长间隔、连续同类事件、取消/中断、token 合计；与 `step_started`…`step_closed` 一一对应 | `ledger.events` + SSE |
 | 5 | 证据链 | L0 哈希链校验结果、fact → verdict → claim → delivery、单条 JSON、投影 JSON | `evidence.chain` |
 | 6 | 计划 | 步骤流（`depends_on` 依赖）、状态、当前步骤高亮、待批准/已批准/已驳回横幅、版本号 | `plan.get` |
 | 7 | 审批 | 五档按钮（本次/本轮/30 分钟/拒绝/取消）与提问输入框；与终端互斥且幂等 | SSE + `approval`/`prompt` action |
@@ -200,7 +219,7 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 | 层次 | 位置 | 覆盖 |
 |------|------|------|
 | Python 查询 | `tests/frontend/test_dashboard_queries.py` | 每个面板的 payload、错误返回的稳定形状、`origin/verification/baseline/delivery`、计划 flags、`sessions.tree`、哈希链、diff 与 git 一致、git 不继承 stdin、`/dashboard` 注册 |
-| 页面脚本 | `frontend/src/dashboard/page.test.ts` | 在 VM 里执行内联脚本：布局/宫格、斜杠补全、并排 diff、瀑布停滞/重试、计划当前步与依赖、五档审批、baseline/交付、fork 树 |
+| 页面脚本 | `frontend/src/dashboard/page.test.ts` | 在 VM 里执行内联脚本：布局/宫格、斜杠补全、并排 diff、时间线长间隔与同类事件、计划当前步与依赖、五档审批、baseline/交付、fork 树 |
 | Node 服务 | `frontend/src/dashboard/server.test.ts` | 401/403/404/405/413、SSE 首包与更新、Last-Event-ID、query 转发、未知 kind、`XENON_DASHBOARD=0`、close 后端口不可达 |
 | 会话控制 | `frontend/src/session.test.ts` | 查询按 id 配对、超时、`/dashboard` 前端命令、关闭时停服 |
 | 真实入口 | `C:\Users\Administrator\.xenon-e2e-harness\dash_*.py` | ConPTY 起 `xenon` → `/dashboard` → HTTP/SSE 断言；浏览器提交任务；双端审批；`dash_gaps_e2e.py` 跑真实写文件任务并校验交付 commit 与 baseline 归因 |

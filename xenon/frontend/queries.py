@@ -226,6 +226,7 @@ def _group_by_step(
     workspace: Any = None,
     *,
     rank: bool = True,
+    visible_seqs: set[int] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Bucket a turn's events by the step that produced them.
 
@@ -242,7 +243,8 @@ def _group_by_step(
         event["signal"] = _event_signal(event, workspace)
         step_id = str(event.get("step_id") or "")
         if not step_id:
-            loose.append(event)
+            if visible_seqs is None or event["seq"] in visible_seqs:
+                loose.append(event)
             continue
         bucket = index.get(step_id)
         if bucket is None:
@@ -259,11 +261,16 @@ def _group_by_step(
         for event in raw_events:
             kind = str(event.get("kind"))
             counts[kind] = counts.get(kind, 0) + 1
-        if rank:
-            bucket["events"] = _collapse_reads(raw_events)
+        # A presentation filter must never change the step verdict. Compute
+        # it from the entire requested window, including satisfied checks.
+        visible = [
+            event for event in raw_events
+            if visible_seqs is None or event["seq"] in visible_seqs
+        ]
+        bucket["events"] = _collapse_reads(visible) if rank else visible
         verdicts = {
             str((event.get("payload") or {}).get("status") or "")
-            for event in bucket["events"]
+            for event in raw_events
             if str(event.get("kind")) == "step_verdict"
         }
         statuses = {item for item in verdicts if item}
@@ -282,8 +289,8 @@ def _group_by_step(
         bucket["counts"] = counts
         bucket["tools"] = tools
         bucket["status"] = status
-        bucket["first_seq"] = bucket["events"][0].get("seq")
-        bucket["last_seq"] = bucket["events"][-1].get("seq")
+        bucket["first_seq"] = raw_events[0].get("seq")
+        bucket["last_seq"] = raw_events[-1].get("seq")
     return steps, loose
 
 class DashboardQueries:
@@ -771,7 +778,8 @@ class DashboardQueries:
             "ledger": str(self.ledger_path),
         }
         if str(group or "") == "step":
-            steps, loose = _group_by_step(shown, self.cwd)
+            visible_seqs = {row["seq"] for row in shown} if fold else None
+            steps, loose = _group_by_step(window, self.cwd, visible_seqs=visible_seqs)
             loose = _collapse_reads(loose)
             payload["steps"] = steps
             payload["loose"] = loose

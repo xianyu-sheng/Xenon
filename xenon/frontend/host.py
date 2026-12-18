@@ -1454,6 +1454,8 @@ class ProtocolHost:
                 payload = queries.ledger_events(
                     kinds=list(message.get("kinds") or []),
                     limit=int(message.get("limit") or 200),
+                    fold=message.get("fold") is True,
+                    group="step" if message.get("group") == "step" else "",
                 )
             elif kind == "evidence.chain":
                 payload = queries.evidence_chain()

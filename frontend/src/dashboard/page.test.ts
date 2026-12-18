@@ -318,7 +318,7 @@ test('the diff panel shows origin/verification badges, baseline and a side-by-si
   const panel = element('panel').innerHTML;
   assert.match(panel, /既有改动/);
   assert.match(panel, /baseline 污染/);
-  assert.match(panel, /已交付 abc1234/);
+  assert.match(panel, /Git 提交 abc1234/);
   assert.match(panel, /并排/);
 
   context.lastDiffMode = 'side';
@@ -326,7 +326,7 @@ test('the diff panel shows origin/verification badges, baseline and a side-by-si
   assert.match(element('panel').innerHTML, /side-row/);
 });
 
-test('the timeline is a waterfall with stalls, retries and token totals', async () => {
+test('the timeline is a waterfall with long gaps, repeated events and token totals', async () => {
   const { context, element } = buildPage();
   await settle();
   context.switchTab('timeline');
@@ -334,8 +334,9 @@ test('the timeline is a waterfall with stalls, retries and token totals', async 
 
   const panel = element('panel').innerHTML;
   assert.match(panel, /waterfall/);
-  assert.match(panel, /停滞/);
-  assert.match(panel, /重试/);
+  assert.match(panel, /长间隔/);
+  assert.match(panel, /连续同类/);
+  assert.doesNotMatch(panel, /重试/);
   assert.match(panel, /token 22/);
   // #441: a turn is read step by step, not as one 111-row list.
   assert.match(panel, /步骤 1/);
@@ -402,7 +403,7 @@ test('the workspace panel separates session changes from baseline pollution', as
   await settle();
 
   const panel = element('panel').innerHTML;
-  assert.match(panel, /交付 commit/);
+  assert.match(panel, /Git 提交/);
   assert.match(panel, /abc1234/);
   assert.match(panel, /baseline 污染/);
   assert.match(panel, /既有改动/);
@@ -760,4 +761,53 @@ test('a short turn refreshes the grid at completion and a late running snapshot 
   finishOld({ delivery: { commit: 'expired' } });
   await settle();
   assert.doesNotMatch(element('cell-overview').innerHTML, /expired/);
+});
+
+test('delivery, evidence and Git are separate, and an active turn never inherits an old commit', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  const panel = element('panel').innerHTML;
+  assert.match(panel, /已接受.*部分核验.*abc1234/s);
+  assert.match(panel, /已核验路径.*a\.txt.*追溯执行/s);
+  const delivery = {
+    commit: 'previous', verified_paths: ['one'], attributed_paths: ['one', 'two'],
+    unverified_paths: ['<other>'],
+  };
+  const running = context.deliveryReport({ turn: { running: true }, delivery });
+  assert.match(running, /等待本轮结果/);
+  assert.doesNotMatch(running, /previous|已核验路径/);
+  const missing = context.deliveryReport({ delivery });
+  assert.match(missing, /未报告.*previous.*已归因路径.*未核验路径.*&lt;other&gt;/s);
+  assert.doesNotMatch(missing, /已接受|<other>/);
+  const warning = context.deliveryReport({ evidence: { accepted: false, error: '<stale>' } });
+  assert.match(warning, /未接受.*&lt;stale&gt;/s);
+});
+
+test('ranked events read chronologically without turning the last passing run into a step verdict', async () => {
+  const { context } = buildPage();
+  await settle();
+  const receipt = (seq: number, failed: number) => ({
+    seq, kind: 'tool_receipt', payload: { receipt: {
+      tool: '<test>', status: failed ? 'failed' : 'ok',
+      effects: [{ type: 'test_run', passed: 2 - failed, failed, exit_code: failed ? 1 : 0 }],
+    } },
+  });
+  const html = context.stepCard({
+    step_id: '4', status: 'violated', tools: 2, events: [receipt(38, 0), receipt(11, 2)],
+  });
+  assert.match(html, /曾有检查未通过.*#11.*失败 2.*#38.*通过 2.*退出码 0/s);
+  assert.match(html, /event-11.*event-38/s);
+  assert.doesNotMatch(html, /已满足|<test>/);
+});
+
+test('evidence jumps refuse the same sequence number from a different ledger', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  context.focusEvent = { seq: 7, ledger: 'original' };
+  context.showAllEvents = true;
+  context.query = async () => ({ ledger: 'other', events: [{ seq: 7, kind: 'wrong' }] });
+  context.switchTab('timeline');
+  await settle();
+  assert.match(element('panel').innerHTML, /账本已切换/);
+  assert.doesNotMatch(element('panel').innerHTML, /wrong/);
 });
