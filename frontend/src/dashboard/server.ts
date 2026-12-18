@@ -19,6 +19,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import { activityRows } from '../state.js';
 import type { ApprovalChoice } from '../protocol.js';
 import type { SessionController, SessionSnapshot } from '../session.js';
 import { DASHBOARD_HTML } from './page.js';
@@ -198,6 +199,7 @@ export class DashboardServer {
     const snapshot = this.controller.getSnapshot();
     return JSON.stringify({
       rev: this.rev,
+      activity: snapshot.state.turn.running ? activityRows(snapshot.state.turn.entries, 3) : undefined,
       state: snapshot.state,
       commandRunning: snapshot.commandRunning,
     });
@@ -305,6 +307,7 @@ export class DashboardServer {
     const snapshot = this.controller.getSnapshot();
     return {
       rev: this.rev,
+      activity: snapshot.state.turn.running ? activityRows(snapshot.state.turn.entries, 3) : undefined,
       state: snapshot.state,
       commandRunning: snapshot.commandRunning,
       fileResults: snapshot.fileResults,

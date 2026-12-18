@@ -9,7 +9,7 @@
  */
 
 import { Box, Static, Text, Transform, useStdout } from 'ink';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 import { settledMark } from './brand.js';
 import { approvalCopy, evidenceLabels } from './presentation.js';
@@ -24,6 +24,7 @@ import type {
   TurnEndFrame,
 } from './protocol.js';
 import {
+  activityRows,
   type ReadyState,
   type TimelineEntry,
   type TranscriptBlock,
@@ -198,20 +199,26 @@ export function Timeline({
   // scrollback when the live frame alone fills the screen.
   const { stdout } = useStdout();
   const limit = Math.max(2, Math.min(8, (stdout.rows || 24) - 12));
-  const visible = expanded ? entries : entries.slice(-limit);
+  const rows = useMemo(
+    () => expanded ? entries.map((_, index) => ({ index, count: 1 })) : activityRows(entries, limit),
+    [entries, expanded, limit],
+  );
+  const hidden = entries.length - rows.length;
   return (
     <Box flexDirection="column">
-      {visible.length < entries.length && (
-        <Text dimColor>{`  另有 ${entries.length - visible.length} 条记录 · Ctrl+O 展开`}</Text>
-      )}
-      {visible.map((entry) => (
-        <LinkLine
-          key={entry.id}
-          color={TONE_COLOR[entry.tone]}
-          wrap={expanded ? 'wrap' : 'truncate-end'}
-          text={`  ${KIND_GLYPH[entry.kind]} ${expanded ? entry.detail : entry.text}`}
-        />
-      ))}
+      {hidden > 0 && <Text dimColor>{`  已折叠 ${hidden} 条记录 · Ctrl+O 展开`}</Text>}
+      {rows.map(({ index, count }) => {
+        const entry = entries[index]!;
+        const repeat = count > 1 ? `×${count} ` : '';
+        return (
+          <LinkLine
+            key={entry.id}
+            color={TONE_COLOR[entry.tone]}
+            wrap={expanded ? 'wrap' : 'truncate-end'}
+            text={`  ${KIND_GLYPH[entry.kind]} ${repeat}${expanded ? entry.detail : entry.text}`}
+          />
+        );
+      })}
     </Box>
   );
 }
@@ -347,12 +354,13 @@ function renderBlock(block: TranscriptBlock): React.ReactElement {
     return <SessionReport report={block.report} />;
   }
   const isTurn = block.kind === 'turn';
-  const fold = isTurn && !!block.answer;
+  const fold = isTurn && (!!block.answer || block.lines.length > 3);
   const details = fold ? (block.alerts ?? []).filter(line => line !== block.answer)
     : block.lines;
   const evidence = block.evidence;
   const label = evidence && Object.hasOwn(evidenceLabels, evidence) ? evidenceLabels[evidence] : evidence;
   const facts = block.metrics ? [`${block.metrics.steps} 步`, `${block.metrics.tool_calls} 次工具调用`] : [];
+  if (fold && !block.answer) facts.push('未收到正文 · Ctrl+O 查看执行记录');
   return (
     <>
       {block.title ? (

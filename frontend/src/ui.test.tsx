@@ -105,3 +105,21 @@ test('terminal approvals retain long targets and label the actual requested scop
   assert.match(read(), /限时允许/);
   assert.doesNotMatch(read(), /本轮允许/);
 });
+
+test('live activity groups only adjacent exact repeats and keeps the last warning', () => {
+  const entries = Array.from({ length: 14 }, (_, id) => ({
+    id, kind: 'tool' as const, tone: 'normal' as const, text: 'check ' + id, detail: 'check ' + id,
+  }));
+  const repeated = { ...entries[13]!, id: 15, text: 'command…', detail: 'command A' };
+  const data = [
+    { id: 50, kind: 'warning' as const, tone: 'warn' as const, text: 'attention', detail: 'attention' },
+    ...entries, repeated, { ...repeated, id: 16 }, { ...repeated, id: 17, detail: 'command B' },
+  ];
+  for (const expanded of [false, true]) {
+    const { stdout, read } = terminal(90);
+    render(<Timeline entries={data} expanded={expanded} />, { stdout, patchConsole: false }).unmount();
+    assert.match(read(), /attention/);
+    if (expanded) assert.match(read(), /command A.*command A.*command B/s);
+    else assert.match(read(), /×2 command….*command…/s);
+  }
+});

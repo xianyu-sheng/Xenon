@@ -513,3 +513,13 @@ test('sub-second clock ticks are not new facts', () => {
   assert.equal(next.status?.elapsed_seconds, 4);
   assert.equal(next.status?.session_elapsed_seconds, 75);
 });
+
+test('repeated warnings are counted without losing any replay entries', () => {
+  let state = emptyApp();
+  for (const text of ['late', 'late', 'other', 'late']) {
+    state = reduce(state, { v: 1, type: 'action', kind: 'warning', text });
+  }
+  const end = reduce(state, { v: 1, type: 'turn.end', phase: 'failed', answer: '' });
+  assert.deepEqual(end.transcript[0]?.alerts, ['×2 late', 'other', 'late']);
+  assert.deepEqual(end.transcript[0]?.details, ['late', 'late', 'other', 'late']);
+});

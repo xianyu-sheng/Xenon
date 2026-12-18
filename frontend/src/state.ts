@@ -238,8 +238,11 @@ export function reduce(state: AppState, frame: KernelFrame, now = Date.now()): A
         title: turn.objective,
         lines: turn.entries.map((entry) => entry.text),
         details: turn.entries.map((entry) => entry.detail),
-        alerts: turn.entries.filter((entry) => entry.tone === 'error' || entry.tone === 'warn')
-          .map((entry) => entry.text),
+        alerts: activityRows(turn.entries, Infinity).flatMap(({ index, count }) => {
+          const entry = turn.entries[index]!;
+          if (entry.tone !== 'error' && entry.tone !== 'warn') return [];
+          return [count > 1 ? `×${count} ${entry.text}` : entry.text];
+        }),
         tone: frame.cancelled
           ? 'muted'
           : frame.error
@@ -516,4 +519,25 @@ export function completeCommand(commands: CommandInfo[], prefix: string): Comman
   }
   scored.sort((a, b) => b.rank - a.rank);
   return scored.slice(0, 8).map((entry) => entry.command);
+}
+
+/** A view onto the original entries. Never group by truncated display text. */
+export function activityRows(entries: TimelineEntry[], limit: number) {
+  const rows: { index: number; count: number }[] = [];
+  let lastAlert = -1;
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]!;
+    const previous = entries[index - 1];
+    if (previous && previous.kind === entry.kind && previous.tone === entry.tone &&
+        previous.detail === entry.detail && previous.text === entry.text) {
+      rows[rows.length - 1]!.count++;
+    } else {
+      rows.push({ index, count: 1 });
+    }
+    if (entry.tone === 'error' || entry.tone === 'warn') lastAlert = rows.length - 1;
+  }
+  const recent = rows.slice(-limit);
+  // Keep the latest warning visible even during a long run of routine events.
+  if (lastAlert >= 0 && lastAlert < rows.length - limit && limit > 1) recent[0] = rows[lastAlert]!;
+  return recent;
 }

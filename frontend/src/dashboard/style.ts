@@ -141,7 +141,7 @@ main { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); g
 /* The empty-session identity: the terminal prints a welcome card after the
    logo, and the dashboard mirrors the same facts so a fresh panel does not
    look blank while a person looks for the version, model count or setup hint. */
-.welcome { border: none; background: transparent; margin: clamp(12px, 10vh, 130px) auto 0;
+.welcome { border: none; background: transparent; margin: clamp(8px, 5vh, 70px) auto 0;
   padding: 0; width: min(100%, 560px); }
 .welcome::before { content: ""; display: block; width: 64px; height: 55px; margin-bottom: 20px;
   background: linear-gradient(125deg, #68eed4 15%, #8ba9fc 65%, #c1abff);
@@ -217,6 +217,24 @@ kbd { color: var(--dim); }
   border-radius: 10px; background: var(--panel); }
 .start button::after { content: '→'; grid-area: 1 / 2 / 3; align-self: center; color: var(--accent); font-size: 18px; }
 .start span { font-size: 13px; color: var(--dim); }
+.live .recent { font: 13px/1.65 ui-monospace, Consolas, monospace; }
+.live .recent > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live .recent b { color: var(--accent); }
+.live:has(details[open]) .recent { display: none; }
+.live li, .trace .lines li { white-space: pre-wrap; }
+.live summary { color: var(--dim); font-size: 12px; }
+.welcome .examples { display: grid; gap: 7px; margin-top: 16px; }
+.welcome .examples button { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 16px; text-align: left; padding: 10px 14px; background: var(--panel2); }
+.welcome .examples button:hover { background: var(--panel); border-color: var(--accent); }
+.examples span { color: var(--accent); font-weight: 600; }
+.examples small { font-size: 13px; color: var(--dim); }
+.workspace-intro { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.workspace-intro strong { color: var(--fg); font-size: 14px; }
+.workspace-intro span { color: var(--accent); }
+.guide { margin: 24px 0; }
+.guide p { display: flex; align-items: baseline; gap: 10px; color: var(--dim); font-size: 13px; }
+.guide button, .guide b { flex: 0 0 3.5em; text-align: center; font-size: 13px; padding: 2px; }
+.guide button { color: var(--accent); }
 .panel .facts { border-top: 1px solid var(--line); padding: 10px 0; }
 .panel .facts summary { color: var(--fg); }
 .panel .facts th { width: 7em; }

@@ -28,6 +28,7 @@ var gridGeneration = 0;
 var lastGridKey = '';
 var lastRev = -1;
 var sending = false;
+var starterDraft = null;
 var refreshTimer = null;
 var lastPanelKey = '';
 var answeredApproval = null;
@@ -148,7 +149,7 @@ function render(payload) {
   lastRev = payload.rev;
   renderMeta();
   renderTranscript();
-  renderLive();
+  renderLive(payload.activity);
   renderCards();
   renderComposerHint();
   if (wasEditing && oldPrompt !== (state.prompt && state.prompt.id)) {
@@ -275,7 +276,7 @@ function hasConversation(blocks) {
 function welcomeCard() {
   var ready = state.ready;
   if (!ready) return '';
-  var models = ready.models || [];
+  var models = state.status && state.status.models && state.status.models.length ? state.status.models : ready.models || [];
   var first = models[0];
   var extra = models.length > 1 ? ' +' + (models.length - 1) : '';
   var model = first ? first + extra : '未配置 — 输入 /setup 开始';
@@ -285,20 +286,32 @@ function welcomeCard() {
   html += '</div><div class="tagline">' + (setup ? '先连接一个模型' : '今天想完成什么？') + '</div>';
   html += '<div class="sub">' + (setup
     ? '选择「配置模型」，再按 Enter 启动向导。配置完成后就可以在这里发送任务。'
-    : '在下方描述任务，或选一条命令填入输入框。按 Enter 发送。') + '</div>';
+    : '选择示例填入草稿，修改后按 Enter 发送。') + '</div>';
+  if (!setup) {
+    html += '<div class="examples">';
+    [
+      ['了解项目', '请梳理这个项目的目录结构、入口文件和运行方式。只读分析，不修改文件。'],
+      ['审查改动', '请审查当前 Git 改动，按风险列出问题和对应的文件位置。不要修改文件。'],
+      ['梳理测试', '请找出核心功能对应的测试，说明还缺少哪些场景。先给建议，不修改文件。']
+    ].forEach(function (item) {
+      html += '<button data-fill="' + esc(item[1]) + '"><span>' + item[0] + '</span><small>' +
+        esc(item[1].split('。')[0]) + '</small></button>';
+    });
+    html += '</div>';
+  }
   html += '<div class="btns"><button class="primary" data-fill="' + (setup ? '/setup' : '/model') + '">' +
     (setup ? '配置模型' : '切换模型') + '</button><button data-fill="/help">查看命令</button></div>';
   html += '<details class="summary"><summary>启动信息</summary><div class="kv">';
   html += '<div><span>循环</span><b>' + esc(ready.mode || '?') + '</b><small>' + esc(ready.modeDescription || '') + '</small></div>';
   html += '<div><span>模型</span><b>' + esc(model) + '</b></div></div>';
-  html += startupSummary(ready) + '</details></div>';
+  html += startupSummary(ready, setup) + '</details></div>';
   return html;
 }
 
-function startupSummary(ready) {
+function startupSummary(ready, setup) {
   var lines = [];
   var loaded = ready.loadedModels || ready.modelCount || 0;
-  if (ready.setupNeeded) {
+  if (setup) {
     lines.push('尚未配置 API Key，输入 /setup 进入配置向导');
   } else if (loaded > 0) {
     lines.push(ready.probed
@@ -333,11 +346,11 @@ function renderTurn(block) {
     }
     html += '</ul></div>';
   }
-  var lines = block.lines || [];
+  var lines = block.details && block.details.length ? block.details : block.lines || [];
   var counts = block.metrics ? block.metrics.steps + ' 步 · ' + block.metrics.tool_calls + ' 次工具调用' : '';
   if (lines.length || block.ledger) {
     html += '<details class="trace" data-record="' + esc(block.id) + '"' +
-      (!block.answer && lines.length ? ' open' : '') + '><summary>' +
+      (!block.answer && lines.length && lines.length <= 3 ? ' open' : '') + '><summary>' +
       (lines.length ? '执行记录' : '账本') + ' <span>' + esc(counts) + '</span></summary>';
     if (lines.length) html += '<ol class="lines"><li>' + lines.map(esc).join('</li><li>') + '</li></ol>';
     if (block.ledger) html += '<div class="metrics">账本 ' + esc(block.ledger) + '</div>';
@@ -386,11 +399,13 @@ function renderTranscript() {
     var fills = box.querySelectorAll('button[data-fill]');
     for (var f = 0; f < fills.length; f += 1) {
       fills[f].onclick = function () {
-        if (state.prompt || commandRunning) return;
+        if (state.prompt || state.turn.running || state.turn.approval || commandRunning || sending) return;
         var input = $('input');
-        if (!input.value.trim() || input.value === '/help' || input.value === '/model' || input.value === '/setup') {
+        if (!input.value.trim() || input.value === starterDraft) {
           input.value = this.getAttribute('data-fill');
+          starterDraft = input.value;
           hideAcMenu();
+          renderComposerHint();
         } else {
           banner('输入框中已有草稿，请先处理草稿。');
         }
@@ -419,21 +434,28 @@ function renderReport(report) {
   return html;
 }
 
-function renderLive() {
+function renderLive(activity) {
   var turn = state.turn || {};
   if (!turn.running) { paint($('live'), ''); return; }
   var html = '<div class="live"><div class="obj">' + esc(turn.objective) + '</div>';
   var entries = turn.entries || [];
-  var split = Math.max(0, entries.length - 3);
+  var rows = activity || entries.map(function (_, index) { return { index: index, count: 1 }; }).slice(-3);
   var live = $('live');
   var prior = live.querySelectorAll('details[open]').length;
-  if (split) html += '<details' + (prior ? ' open' : '') + '><summary>较早的 ' + split + ' 条记录</summary>';
-  html += '<ol>';
-  for (var i = 0; i < entries.length; i += 1) {
-    if (split && i === split) html += '</ol></details><ol start="' + (split + 1) + '">';
-    html += '<li style="color:' + toneColor(entries[i].tone) + '">' + esc(entries[i].text) + '</li>';
+  if (entries.length) {
+    html += '<div class="recent">';
+    rows.forEach(function (row) {
+      var entry = entries[row.index];
+      html += '<div style="color:' + toneColor(entry.tone) + '">' +
+        (row.count > 1 ? '<b>×' + row.count + '</b> ' : '') + esc(entry.text) + '</div>';
+    });
+    html += '</div><details' + (prior ? ' open' : '') + '><summary>完整记录 · ' + entries.length + '</summary><ol>';
+    entries.forEach(function (entry) {
+      html += '<li style="color:' + toneColor(entry.tone) + '">' + esc(entry.detail || entry.text) + '</li>';
+    });
+    html += '</ol></details>';
   }
-  html += '</ol><div class="status">';
+  html += '<div class="status">';
   var status = state.status || {};
   if (status.phase) html += esc(status.phase) + ' · ';
   html += '步骤 ' + esc(status.steps == null ? 0 : status.steps) + ' · 工具 ' + esc(status.tool_calls == null ? 0 : status.tool_calls);
@@ -875,10 +897,20 @@ function loadOverview(panel) {
     var hasTurn = snap.ledger || delivery || (snap.turn && (snap.turn.id || snap.turn.objective));
     var html = hasTurn ? '<h3>本轮交付</h3>' : '<h3>工作区</h3>';
     if (!hasTurn) {
+      var git = ws.is_git && !ws.error;
+      var count = git && typeof ws.dirty_count === 'number' ? ws.dirty_count : null;
+      var branch = ws.branch && ws.branch !== 'HEAD' ? ws.branch : ws.head;
+      html += '<div class="workspace-intro"><strong>' + esc(ws.error ? '工作区状态不可用' :
+        git ? branch || 'Git 工作区' : '当前目录未检测到 Git 仓库') + '</strong>' +
+        (count === null ? '' : '<span>' + (count ? count + ' 个文件有变更' : '工作区干净') + '</span>') + '</div>';
       html += '<div class="start">' +
-        '<button data-open="diff"><b>查看有哪些改动</b><span>文件列表与代码对比</span></button>' +
-        '<button data-open="timeline"><b>追踪任务执行</b><span>步骤、工具与耗时</span></button>' +
-        '<button data-open="evidence"><b>核验交付结果</b><span>声明、事实与待确认项</span></button></div>';
+        '<button data-open="diff"><b>查看文件改动</b><span>' +
+        (git ? '查看已暂存、未暂存和未跟踪的文件' : '代码对比需要 Git 工作区') + '</span></button>' +
+        '<button data-open="sessions"><b>查看历史会话</b><span>浏览已保存的任务与会话分支</span></button></div>';
+      html += '<div class="guide"><h4>发送任务后</h4>' +
+        '<p><button data-open="timeline">执行</button>查看每一步调用了哪些工具、耗时多久。</p>' +
+        '<p><b>总览</b>查看交付结果和仍需人工核对的事项。</p>' +
+        '<p><button data-open="evidence">证据</button>对照原始记录，检查结论的依据。</p></div>';
     }
     if (hasTurn) html += deliveryReport(snap);
     html += '<details class="facts"><summary>会话详情</summary>';
@@ -1360,6 +1392,7 @@ $('composer').addEventListener('submit', function (event) {
     sending = false;
     if (body && body.ok && input.value === draft) {
       input.value = '';
+      starterDraft = null;
       hideAcMenu();
     }
     renderComposerHint();
@@ -1375,6 +1408,7 @@ $('shortcuts').onclick = function () { $('help').classList.toggle('hidden'); };
 $('dismiss').onclick = function () { $('help').classList.add('hidden'); };
 
 $('input').addEventListener('input', function () {
+  starterDraft = null;
   if (state) renderComposerHint();
   renderAcMenu();
 });

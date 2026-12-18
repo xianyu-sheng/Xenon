@@ -551,6 +551,7 @@ test('an empty session shows the welcome card with the model and startup facts',
     state: {
       ...SNAPSHOT.state,
       transcript: [],
+      status: null, // bootstrap before the first live model update
       ready: {
         cwd: 'D:/work',
         mode: '单循环',
@@ -580,6 +581,7 @@ test('the welcome card surfaces a missing API key and provider failures', async 
     state: {
       ...SNAPSHOT.state,
       transcript: [],
+      status: null, // bootstrap before the first live model update
       ready: {
         cwd: 'D:/work',
         mode: '单循环',
@@ -832,4 +834,28 @@ test('patch counters restart at each hunk and header-like code stays escaped', (
     assert.match(html, /del.*<i>12<\/i>.*---x.*add.*<i>30<\/i>.*&lt;x&gt;/);
     assert.match(html, /<i>42<\/i>.*<i>61<\/i>/);
   }
+});
+
+test('starter examples are drafts for configured sessions only', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  const ready = { cwd: '/demo', models: [], setupNeeded: true };
+  const state = { ready, transcript: [], turn: { running: false } };
+  context.render({ rev: 50, state });
+  assert.doesNotMatch(element('transcript').innerHTML, /了解项目/);
+  context.render({ rev: 51, state: { ...state, status: { models: ['active'] } } });
+  assert.match(element('transcript').innerHTML, /了解项目.*审查改动.*梳理测试/s);
+  assert.doesNotMatch(element('transcript').innerHTML, /尚未配置/);
+  assert.equal(element('input').value, '');
+});
+
+test('live activity retains full escaped details behind a compact count', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  const entry = { tone: 'normal', text: 'summary', detail: 'raw <command>' };
+  context.render({ rev: 50, activity: [{ index: 0, count: 2 }],
+    state: { turn: { running: true, entries: [entry, entry] }, transcript: [] } });
+  const html = element('live').innerHTML;
+  assert.match(html, /×2.*summary.*完整记录 · 2.*&lt;command&gt;.*&lt;command&gt;/s);
+  assert.doesNotMatch(html, /<command>/);
 });
