@@ -423,8 +423,13 @@ class DirectChatMixin:
                     state = "调用失败，尝试备用模型"
                 console.print(f"[dim yellow]模型 {model_id} {state}: {e}[/dim yellow]")
 
-        error_message = f"[错误] 所有模型均调用失败: {last_error}"
-        console.print(f"[error]❌ 所有模型均调用失败: {last_error}[/error]")
+        reason = (
+            f"所有模型均调用失败: {last_error}"
+            if effective_ids
+            else "当前没有可用模型。输入 /setup 配置模型，或用 /model 选择已有模型。"
+        )
+        error_message = f"[错误] {reason}"
+        console.print(f"[error]❌ {reason}[/error]")
         # The request message was already persisted before direct execution.
         # Always close the turn after every model fails; otherwise the next
         # request creates ``user -> user`` history and the provider may answer
