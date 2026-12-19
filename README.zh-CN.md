@@ -26,7 +26,11 @@ xenon demo
 合成日志声称改动了三个文件。临时仓库里有 `calc.py` 和 `test_calc.py` 的变化，缺少 `CHANGELOG.md` 的改动。
 日志提到了 `pytest -q`，但没有独立执行证据。运行 `xenon demo --json` 查看结构化报告。
 
-**验证范围**　外部审计和默认的 MCP 核验只对照文件路径变化。通过 [Codex MCP 检查点](docs/evidence/codex-checkpoints/) 可以在编辑前后额外核对指定文字。两种检查均为零模型调用，均不证明功能正确或任务完成。
+**验证范围**　Audit 和默认 MCP 核验对照文件路径。[可选检查点](docs/evidence/codex-checkpoints/)还可跟踪指定文字或 [Python 符号](docs/evidence/pi-checkpoints/)的变化。这些检查不调用模型，也不能单独证明行为正确。
+
+**在 GitHub 上试用 Xenon Review**　向本仓库提交 PR 时，在描述的 `xenon-paths` 区块中每行填写一个预计修改的路径。直接推送到 `main` 时，Review 逐条读取第一父链上的提交说明。未声明时只列出变动，检查亮绿灯也可能代表未核验。
+
+[真实核验记录 · 6 个路径匹配](https://github.com/xianyu-sheng/Xenon/actions/runs/50469876464) · [声明示例与本地复核](docs/evidence/pr-audit/) · [反馈与误判报告](https://github.com/xianyu-sheng/Xenon/issues/540)
 
 **看一次五步编辑。** 要求保留 `add` 并新增 `multiply` 和 `double`。第 3 步哪段代码消失了？第 5 步补回来了吗？Xenon 把调用方报告的角色和实测文字变化分别列出。
 
@@ -288,7 +292,7 @@ cd frontend && npm ci && npm run build:release && cd ..
 
 ## v1.1 带来了什么
 
-1.1 让证据从「要读一长串转录」变成「打开就看」。
+以下截图记录 v1.1 的真实会话。当前开发版的界面和操作入口已有变化。
 
 <p align="center">
   <img src="docs/evidence/component-matrix/img/dashboard-grid.png" alt="两轮真实任务后的 Xenon 面板：只读轮证据为 partial，Diff 显示已验证的 calc.py 补丁，执行过程显示哈希链，证据链完整" width="900">

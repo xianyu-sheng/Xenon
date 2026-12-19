@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
 from xenon.external import OpenHandsAdapter, resolve_adapter
 
@@ -217,6 +219,70 @@ def test_sandbox_root_is_stripped_to_repo_relative(tmp_path: Path) -> None:
     assert [(item.path, item.kind.value) for item in changes] == [("a.py", "file_created")]
     # the sandbox prefix is gone from the command too, so the delete stays visible
     assert any("rm a.py" in item.command for item in commands)
+
+
+def test_host_workspace_inside_container_prefix_keeps_its_own_root(
+    tmp_path: Path,
+) -> None:
+    # No files are created outside tmp_path. Claim extraction is read-only.
+    workspace = Path("/workspace/checkout/nested")
+    if not workspace.is_absolute():
+        pytest.skip("POSIX absolute host paths only")
+    transcript = _write_stream(
+        tmp_path / "events.jsonl",
+        [
+            _assistant(
+                "c1",
+                "str_replace_editor",
+                {"command": "create", "path": str(workspace / "a.py")},
+            ),
+            _assistant(
+                "c2",
+                "str_replace_editor",
+                {"command": "create", "path": "/workspace/checkout/other/a.py"},
+            ),
+        ],
+    )
+    changes, _, _ = OpenHandsAdapter().read(transcript, workspace=workspace)
+    assert {item.path for item in changes} == {"a.py", "/workspace/checkout/other/a.py"}
+
+
+def test_sandbox_prefix_is_only_removed_at_a_directory_boundary(tmp_path: Path) -> None:
+    transcript = _write_stream(
+        tmp_path / "events.jsonl",
+        [
+            _assistant(
+                "c1",
+                "str_replace_editor",
+                {"command": "create", "path": "/workspace/project/a.py"},
+            ),
+            _assistant(
+                "c2",
+                "str_replace_editor",
+                {"command": "create", "path": "/workspace/project-old/a.py"},
+            ),
+            _assistant(
+                "c3",
+                "execute_bash",
+                {"command": "cd /workspace/project && rm /workspace/project-old/a.py"},
+            ),
+        ],
+    )
+    changes, commands, _ = OpenHandsAdapter().read(transcript, workspace=tmp_path)
+    assert {item.path for item in changes} == {"a.py", "/workspace/project-old/a.py"}
+    assert "rm /workspace/project-old/a.py" in commands[0].command
+
+
+def test_parent_component_is_not_a_sandbox_name(tmp_path: Path) -> None:
+    path = "/workspace/../outside.py"
+    transcript = _write_stream(
+        tmp_path / "events.jsonl",
+        [
+            _assistant("c1", "str_replace_editor", {"command": "create", "path": path}),
+        ],
+    )
+    changes, _, _ = OpenHandsAdapter().read(transcript, workspace=tmp_path)
+    assert changes[0].path == path
 
 
 def test_malformed_tool_calls_are_skipped_not_counted(tmp_path: Path) -> None:

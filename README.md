@@ -26,7 +26,11 @@ xenon demo
 The synthetic log claims three edits. The temporary repository shows changes to `calc.py` and `test_calc.py`, but none to `CHANGELOG.md`.
 The log mentions `pytest -q` without independent evidence that it ran. Use `xenon demo --json` for the structured report.
 
-**Scope** · External audits and default MCP verification check changed paths. Optional [Codex MCP checkpoints](docs/evidence/codex-checkpoints/) also compare literal text before and after edits. Both checks run without a model call. Neither establishes behavior or task completion.
+**Scope** · Audit and default MCP verification check changed paths. Optional checkpoints can track [literal text](docs/evidence/codex-checkpoints/) or [Python symbols](docs/evidence/pi-checkpoints/). These checks run without a model call and do not establish behavior.
+
+**Try Xenon Review on GitHub.** In a PR to this repository, list the paths you expect to change in the description’s `xenon-paths` block, one per line. For pushes to `main`, Review reads each first-parent commit message. With no declaration, a green job can mean inventory only. Check the summary for the verdict.
+
+[Real review · 6 paths matched](https://github.com/xianyu-sheng/Xenon/actions/runs/50469876464) · [Example and local check](docs/evidence/pr-audit/) · [Report a mismatch](https://github.com/xianyu-sheng/Xenon/issues/540)
 
 **Follow five edits.** Keep `add` and implement `multiply` and `double`. What disappeared in edit 3, and was it restored by delivery? Xenon shows reported roles alongside observed text changes.
 
@@ -276,7 +280,7 @@ cd frontend && npm ci && npm run build:release && cd ..
 
 ## What 1.1 adds
 
-1.1 is the release where the evidence becomes something you **look at** instead of read.
+These screenshots document a real v1.1 session. The layout and controls have since changed on `main`.
 
 <p align="center">
   <img src="docs/evidence/component-matrix/img/dashboard-grid.png" alt="Xenon dashboard after two real turns: the read-only answer is marked partial, the diff shows the verified calc.py patch, the execution panel shows the hash chain, and the evidence chain is complete" width="900">

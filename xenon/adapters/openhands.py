@@ -251,7 +251,7 @@ def _openhands_sandbox_root(records: Iterable[Mapping[str, Any]]) -> str:
 
                     parts = candidate.split("/", 3)
 
-                    if len(parts) >= 3:
+                    if len(parts) >= 3 and parts[2] not in ("", ".", ".."):
 
                         root = "/workspace/" + parts[2]
 
@@ -268,19 +268,12 @@ def _openhands_sandbox_root(records: Iterable[Mapping[str, Any]]) -> str:
 
 
 def _openhands_rootless(text: str, root: str) -> str:
-
-    """Strip the sandbox root from a path, leaving a repo-relative POSIX path."""
-
-
-
+    """Map only a full sandbox directory at the start of a shell word."""
     if not root:
-
         return text
-
-    return text.replace(root + "/", "").replace(root, "")
-
-
-
+    boundary = r"""(?<![^\s;&|('"'])""" + re.escape(root)
+    text = re.sub(boundary + "/", "", text)
+    return re.sub(boundary + r"""(?=$|[\s;&|)'"])""", ".", text)
 
 
 def read_openhands_claims(
@@ -308,6 +301,11 @@ def read_openhands_claims(
     failed = _openhands_failed_calls(records)
 
     root = _openhands_sandbox_root(records)
+    # A local checkout may itself be /workspace/repo or a nested worktree.
+    # Leave its absolute paths to ClaimBuilder, including outside siblings.
+    host = workspace.resolve()
+    if root and (host.is_relative_to(root) or host == Path("/workspace")):
+        root = ""
 
     builder = ClaimBuilder(workspace)
 
@@ -323,7 +321,7 @@ def read_openhands_claims(
 
                 builder.change(
 
-                    _openhands_rootless(raw, root),
+                    raw.removeprefix(root + "/") if root else raw,
 
                     created=command in _OPENHANDS_EDITOR_CREATE,
 
@@ -337,13 +335,13 @@ def read_openhands_claims(
 
         if name == "execute_bash":
 
-            command = arguments.get("command")
+            shell_command = arguments.get("command")
 
-            if isinstance(command, str):
+            if isinstance(shell_command, str):
 
                 builder.command(
 
-                    _openhands_rootless(command, root),
+                    _openhands_rootless(shell_command, root),
 
                     tool="execute_bash",
 

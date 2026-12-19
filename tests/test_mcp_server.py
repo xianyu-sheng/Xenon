@@ -845,14 +845,17 @@ def _refused_ledger(path: Path) -> None:
     )
 
 
-def _stub_run(tmp_path: Path, monkeypatch, *, accepted: bool, phase: str, evidence: str):
+def _stub_run(
+    tmp_path: Path, monkeypatch, *, accepted: bool, phase: str, evidence: str,
+    make_ledger=_refused_ledger,
+):
     import xenon.harness.llm as llm_mod
     import xenon.harness.runner as runner_mod
     import xenon.repl.system_config as config_mod
     import xenon.sandbox.backends as sandbox_mod
 
     ledger = tmp_path / "task.jsonl"
-    _refused_ledger(ledger)
+    make_ledger(ledger)
 
     class _Run:
         ledger_path = ledger
@@ -960,7 +963,6 @@ def _blocked_ledger(path: Path, *, cause: str | None) -> None:
     from xenon.ledger.events import EventKind, EventSource
     from xenon.ledger.store import Ledger
 
-    path.unlink(missing_ok=True)
     ledger = Ledger(path, "t")
     ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "write it"})
     veto = {"kind": "veto", "reason": "read-only mode", "scope": ["edit"]}
@@ -977,10 +979,10 @@ def test_a_blocked_run_answers_with_a_code_and_a_sentence(
 ) -> None:
     """A client that must act on a refusal needs a token, not only prose."""
 
-    server, ledger = _stub_run(
-        tmp_path, monkeypatch, accepted=False, phase="blocked", evidence="abstained"
+    server, _ = _stub_run(
+        tmp_path, monkeypatch, accepted=False, phase="blocked", evidence="abstained",
+        make_ledger=lambda path: _blocked_ledger(path, cause="permission_denied"),
     )
-    _blocked_ledger(ledger, cause="permission_denied")
 
     payload = json.loads(
         _text(_call(server, "xenon_run_task", {"objective": "write it"}))
@@ -993,10 +995,10 @@ def test_a_blocked_run_answers_with_a_code_and_a_sentence(
 def test_a_blocked_run_from_an_old_ledger_says_unknown_not_a_guess(
     tmp_path: Path, monkeypatch
 ) -> None:
-    server, ledger = _stub_run(
-        tmp_path, monkeypatch, accepted=False, phase="blocked", evidence="abstained"
+    server, _ = _stub_run(
+        tmp_path, monkeypatch, accepted=False, phase="blocked", evidence="abstained",
+        make_ledger=lambda path: _blocked_ledger(path, cause=None),
     )
-    _blocked_ledger(ledger, cause=None)
 
     payload = json.loads(
         _text(_call(server, "xenon_run_task", {"objective": "write it"}))

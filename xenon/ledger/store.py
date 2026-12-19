@@ -30,6 +30,15 @@ from xenon.ledger.events import (
 )
 
 ANCHOR_SUFFIX = ".anchor"
+_FileStamp = tuple[int, int, int, int, int] | None
+
+
+def _stamp(path: Path) -> _FileStamp:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 class LedgerError(RuntimeError):
@@ -68,10 +77,9 @@ class Ledger:
         # Serialises appends from threads that share this handle (parallel
         # child bookkeeping) and guards the tail-refresh check below.
         self._lock = threading.RLock()
-        self._written_bytes = 0
+        self._writer_state: tuple[_FileStamp, _FileStamp] | None = None
         if self.path is not None and self.path.exists():
             self._load()
-            self._written_bytes = self.path.stat().st_size
 
     @classmethod
     def open(
@@ -124,36 +132,48 @@ class Ledger:
                 hmac_key=self._hmac_key,
             )
             if self.path is not None:
-                self._written_bytes += self._write_event(event)
-                self._write_anchor_best_effort(event)
+                self._persist(event)
             self._events.append(event)
             return event
 
+    def _disk_state(self) -> tuple[_FileStamp, _FileStamp]:
+        assert self.path is not None
+        return _stamp(self.path), _stamp(self._anchor_path())
+
     def _refresh_tail_if_moved(self) -> None:
-        """Reload when another writer advanced the file under this handle.
+        """Continue only a verified extension of this writer's snapshot.
 
-        The design rule is one writer per task, but the parent process records
-        child lifecycle events and the runtime holds its own handle.  Two
-        cached copies would compute the same ``seq`` and a divergent
-        ``prev_hash``, silently forking the chain.  Reloading is cheap (it only
-        happens when the file actually grew) and keeps the chain linear.
+        Stamps are invalidation hints for sequential writers, not a file lock.
+        A newly opened writer also checks the chain before replacing its anchor.
+        Read-only snapshot verification stays independent of this fast path.
         """
-
         if self.path is None:
             return
-        try:
-            size = self.path.stat().st_size
-        except OSError:
+        state = self._disk_state()
+        if state == self._writer_state:
             return
-        if size == self._written_bytes:
+        if state == (None, None) and not self._events and self._writer_state is None:
             return
-        if size < self._written_bytes:
-            raise LedgerError("ledger shrank underneath this handle")
-        self._events = []
+        if self._writer_state and self._writer_state[1] and state[1] is None:
+            raise LedgerError("ledger anchor disappeared underneath this writer")
+        current = Ledger.open(self.path, self.task_id, self._hmac_key)
+        report = current.verify()
+        if not report.valid:
+            raise LedgerError(f"cannot continue an invalid ledger: {report.reason}")
+        # Compare the verified chain at our watermark. JSON round trips can
+        # turn tuples into lists without changing the recorded event.
+        n = self.watermark()
+        if n and (
+            current.watermark() < n or current._events[n - 1].hash != self.last_hash()
+        ):
+            raise LedgerError("ledger prefix changed underneath this writer")
+        if current._events and report.keyed != bool(self._hmac_key):
+            raise LedgerError("cannot change the ledger key mode during append")
+        if state != self._disk_state():
+            raise LedgerError("ledger moved during reload")
+        self._events = current._events
         self._load_error = ""
         self._truncated_tail = False
-        self._load()
-        self._written_bytes = self.path.stat().st_size
 
     def append_receipt(
         self, receipt: ToolReceipt, *, step_id: str | None = None
@@ -186,8 +206,7 @@ class Ledger:
             if event.task_id != self.task_id:
                 raise LedgerError("event task_id does not match the ledger")
             if self.path is not None:
-                self._written_bytes += self._write_event(event)
-                self._write_anchor_best_effort(event)
+                self._persist(event)
             self._events.append(event)
         return event
 
@@ -397,7 +416,7 @@ class Ledger:
         self._load_error = ""
         self._truncated_tail = False
         self._load()
-        self._written_bytes = self.path.stat().st_size
+        self._writer_state = None
         return corrupt
 
     # ── persistence ────────────────────────────────────────────────────
@@ -427,8 +446,8 @@ class Ledger:
                 break
             self._events.append(event)
 
-    def _write_event(self, event: Event) -> int:
-        """Append one line; returns how many bytes the file grew by."""
+    def _persist(self, event: Event) -> None:
+        """Remember file identities only after the durable append."""
 
         assert self.path is not None
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -437,7 +456,8 @@ class Ledger:
             handle.write(line)
             handle.flush()
             os.fsync(handle.fileno())
-        return len(line)
+        self._write_anchor_best_effort(event)
+        self._writer_state = self._disk_state()
 
     def _write_anchor_best_effort(self, event: Event) -> None:
         """An anchor failure must not lose a durable event; verify can catch up."""
@@ -565,6 +585,8 @@ def open_shared(
     with _SHARED_LOCK:
         existing = _SHARED_LEDGERS.get(key)
         if existing is not None:
+            if existing._hmac_key != hmac_key:
+                raise LedgerError("shared ledger key context differs")
             if task_id and existing.task_id and existing.task_id != task_id:
                 raise LedgerError(
                     f"ledger {path} belongs to task {existing.task_id!r}, "

@@ -495,6 +495,8 @@ def test_main_refuses_a_turn_while_a_command_waits_on_a_prompt(
         assert "command is in progress" in refused["error"]
 
         release.set()
+        # The command writes its last frame on a separate thread.
+        assert next_frame()["type"] == "command.result"
         send({"type": "shutdown"})
         worker.join(timeout=5)
         assert not worker.is_alive()

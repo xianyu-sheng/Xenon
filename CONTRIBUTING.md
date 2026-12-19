@@ -115,6 +115,8 @@ Windows 上 `tests/test_startup_performance.py::test_cached_startup_is_fast` 偶
 
 4. **PR 描述必须包含「CI 证据」段落**（评审的必读项，模板见 `.github/PULL_REQUEST_TEMPLATE.md`）：
 
+   [Xenon Review](docs/evidence/pr-audit/) 另行核对文件路径。请在模板的 `xenon-paths` 区块按预期范围列出仓库相对路径，重命名写新旧两条。留空只生成清单。路径匹配不能替代下面的 CI 证据。维护者直接提交到 `main` 时，每个提交正文都应附声明，推送前运行 `python docs/evidence/pr-audit/review.py --commit .`。
+
    - 附上你**实际执行的完整命令**与**完整结果行**，例如：
      - 针对性测试：`python -m pytest tests/test_xxx.py -q` → `N passed`
      - 全量离线测试：`python -m pytest tests -m "not live" -q` → 输出尾行
@@ -208,6 +210,9 @@ expected vs. actual results, and sanitized logs or error messages.
 
 4. **The PR description must include a "CI evidence" section** (required for
    review; template in `.github/PULL_REQUEST_TEMPLATE.md`):
+
+   [Xenon Review](docs/evidence/pr-audit/) checks paths separately. List expected repository-relative paths in the template’s `xenon-paths` block, including both sides of a rename. A blank block produces an inventory only. Keep the CI evidence below even when paths match. Maintainers committing directly to `main` should declare paths in each commit body and run `python docs/evidence/pr-audit/review.py --commit .` before pushing.
+
    - The exact commands you ran and their full result lines (targeted tests,
      the offline suite, and ruff).
    - New or modified tests **must fail without your change** — state how you

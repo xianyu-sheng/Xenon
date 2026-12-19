@@ -12,9 +12,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import xenon.kernel  # noqa: F401 — ledger<->kernel import cycle
 from xenon.ledger.events import EventKind, EventSource
-from xenon.ledger.store import Ledger, open_shared
+from xenon.ledger.store import Ledger, LedgerError, open_shared
 from xenon.ledger.tree import verify_tree
 
 
@@ -46,6 +48,119 @@ def test_a_second_handle_cannot_fork_the_chain(tmp_path: Path) -> None:
     reader = Ledger.open(path, "t1")
     assert reader.verify().valid
     assert [event.seq for event in reader.read()] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    "change", ["deleted", "shorter", "same_size", "longer", "anchor"]
+)
+def test_changed_storage_cannot_reuse_a_stale_tail(tmp_path: Path, change: str) -> None:
+    path = tmp_path / "task.jsonl"
+    anchor = tmp_path / "task.jsonl.anchor"
+    writer = open_shared(path, "t1")
+    _append(writer)
+    if change == "deleted":
+        path.unlink()
+    elif change == "shorter":
+        path.write_bytes(b"")
+    elif change == "anchor":
+        anchor.write_text("[]", encoding="utf-8")
+    else:
+        # Even an internally valid replacement with its own matching anchor
+        # must share the writer's previous prefix.
+        other = Ledger(tmp_path / "other", "t1")
+        other.append(EventKind.STATE_TRANSITION, EventSource.RUNTIME, {"note": "y"})
+        assert other.path.stat().st_size == path.stat().st_size
+        if change == "longer":
+            _append(other)
+        other.path.replace(path)
+        (tmp_path / "other.anchor").replace(anchor)
+        assert Ledger.open(path).verify().valid
+    before = path.read_bytes() if path.exists() else None
+    checkpoint = anchor.read_bytes()
+    for _ in range(2):
+        with pytest.raises(LedgerError):
+            _append(writer)
+    assert (path.read_bytes() if path.exists() else None) == before
+    assert anchor.read_bytes() == checkpoint
+    assert writer.watermark() == 1
+
+
+def test_reopening_does_not_overwrite_a_conflicting_anchor(tmp_path: Path) -> None:
+    path = tmp_path / "task.jsonl"
+    _append(Ledger(path, "t1"))
+    (tmp_path / "task.jsonl.anchor").write_text('{"seq":2}', encoding="utf-8")
+    with pytest.raises(LedgerError):
+        _append(Ledger.open(path))
+    assert not Ledger.open(path).verify().valid
+
+
+def test_shared_writer_rejects_another_key_context(tmp_path: Path) -> None:
+    path = tmp_path / "task.jsonl"
+    writer = open_shared(path, "t1", b"first")
+    _append(writer)
+    for key in (None, b"other"):
+        with pytest.raises(LedgerError):
+            open_shared(path, "t1", key)
+    assert open_shared(path, "t1", b"first") is writer
+
+
+def test_verified_growth_preserves_json_equivalent_payloads(tmp_path: Path) -> None:
+    path = tmp_path / "task.jsonl"
+    writer = open_shared(path, "t1")
+    writer.append(EventKind.STATE_TRANSITION, EventSource.RUNTIME, {"steps": (1, 2)})
+    _append(Ledger.open(path))
+    _append(writer)
+    fresh = Ledger.open(path)
+    assert fresh.watermark() == 3 and fresh.verify().valid
+
+
+def test_anchor_loss_requires_an_explicit_reopen(tmp_path: Path) -> None:
+    path = tmp_path / "task.jsonl"
+    writer = open_shared(path, "t1")
+    _append(writer)
+    (tmp_path / "task.jsonl.anchor").unlink()
+    with pytest.raises(LedgerError):
+        _append(writer)
+    # A fresh reader retains the documented anchor-optional behavior.
+    assert Ledger.open(path).verify().valid
+
+
+def test_imported_event_cannot_switch_an_existing_ledger_to_keyed(tmp_path: Path) -> None:
+    path = tmp_path / "task.jsonl"
+    source = Ledger.in_memory("t1")
+    _append(source)
+    Ledger(path, "t1").append_event(source.read()[0])
+    with pytest.raises(LedgerError, match="key mode"):
+        _append(Ledger.open(path, hmac_key=b"other"))
+    assert Ledger.open(path).verify().valid
+    assert Ledger.open(path).watermark() == 1
+
+
+def test_another_append_during_reload_requires_a_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "task.jsonl"
+    writer = Ledger(path, "t1")
+    _append(writer)
+    other = Ledger.open(path)
+    _append(other)
+    original = writer._disk_state
+    checks = 0
+
+    def observe():
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            _append(other)
+        return original()
+
+    monkeypatch.setattr(writer, "_disk_state", observe)
+    with pytest.raises(LedgerError, match="moved during reload"):
+        _append(writer)
+    assert writer.watermark() == 1
+    _append(writer)
+    fresh = Ledger.open(path)
+    assert fresh.watermark() == 4 and fresh.verify().valid
 
 
 def _child(path: Path, parent_task_id: str) -> Ledger:
