@@ -67,6 +67,29 @@ xenon.exe (ConPTY) ⇄│ KernelHost（stdio NDJSON）                          
 
 [查看交付报告](img/delivery-report.png) · [查看第 4–6 步的工具回执](img/step-timeline.png)
 
+## 长任务与前端架构审计
+
+[查看长任务翻页示例](img/long-session.png)（模拟 10,001 条记录）。
+
+| 边界 | 发现和处理 | 仍需关注 |
+|---|---|---|
+| Python 宿主 → SessionController | 保留原始回执、权限、交付和证据，分页仅作用于展示 | 当前会话保留范围和磁盘账本不同 |
+| `state.ts` → Ink | 从末尾生成最近活动，保留最近警告或错误。实时和历史记录共用页码计算 | 单条超长输出仍会换行，页容量按条数计算 |
+| Dashboard 服务 | 合并同一批更新，比较快照后复用序列化结果，不再二次序列化完整状态 | SSE 仍发送完整快照。后续先测网络和解析成本，再决定是否改变协议 |
+| Dashboard 页面 | 原先折叠时也生成整份日志。实时与历史共用 `records.ts`，超过 40 条才按需分页 | 主脚本仍负责面板调度，继续按独立交互拆分，避免重复管理状态 |
+| 样式与交互 | 删除旧并排视图的无效规则。状态有文字标签，保留原序号。翻回旧页后不跳页，点“最新”继续跟随 | 不同平台字体和终端模拟器会影响实际行高 |
+
+### 界面验收
+
+- 使用已有主题变量。青色标识当前选择，琥珀色提示待处理事项，红色提示错误。状态必须有文字，不能只靠颜色。
+- 窄屏允许控件换行。长记录在独立区域滚动，输入草稿应保留，审批按钮必须能点击。
+- 在 `frontend` 运行 `npm ci`、`npm run build`、`npm test`。浏览器检查另需 Python Playwright 和 Chrome。
+  在仓库根目录运行 `python frontend/scripts/check_layout.py`，也可以设置 `CHROME_BIN` 指向本机 Chromium。
+  使用 320、390、1024、1440 像素四种宽度，检查折叠、翻页、实时追加、审批和任务结束。可设置 `XENON_LAYOUT_SHOTS` 保存截图。
+- 性能复测使用上述脚本的 `START` 和 `FIXTURE`。在同一浏览器下折叠一万条记录，逐帧改变 `status.steps`，
+  从调用 `update` 到读取 `#live.offsetHeight` 计时，预热 4 次后比较 30 次的中位数。
+  CI 约束折叠时零条详情节点、展开最多 40 条，耗时只做观察。
+
 ## 模型、权限与配置
 
 [模型选择](img/picker-model.png) · [权限模式](img/picker-permissions.png) · [配置菜单](img/picker-setup.png)

@@ -6,7 +6,7 @@
  * answers questions and runs turns — it renders nothing.
  */
 
-import { Box, Text, useApp, useInput } from 'ink';
+import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import {
@@ -23,6 +23,7 @@ import {
   activeFileQuery,
   applyFileCompletion,
   completeCommand,
+  tracePage,
 } from './state.js';
 import { TerminalTitle } from './terminalTitle.js';
 import {
@@ -148,6 +149,9 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
   );
   const state = snapshot.state;
   const commandRunning = snapshot.commandRunning;
+  const { stdout } = useStdout();
+  const pageSize = Math.max(2, Math.min(20, (stdout.rows || 24) - 10));
+  const [page, setPage] = useState<number | null>(null);
   const [historyIndex, setHistoryIndex] = useState(0);
   const history = useMemo(() => state.transcript.filter(block =>
     block.kind === 'turn' && (block.ledger || block.lines.length)
@@ -156,6 +160,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
   const selected = showHistory ? history[historyIndex] : undefined;
   useEffect(() => {
     setHistoryIndex(0);
+    setPage(null);
     setDetailsExpanded(false);
   }, [state.turn.running]);
   const fileResults = snapshot.fileResults;
@@ -312,15 +317,27 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
 
     if (key.ctrl && input === 'o') {
       setHistoryIndex(0);
+      setPage(null);
       setDetailsExpanded((value) => !value);
       return;
     }
 
-    if (showHistory && key.escape) {
+    const browsing = detailsExpanded && !state.prompt && !state.turn.approval;
+    if (browsing && (key.pageUp || key.pageDown)) {
+      const count = selected ? (selected.details ?? selected.lines).length : state.turn.entries.length;
+      setPage(previous => {
+        const { current, last } = tracePage(count, pageSize, previous);
+        const next = Math.max(0, current + (key.pageUp ? -1 : 1));
+        return next >= last ? null : next;
+      });
+      return;
+    }
+    if (browsing && key.escape) {
       setDetailsExpanded(false);
       return;
     }
     if (selected && !buffer && (key.leftArrow || key.rightArrow)) {
+      setPage(null);
       setHistoryIndex(index => Math.max(0, Math.min(history.length - 1, index + (key.leftArrow ? 1 : -1))));
       return;
     }
@@ -465,7 +482,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
       {showTurn && (
         <Box flexDirection="column" marginTop={1}>
           <Text bold>{`❯ ${turn.objective}`}</Text>
-          <Timeline entries={turn.entries} expanded={detailsExpanded} />
+          <Timeline entries={turn.entries} expanded={detailsExpanded && !turn.approval && !state.prompt} page={page} size={pageSize} />
           <StatusLine
             running={turn.running}
             phase={state.status?.phase}
@@ -495,7 +512,7 @@ export function App({ args }: { args: CliArgs }): React.ReactElement {
 
       {state.error ? <Text color="red">{state.error}</Text> : null}
 
-      {selected && <TurnTrace block={selected} />}
+      {selected && <TurnTrace block={selected} page={page} size={pageSize} />}
       {!turn.approval && !state.prompt && (
         <>
           {fileVisible.length > 0 && (

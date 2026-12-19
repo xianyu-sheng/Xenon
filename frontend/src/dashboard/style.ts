@@ -221,8 +221,16 @@ kbd { color: var(--dim); }
 .live .recent > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live .recent b { color: var(--accent); }
 .live:has(details[open]) .recent { display: none; }
-.live li, .trace .lines li { white-space: pre-wrap; }
+.live li { white-space: pre-wrap; }
 .live summary { color: var(--dim); font-size: 12px; }
+.record-nav { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; }
+.record-nav span { margin-right: auto; color: var(--accent); font-variant-numeric: tabular-nums; }
+.record-nav button { padding: 3px 8px; }
+.record-page ol { max-height: 32dvh; overflow-y: auto; scrollbar-gutter: stable; list-style-position: inside; }
+.live .record-page ol, .trace .record-page ol { padding: 6px; }
+.record-page li::marker { color: var(--dim); }
+#live:has(.record-page ol) { max-height: 55dvh; }
+.left:has(.card) #live { max-height: 16dvh; }
 .welcome .examples { display: grid; gap: 7px; margin-top: 16px; }
 .welcome .examples button { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 16px; text-align: left; padding: 10px 14px; background: var(--panel2); }
 .welcome .examples button:hover { background: var(--panel); border-color: var(--accent); }
@@ -321,8 +329,6 @@ body.gridmode #guide { display: none; }
 .gridcell .metrics { margin-top: 4px; }
 body.gridmode #grid { display: grid; }
 body.gridmode #panel { display: none; }
-.side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.side pre { margin: 0; }
 .flow { display: flex; flex-wrap: wrap; gap: 8px; }
 .step { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 150px; max-width: 240px; background: var(--panel2); }
 .step.current { border-color: var(--accent); box-shadow: 0 0 8px rgba(103, 232, 249, .25); }
@@ -346,7 +352,6 @@ body.gridmode #panel { display: none; }
   main { grid-template-columns: 1fr; height: auto; overflow: visible; }
   .right { border-top: 1px solid var(--line); min-height: 420px; }
   .transcript { flex: auto; max-height: 55dvh; }
-  .side { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   header { flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; }
@@ -355,6 +360,8 @@ body.gridmode #panel { display: none; }
   #project:not(:empty)::before { display: none; }
   .transcript, .panel { padding: 16px; }
   .question { max-width: 96%; }
+  .record-nav span { flex-basis: 100%; }
+  .live .record-page ol { max-height: 24dvh; }
   .welcome { margin-top: 0; }
   .welcome::before { width: 38px; height: 34px; margin-bottom: 8px; }
   #context meter { display: none; }

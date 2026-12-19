@@ -533,20 +533,32 @@ export function completeCommand(commands: CommandInfo[], prefix: string): Comman
 /** A view onto the original entries. Never group by truncated display text. */
 export function activityRows(entries: TimelineEntry[], limit: number) {
   const rows: { index: number; count: number }[] = [];
-  let lastAlert = -1;
-  for (let index = 0; index < entries.length; index++) {
+  // Walk backwards so a compact view only materializes its visible rows.
+  // After filling the window, scan earlier entries only for a missed alert.
+  let hasAlert = false;
+  for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index]!;
-    const previous = entries[index - 1];
-    if (previous && previous.kind === entry.kind && previous.tone === entry.tone &&
-        previous.detail === entry.detail && previous.text === entry.text) {
-      rows[rows.length - 1]!.count++;
-    } else {
-      rows.push({ index, count: 1 });
+    const alert = entry.tone === 'error' || entry.tone === 'warn';
+    if (rows.length >= limit && !alert) continue;
+    const end = index;
+    while (index > 0) {
+      const previous = entries[index - 1]!;
+      if (previous.kind !== entry.kind || previous.tone !== entry.tone ||
+          previous.detail !== entry.detail || previous.text !== entry.text) break;
+      index--;
     }
-    if (entry.tone === 'error' || entry.tone === 'warn') lastAlert = rows.length - 1;
+    if (rows.length === limit) rows.pop();
+    rows.push({ index, count: end - index + 1 });
+    hasAlert ||= alert;
+    if (rows.length >= limit && (hasAlert || limit === 1)) break;
   }
-  const recent = rows.slice(-limit);
-  // Keep the latest warning visible even during a long run of routine events.
-  if (lastAlert >= 0 && lastAlert < rows.length - limit && limit > 1) recent[0] = rows[lastAlert]!;
-  return recent;
+  return rows.reverse();
+}
+
+/** Page numbers are anchored at the beginning. null follows the newest page. */
+export function tracePage(length: number, size: number, page: number | null) {
+  const last = Math.max(0, Math.ceil(length / size) - 1);
+  const current = Math.min(last, Math.max(0, page ?? last));
+  const start = current * size;
+  return { last, current, start, end: Math.min(length, start + size) };
 }

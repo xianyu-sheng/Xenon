@@ -25,6 +25,7 @@ import type {
 } from './protocol.js';
 import {
   activityRows,
+  tracePage,
   type ReadyState,
   type TimelineEntry,
   type TranscriptBlock,
@@ -188,10 +189,16 @@ export function StartupSummary({ ready }: { ready: ReadyState }): React.ReactEle
 
 // ── live turn ───────────────────────────────────────────────────────
 
+function PageHint({ start, end, total }: { start: number; end: number; total: number }) {
+  if (start === 0 && end === total) return null;
+  return <Text dimColor>{`  ${start + 1}–${end} / ${total} · PgUp / PgDn 翻页`}</Text>;
+}
+
+type TraceProps = { page?: number | null; size?: number };
+
 export function Timeline({
-  entries,
-  expanded = false,
-}: {
+  entries, expanded = false, page = null, size = 20,
+}: TraceProps & {
   entries: TimelineEntry[];
   expanded?: boolean;
 }): React.ReactElement {
@@ -199,14 +206,18 @@ export function Timeline({
   // scrollback when the live frame alone fills the screen.
   const { stdout } = useStdout();
   const limit = Math.max(2, Math.min(8, (stdout.rows || 24) - 12));
+  const { start, end } = tracePage(entries.length, size, page);
   const rows = useMemo(
-    () => expanded ? entries.map((_, index) => ({ index, count: 1 })) : activityRows(entries, limit),
-    [entries, expanded, limit],
+    () => expanded
+      ? entries.slice(start, end).map((_, offset) => ({ index: start + offset, count: 1 }))
+      : activityRows(entries, limit),
+    [entries, expanded, limit, start, end],
   );
   const hidden = entries.length - rows.length;
   return (
     <Box flexDirection="column">
-      {hidden > 0 && <Text dimColor>{`  已折叠 ${hidden} 条记录 · Ctrl+O 展开`}</Text>}
+      {expanded && <PageHint start={start} end={end} total={entries.length} />}
+      {!expanded && hidden > 0 && <Text dimColor>{`  已折叠 ${hidden} 条记录 · Ctrl+O 展开`}</Text>}
       {rows.map(({ index, count }) => {
         const entry = entries[index]!;
         const repeat = count > 1 ? `×${count} ` : '';
@@ -336,11 +347,14 @@ export function Transcript({
 }
 
 /** Static output cannot be expanded in place. Recall a turn above the input. */
-export function TurnTrace({ block }: { block: TranscriptBlock }): React.ReactElement {
+export function TurnTrace({ block, page = null, size = 20 }: TraceProps & { block: TranscriptBlock }): React.ReactElement {
+  const lines = block.details ?? block.lines;
+  const { start, end } = tracePage(lines.length, size, page);
   return (
     <Box flexDirection="column" marginTop={1}>
       <Text color="cyan" wrap="truncate-end">{`执行记录 · ${block.title}`}</Text>
-      {(block.details ?? block.lines).map((line, index) => (
+      <PageHint start={start} end={end} total={lines.length} />
+      {lines.slice(start, end).map((line, index) => (
         <LinkLine key={index} text={`  ${line}`} />
       ))}
       {block.ledger && <LinkLine dimColor text={`账本 ${block.ledger}`} />}

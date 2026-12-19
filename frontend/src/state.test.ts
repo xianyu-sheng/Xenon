@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { parseFrame, type KernelFrame } from './protocol.js';
 import {
   activeFileQuery,
+  activityRows,
   applyFileCompletion,
   completeCommand,
   emptyApp,
@@ -537,4 +538,16 @@ test('turn and command recovery use the same host classification, never message 
   assert.match(transcript[0]?.recovery ?? '', /网络.*重试/);
   assert.match(transcript[2]?.recovery ?? '', /permissions/);
   assert.doesNotMatch(transcript[2]?.recovery ?? '', /网络|重试/);
+});
+
+test('alerts outside the activity window keep their repeat count and chronological order', () => {
+  const rows = Array.from({ length: 10000 }, (_, id) => ({
+    id, kind: 'tool' as const, text: String(id), detail: String(id), tone: 'normal' as const,
+  }));
+  const warning = { id: 0, kind: 'warning' as const, text: '!', detail: '!', tone: 'warn' as const };
+  const entries = [warning, warning, ...rows];
+  assert.deepEqual(activityRows(entries, 3), [
+    { index: 0, count: 2 }, { index: 10000, count: 1 }, { index: 10001, count: 1 },
+  ]);
+  assert.equal(activityRows(entries, Infinity).length, 10001);
 });

@@ -8,11 +8,13 @@
 import { DIFF_VIEWS } from './diff.js';
 import { approvalCopy, evidenceLabels } from '../presentation.js';
 import { PROMPT_VIEWS } from './prompts.js';
+import { RECORD_VIEWS } from './records.js';
 import { REPORT_VIEWS } from './report.js';
 
 export const DASHBOARD_SCRIPT = String.raw`'use strict';
 var evidenceLabels = ${JSON.stringify(evidenceLabels)};
 ${REPORT_VIEWS}
+${RECORD_VIEWS}
 var BT = String.fromCharCode(96);
 var token = new URLSearchParams(location.search).get('t') || '';
 var state = null;
@@ -150,7 +152,7 @@ function render(payload) {
   lastRev = payload.rev;
   renderMeta();
   renderTranscript();
-  renderLive(payload.activity);
+  renderLive(payload.activity, turnId !== previousTurnId);
   renderCards();
   renderComposerHint();
   if (wasEditing && oldPrompt !== (state.prompt && state.prompt.id)) {
@@ -165,7 +167,7 @@ function render(payload) {
     loadPanel();
   }
   if (boundary) {
-    if (activeTab === 'overview' && !initial) {
+    if (activeTab === 'overview' && (!initial || state.turn.running)) {
       if (refreshTimer) clearTimeout(refreshTimer);
       lastPanelKey = panelKey();
       loadOverview($('panel'));
@@ -358,7 +360,7 @@ function renderTurn(block) {
     html += '<details class="trace" data-record="' + esc(block.id) + '"' +
       (!block.answer && lines.length && lines.length <= 3 ? ' open' : '') + '><summary>' +
       (lines.length ? '执行记录' : '账本') + ' <span>' + esc(counts) + '</span></summary>';
-    if (lines.length) html += '<ol class="lines"><li>' + lines.map(esc).join('</li><li>') + '</li></ol>';
+    if (lines.length) html += recordBody(lines);
     if (block.ledger) html += '<div class="metrics">账本 ' + esc(block.ledger) + '</div>';
     html += '</details>';
   } else if (counts) html += '<div class="metrics">' + esc(counts) + '</div>';
@@ -396,12 +398,17 @@ function renderTranscript() {
   var box = $('transcript');
   var atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
   var expanded = Array.from(box.querySelectorAll('details[data-record][open]'), function (node) {
-    return node.getAttribute('data-record');
+    return [node.getAttribute('data-record'), recordStart(node)];
   });
-  var changed = paint(box, html || '<div class="empty">还没有对话。在下方输入任务，或在终端里继续。</div>');
+  var changed = paint(box, html || (state.turn.running ? '' :
+    '<div class="empty">还没有对话。在下方输入任务，或在终端里继续。</div>'));
   if (changed) {
+    var byId = new Map(blocks.map(function (block) { return [String(block.id), block]; }));
+    var pages = new Map(expanded);
     box.querySelectorAll('details[data-record]').forEach(function (node) {
-      if (expanded.includes(node.getAttribute('data-record'))) node.open = true;
+      var id = node.getAttribute('data-record'), block = byId.get(id);
+      if (pages.has(id)) node.open = true;
+      bindRecord(node, block.details && block.details.length ? block.details : block.lines || [], pages.get(id));
     });
     var fills = box.querySelectorAll('button[data-fill]');
     for (var f = 0; f < fills.length; f += 1) {
@@ -439,47 +446,6 @@ function renderReport(report) {
       ' · 节省 ¥' + esc(t.saved_cny) + '（' + esc(t.savings_pct) + '%）</div>';
   }
   return html;
-}
-
-function renderLive(activity) {
-  var turn = state.turn || {};
-  if (!turn.running) { paint($('live'), ''); return; }
-  var html = '<div class="live"><div class="obj">' + esc(turn.objective) + '</div>';
-  var entries = turn.entries || [];
-  var rows = activity || entries.map(function (_, index) { return { index: index, count: 1 }; }).slice(-3);
-  var live = $('live');
-  var prior = live.querySelectorAll('details[open]').length;
-  if (entries.length) {
-    html += '<div class="recent">';
-    rows.forEach(function (row) {
-      var entry = entries[row.index];
-      html += '<div style="color:' + toneColor(entry.tone) + '">' +
-        (row.count > 1 ? '<b>×' + row.count + '</b> ' : '') + esc(entry.text) + '</div>';
-    });
-    html += '</div><details' + (prior ? ' open' : '') + '><summary>完整记录 · ' + entries.length + '</summary><ol>';
-    entries.forEach(function (entry) {
-      html += '<li style="color:' + toneColor(entry.tone) + '">' + esc(entry.detail || entry.text) + '</li>';
-    });
-    html += '</ol></details>';
-  }
-  html += '<div class="status">';
-  var status = state.status || {};
-  if (status.phase) html += esc(status.phase) + ' · ';
-  html += '步骤 ' + esc(status.steps == null ? 0 : status.steps) + ' · 工具 ' + esc(status.tool_calls == null ? 0 : status.tool_calls);
-  if (status.stalled_seconds) html += ' · 停滞 ' + esc(status.stalled_seconds) + 's';
-  if (turn.providerNote) html += ' · ' + esc(turn.providerNote);
-  if (turn.cancelling) html += ' · 正在取消…';
-  html += '</div></div>';
-  var follow = !prior && live.scrollTop + live.clientHeight >= live.scrollHeight - 40;
-  if (paint(live, html) && follow) live.scrollTop = live.scrollHeight;
-}
-
-function toneColor(tone) {
-  if (tone === 'error') return 'var(--red)';
-  if (tone === 'warn') return 'var(--amber)';
-  if (tone === 'success') return 'var(--green)';
-  if (tone === 'muted') return 'var(--dim)';
-  return 'var(--fg)';
 }
 
 ${PROMPT_VIEWS}

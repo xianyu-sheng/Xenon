@@ -141,3 +141,25 @@ test('prompt selection follows a bounded window and secret prompts hide all choi
     }
   }
 });
+
+test('terminal live and finished traces can return to old pages during a long run', () => {
+  const entries = Array.from({ length: 10001 }, (_, id) => ({
+    id, kind: 'tool' as const, tone: 'normal' as const, text: 'cmd-' + id, detail: 'record-' + id,
+  }));
+  const block: TranscriptBlock = {
+    id: 1, kind: 'turn', title: 'review', lines: entries.map(entry => entry.detail), tone: 'normal',
+  };
+  for (const page of [0, 100, null]) {
+    for (const view of [
+      <Timeline entries={entries} expanded page={page} size={8} />,
+      <TurnTrace block={block} page={page} size={8} />,
+    ]) {
+      const { stdout, read } = terminal(72);
+      render(view, { stdout, patchConsole: false }).unmount();
+      assert.match(read(), /PgUp .*PgDn/);
+      const records = read().match(/record-\d+/g) ?? [];
+      assert.equal(records.length, page === null ? 1 : 8);
+      assert.equal(records[0], 'record-' + (page === null ? 10000 : page * 8));
+    }
+  }
+});

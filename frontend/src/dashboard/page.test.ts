@@ -871,3 +871,22 @@ test('structured picker keeps original values, current state and escaped output'
   assert.doesNotMatch(secret, /hidden-key|provider|data-prompt/);
   assert.match(context.renderTurn({ title: 'x', recovery: '<hint>' }), /&lt;hint&gt;/);
 });
+
+test('large record views build only the selected page, keeping original numbers', async () => {
+  const { context, element } = buildPage();
+  await settle();
+  const entries = Array.from({ length: 10001 }, (_, index) => ({
+    text: 'run ' + index, detail: 'detail <' + index + '>', tone: 'normal',
+  }));
+  context.render({ rev: 500, state: { turn: { running: true, entries }, transcript: [] } });
+  assert.match(element('live').innerHTML, /run 10000.*完整记录 · 10001/s);
+  assert.doesNotMatch(element('live').innerHTML, /detail &lt;/);
+  const first = context.recordPage(entries, 0);
+  assert.equal((first.match(/<li /g) || []).length, 40);
+  assert.match(first, /1–40 .*detail &lt;39&gt;/s);
+  assert.doesNotMatch(first, /detail &lt;40&gt;/);
+  assert.match(context.recordPage(entries, null), /start="10001".*detail &lt;10000&gt;/s);
+  const finished = context.renderTurn({ id: 9, lines: entries.map(row => row.detail), answer: 'done' });
+  assert.match(finished, /done.*record-page/s);
+  assert.doesNotMatch(finished, /detail &lt;/);
+});

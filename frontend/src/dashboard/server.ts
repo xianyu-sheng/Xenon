@@ -93,7 +93,6 @@ export class DashboardServer {
   private server: Server | null = null;
   private url: string | null = null;
   private rev = 0;
-  private lastPayload = '';
   private lastSignature = '';
   private readonly clients = new Set<ServerResponse>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -128,7 +127,6 @@ export class DashboardServer {
 
     this.rev = 0;
     this.lastSignature = this.signature();
-    this.lastPayload = this.serialize();
     this.server = createServer((req, res) => {
       try {
         this.route(req, res);
@@ -188,21 +186,17 @@ export class DashboardServer {
 
   // ── state broadcast ────────────────────────────────────────────────
   private signature(): string {
-    const snapshot = this.controller.getSnapshot();
+    const { state, commandRunning } = this.controller.getSnapshot();
     return JSON.stringify({
-      state: snapshot.state,
-      commandRunning: snapshot.commandRunning,
+      state, commandRunning,
+      activity: state.turn.running ? activityRows(state.turn.entries, 3) : undefined,
     });
   }
 
+  // The signature is already the complete JSON object except for its revision.
+  // Keep a single serialized copy even for a long conversation.
   private serialize(): string {
-    const snapshot = this.controller.getSnapshot();
-    return JSON.stringify({
-      rev: this.rev,
-      activity: snapshot.state.turn.running ? activityRows(snapshot.state.turn.entries, 3) : undefined,
-      state: snapshot.state,
-      commandRunning: snapshot.commandRunning,
-    });
+    return `{"rev":${this.rev},${this.lastSignature.slice(1)}`;
   }
 
   /**
@@ -228,8 +222,8 @@ export class DashboardServer {
     if (signature === this.lastSignature) return;
     this.lastSignature = signature;
     this.rev += 1;
-    this.lastPayload = this.serialize();
-    const frame = `id: ${this.rev}\nevent: state\ndata: ${this.lastPayload}\n\n`;
+    if (!this.clients.size) return;
+    const frame = `id: ${this.rev}\nevent: state\ndata: ${this.serialize()}\n\n`;
     for (const client of this.clients) client.write(frame);
   }
 
@@ -338,7 +332,7 @@ export class DashboardServer {
     const header = req.headers['last-event-id'];
     const last = header === undefined ? Number.NaN : Number.parseInt(String(header), 10);
     if (!Number.isFinite(last) || last < this.rev) {
-      res.write(`id: ${this.rev}\nevent: state\ndata: ${this.lastPayload}\n\n`);
+      res.write(`id: ${this.rev}\nevent: state\ndata: ${this.serialize()}\n\n`);
     }
     req.on('close', () => {
       this.clients.delete(res);
