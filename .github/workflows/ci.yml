@@ -149,9 +149,17 @@ jobs:
         run: python -m mypy
 
   frontend:
-    name: Frontend (TS)
-    runs-on: ubuntu-latest
+    name: ${{ matrix.check }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Preserve the original Linux check name for branch protection.
+          - { os: ubuntu-latest, check: "Frontend (TS)" }
+          - { os: windows-latest, check: "Frontend (Windows)" }
+          - { os: macos-latest, check: "Frontend (macOS)" }
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -174,6 +182,7 @@ jobs:
       # shipped, not merely present in node_modules.  Audit runtime deps only —
       # dev-only advisories should not turn this job red.
       - name: Audit runtime dependencies
+        if: runner.os == 'Linux'
         working-directory: frontend
         run: npm audit --omit=dev --audit-level=high
 
@@ -188,6 +197,16 @@ jobs:
       - name: Test
         working-directory: frontend
         run: npm test
+
+      # Exercise the compiled page in the Chrome supplied by the hosted
+      # runner. No package or browser download is needed by Xenon users.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Dashboard layout and long session regression
+        run: |
+          python -m pip install playwright==1.56.0
+          python frontend/scripts/check_layout.py
 
   pi-tee:
     # The Pi adapter is the only thing that records other harnesses' calls
