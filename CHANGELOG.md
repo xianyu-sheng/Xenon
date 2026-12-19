@@ -4,69 +4,42 @@
 
 ## [Unreleased]
 
-- 交付报告与恢复会话从账本读取验证结论。快照冲突或损坏会阻断报告门禁与严格验证，
-  具体原因见 integrity.snapshot。快照缺失不影响有完整证据的账本。
+## [1.2.1] — 2026-12-19
 
-- 文件声明按工作区和完整路径核对，保留大小写与前导点。Git 基线比较覆盖重命名两端，并排除已恢复的跟踪文件。
+本次更新让你更容易看清 Agent 改了哪些文件、哪些结果有证据支持，以及还有什么需要复核。升级后可直接运行 `xenon demo`，用临时 Git 仓库体验一次离线审计，无需 API Key。
 
-- 报告、门禁与回放共用当前未完成项清单。后续证据关闭的历史缺口不再触发警告，同一要求重新打开后仍会计入。
+### 升级时请注意
 
-- 交付报告和 MCP 在 failed_file_effects 的 followups 中按顺序保留同一路径的后续回执。
-  relation 与最近一次失败时的内容比较，changed 来自后续工具自身。两者均不代表任务修复成功。
-- 交付时按最后一次成功变更检查提交路径。删除后重建需重新核对内容，已删除的路径若重新出现则拒绝通过。
+- **接入审计结果的程序**请读取外部报告的 `evidence_status` 或 MCP `xenon_verify` 的 `verdict`。当 `verification_scope=file_path` 时，`verified` 只表示路径匹配，`answer_verified` 仍为 `false`。
+- **批量编辑**必须显式传入 `content` 或 `new_text`。要清空文件或删除匹配文字，请传空字符串。
+- **续写账本**时，如果原有前缀发生变化或锚点冲突，Xenon 会停止追加。请保留原文件和锚点，检查修改来源后再继续。每个任务仍需使用单一写入者。
 
-- 交付报告和 MCP xenon_evidence 兼容回执中的 paths 和旧版 path。delivery.failed_file_effects
-  单独列出失败或超时调用当时报告的文件变化，后续操作可能覆盖这些变化。
+### 终端和 Dashboard
 
-- 文件写入或编辑回滚报错时，重新比较目标文件与操作前的快照。失败回执只记录确认残留的变化，
-  无法复查的路径在工具原始结果中列入 unverified_paths。
+- 欢迎界面只在启动时显示一次。状态栏移到输入区下方，任务结束后优先展示回答、交付状态和待处理问题。
+- 终端与浏览器共享模型选择、权限、初始设置和错误恢复入口。审批时展示授权范围，工作区差异带有行号。
+- 长会话中的重复活动可折叠，详细记录可分页查看。按时间顺序追踪计划步骤、工具回执和验证结果，区分 Git 变化和交付结论。
 
-- 批量写入和替换必须提供 content 或 new_text。清空文件或删除匹配文字请显式传空字符串。
-  写入失败时不再根据请求路径推断文件已创建。工具明确报告的部分变化仍记入回执。
-- CI 按标记运行离线端到端测试，覆盖真实网关和终端交互。构建后从独立环境运行
-  [安装包与 MCP 联合检查](docs/evidence/finish-runtime/)。
+### Audit、MCP 和 Xenon Review
 
-- 工具执行器每次处理器返回后只转换一次结果，保留旧版字典和来源信息。
-  修复写入结果缓存失败后重复执行已成功工具的问题，以及 submit_plan 的 plan 参数
-  在审批前被过滤的问题。[实测对照](docs/evidence/finish-runtime/)
+- 新增 `xenon demo --json`。文件声明按完整工作区路径核对，保留大小写和前导点，覆盖重命名两端，排除已还原的跟踪文件。修正 OpenHands 对本机嵌套工作区和同名前缀目录的误判。
+- [MCP 检查点](docs/evidence/codex-checkpoints/)可跟踪指定文字和 Python 符号的变化，记录工具、调用 ID、重叠操作及未结束调用。指定 `--ledger-dir` 后可在重启后续接或回放。角色来自调用方，未采样的中间操作无法追溯。
+- [Pi 扩展](integrations/pi/xenon-checkpoints/)和实验性的 [Codex 与 Claude Code 钩子](integrations/hooks/)可在工具操作前后采样。
+- 本仓库启用 [Xenon Review](docs/evidence/pr-audit/)。PR 描述和直接推送到 main 的提交说明都可以提供 `xenon-paths` 声明。缺少声明只生成清单，不授予核验结论。[反馈与误判报告](https://github.com/xianyu-sheng/Xenon/issues/540)
 
-- Runtime 复用预检、声明解析和交付事件中的序列化结果，统一计划恢复和账本的摘要计算。
-  重试时每批只遍历一次已有证据缺口。[实测对照](docs/evidence/finish-runtime/)
+### 交付可靠性和重复执行
 
-- Gateway 统一解析退出码，修复仅提供非零 returncode 时测试记录错误显示为 0 的问题。
-  工具重试遇到异常不再带入前一次的输出。合并步骤关闭逻辑，复用回执与判定的序列化结果。
-  [实测调用次数](docs/evidence/finish-runtime/)
+- 报告、回放和 MCP 聚焦最近一次运行，完整历史与累计成本仍可查。快照不能提高账本给出的证据等级。快照冲突、损坏或未解决的交付回滚失败会阻断严格检查。
+- 失败或超时的工具调用会单独列出确认残留的文件变化和后续操作。删除后重建必须重新核对内容。后来发生变化并不表示此前的失败已修复。
+- 修正仅有非零 `returncode` 时误报测试成功的问题。隔离工具重试结果，避免因缓存写入失败而重复执行已成功的工具。
+- 完全绑定的固定计划每步只提议一次。自适应计划在满足条件时可复用同轮任务中已核实的单文件写入。无变化写入不能补足证据，显式复测仍会执行。
+- 同一批核验复用事实索引，减少重复预检与上下文正文。修复结果分页和 MCP 空闲连接关闭问题。[性能审计与离线实验](docs/evidence/performance-audit/)
 
-- 修复 MCP SSE 连接空闲时关闭后读取线程仍在运行的问题。离线测试隔离资源库缓存和网络，
-  共享内核测试工具与工作区初始化逻辑，工具执行次数超出预设时直接报告失败。
+### 验证与发布
 
-- 模型上下文保留每次读取的回执，重复正文只展示一次。已解决的缺口合并显示，账本保持完整。
-  修复缓存结果分页和搜索多返回无关行的问题。[消息大小对照](docs/evidence/finish-runtime/)
-
-- 同一批步骤验证和审计共用事实索引，最终声明与判定共用解析结果。移除重复交付预检。[调用次数对照](docs/evidence/finish-runtime/)
-
-- 自适应计划可复用已核实的单文件写入，记录原回执编号。重复的无变化写入保留证据缺口。
-  `xenon metrics` 标记可能重复的读取和 pytest 运行，仍执行显式复测。[判定条件](docs/reference/HARNESS.md)
-
-- 完全绑定的固定计划每步只提议一次。失败保留证据缺口，权限拒绝直接停止。需要复测时显式添加步骤。
-  自适应任务超出重复上限时不再执行该次调用。工作区变化后允许重新观察。[实测对照](docs/evidence/finish-runtime/)
-
-- replay 展示检查点变化、重叠角色与前次变化编号。新增可选的 Pi 进程复用及 [Codex 和 Claude Code 命令钩子](integrations/hooks/)。
-- [Pi 可选扩展](integrations/pi/xenon-checkpoints/)自动记录工具前后状态。MCP 检查点增加持久化、
-  重启续接、只读回放、并发区间和未完成调用。增加文字出现行与 Python 定义结构比较。
-
-- MCP 检查点新增操作时间线。按文件记录创建、修改、删除及指定文字的净增减，
-  分开标注调用方报告的角色、工具和调用 ID。中英文演示可导出事件链。
-
-- 新增可选的 [MCP 内容检查点](docs/evidence/codex-checkpoints/)，用同一连接中的 start、observe、
-  finish 采样追踪指定文字。事件使用内存哈希链，未采样的中间状态不可追溯。
-
-- 外部审计与默认 MCP `xenon_verify` 明示核验范围 `file_path`。路径吻合仍返回
-  `verified`，但 `answer_verified` 始终为 false。依赖旧字段判断路径的调用方请改读
-  外部报告的 `evidence_status` 或 MCP 的 `verdict`。
-- 新增 `xenon demo [--json]`，使用合成日志和临时 Git 仓库演示离线审计。
-- 修正[假完成基准](docs/evidence/false-completion/)的预期检查、失败场景和调用次数。
-  新增 [XenonBench 路径对照实验](docs/evidence/xenonbench/)。
+- 修正[假完成基准](docs/evidence/false-completion/)的预期检查，新增 [XenonBench 路径对照](docs/evidence/xenonbench/)和[安装包 CLI 与 MCP 联合检查](docs/evidence/finish-runtime/)。
+- Linux、Windows、macOS 均执行前端测试和 Chrome 布局检查。手动、定时与推送 CI 分开调度，避免全量检查取消主分支的自动检查。发布提交自动加入 Windows 和 macOS 离线套件。
+- 发布到 PyPI 前核对 GitHub Release 的 wheel 和源码包校验和，两处使用同一批文件。
 
 ## [1.2.0] — 2026-12-12
 

@@ -1,60 +1,33 @@
 name: Publish to PyPI
 
-# 手动触发：把当前源码里的版本号发布到 PyPI（Trusted Publisher / OIDC，无 token）。
-# 与 release.yml 的构建路径一致：先 stage 前端 bundle 再 build，缺 bundle 就拒绝发布。
+# Publish the same files users can download from the verified release tag.
 on:
   workflow_dispatch:
 
 jobs:
   pypi-publish:
-    name: Build and publish to PyPI
+    name: Verify release assets and publish to PyPI
     runs-on: ubuntu-latest
     permissions:
-      id-token: write  # PyPI Trusted Publisher (OIDC)
+      id-token: write
       contents: read
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install build tools
-        run: pip install build twine
-
-      - name: Show the version being published
-        run: python -c "import xenon; print(f'publishing xenon-harness=={xenon.__version__}')"
-
-      # 与 release.yml / CI package job 共用同一个脚本，避免「两处各写一套构建逻辑」漂移。
-      - name: Stage the front-end bundle
-        run: python scripts/build_frontend_assets.py
-
-      - name: Build package
-        run: python -m build
-
-      - name: Check package
-        run: twine check dist/*
-
-      # 缺 bundle 的 wheel 安装后 `xenon` 起不来。宁可发布失败，也不发这种包。
-      - name: Refuse to publish without the front-end
+      - name: Download only the tagged wheel and sdist
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python - <<'PY'
-          import glob, zipfile
-          wheel = glob.glob("dist/*.whl")[0]
-          expected = "xenon/frontend/assets/xenon-ui.js"
-          assert expected in zipfile.ZipFile(wheel).namelist(), f"{expected} missing from {wheel}"
-          print(f"ok: {expected} is in {wheel}")
-          PY
+          set -euo pipefail
+          [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${GITHUB_REF_NAME#v}"
+          wheel="xenon_harness-$version-py3-none-any.whl"
+          sdist="xenon_harness-$version.tar.gz"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$wheel" --pattern "$sdist" --pattern SHA256SUMS
+          sha256sum "$wheel" "$sdist" | sort > actual
+          sort SHA256SUMS | diff -u - actual
+          unzip -Z1 "$wheel" | grep -Fx xenon/frontend/assets/xenon-ui.js
+          mkdir dist
+          mv "$wheel" "$sdist" dist/
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

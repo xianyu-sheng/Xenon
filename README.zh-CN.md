@@ -16,10 +16,10 @@
 用 **Audit** 对照会话日志和 Git 工作区，或通过 **MCP** 让 Agent 在回答前核对文件改动。
 支持 Claude Code、Codex、DeepSeek Harness、Pi、OpenHands 和 SWE-agent。
 
-**试一次离线审计**（在 main 分支的仓库根目录运行，需要 Python 3.10+ 和 Git）
+**试一次离线审计**　需要 Python 3.10+ 和 Git，无需 API Key 或自己的会话日志。
 
 ```bash
-python -m pip install -e .
+python -m pip install --upgrade xenon-harness==1.2.1
 xenon demo
 ```
 
@@ -36,7 +36,9 @@ xenon demo
 
 ![从任务开始到交付，Xenon 记录 multiply 消失和恢复的过程](docs/evidence/codex-checkpoints/demo.zh-CN.gif)
 
-> **Research beta · v1.2.0 之后的开发版**　[九个离线控制用例](docs/evidence/false-completion/)使用模拟工具回执。当前内核尚未重跑 SWE-bench，请勿用于生产环境。
+**[v1.2.1 更新说明](https://github.com/xianyu-sheng/Xenon/releases/tag/v1.2.1)**　欢迎界面仅在启动时显示，终端和仪表盘优先展示回答与证据。账本续写会核对历史，路径审计保留大小写、前导点和目录。
+
+> **Research beta · v1.2.1**　[九个离线控制用例](docs/evidence/false-completion/)使用模拟工具回执。当前内核尚未重跑 SWE-bench，请勿用于生产环境。
 
 <p align="center">
   <a href="#审计其他-agent">审计</a> ·
@@ -229,14 +231,14 @@ Xenon 想解决的是另一件事——**它凭什么说「做完了」**：
 # 从 PyPI 安装（wheel 自带界面，无需 npm）
 pip install xenon-harness
 
-xenon --version   # 1.2.0
+xenon --version   # 1.2.1
 xenon             # 首次运行：若未配置凭证，界面会提示输入 /setup
 ```
 
 > 国内镜像（清华、阿里等）同步 PyPI 有延迟，若提示 `No matching distribution found`，用 GitHub Releases 的 wheel 直装即可（不依赖镜像）：
 >
 > ```bash
-> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.2.0/xenon_harness-1.2.0-py3-none-any.whl
+> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.2.1/xenon_harness-1.2.1-py3-none-any.whl
 > ```
 
 Windows 若提示 `'xenon' 不是内部或外部命令`，把 pip 输出的 Scripts 路径加入 `PATH`，或直接使用 `python -m xenon`。

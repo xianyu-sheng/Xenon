@@ -22,7 +22,7 @@ python -m build
 - 干净虚拟环境里只装 wheel（不装 node_modules、不跑 npm）：`xenon --version` 成功，
   `xenon` 能拉起 TS 前端（需要机器上有 Node.js 20+）。
 
-当前基线（2026-11-12，单循环内核 + TS 前端批次）：
+历史基线（2026-11-12，单循环内核 + TS 前端批次）：
 
 - Ruff：通过（`xenon tests evals scripts`）。
 - 离线套件（包含确定性 E2E）：`4080 passed / 101 skipped`，6m46s。
@@ -40,6 +40,12 @@ python -m build
 
 v0.7.3 已完成一次真实任务重跑：`11/20 = 55.0%`。历史 45% 数据仅作为比较基线；后续版本需要在相同任务集和隔离工作目录下重复执行，并将提交、费用和失败分类绑定到报告。
 
+## 发布提交的 CI
+
+以 `Release v1.2.1` 这样的标题开头推送到 main，自动 CI 会一次运行常规检查和
+Windows、macOS 完整离线套件。普通提交仍可按需手动触发。各触发来源分别排队。
+发布前核对同一提交的 CI、Codecov 和 Xenon Review。不要把已取消的运行视作通过。
+
 ## 自动发布（tag 驱动）
 
 `.github/workflows/release.yml` 在 **推送 `v*` tag** 时构建并挂载资产，不再需要本地
@@ -48,8 +54,8 @@ v0.7.3 已完成一次真实任务重跑：`11/20 = 55.0%`。历史 45% 数据�
 ```bash
 # 1. 版本号单一来源：xenon/__init__.py 的 __version__
 # 2. 打 tag 并推送
-git tag -a v1.2.0 -m "Xenon 1.2.0"
-git push origin v1.2.0
+git tag -a v1.2.1 -m "Xenon 1.2.1"
+git push origin v1.2.1
 ```
 
 流水线做的事（每一步失败都会中止发布）：
@@ -69,8 +75,8 @@ git push origin v1.2.0
 手动重发入口保留：
 
 ```bash
-gh workflow run release.yml -f tag=v1.2.0            # 重新发一次
-gh workflow run release.yml -f tag=v1.2.0 -f dry_run=true   # 只构建+断言，不碰 Release
+gh workflow run release.yml -f tag=v1.2.1            # 重新发一次
+gh workflow run release.yml -f tag=v1.2.1 -f dry_run=true   # 只构建+断言，不碰 Release
 ```
 
 `dry_run` 是给「想先看看这次构建会不会过」用的：构建、断言、说明生成全部照跑，
@@ -91,6 +97,19 @@ gh workflow run release.yml -f tag=v1.2.0 -f dry_run=true   # 只构建+断言�
 5. 保存会话后重新启动并 `/resume`，历史和执行状态可恢复。
 6. 配置模型池后模拟首选模型失败，确认回退模型和实际模型记录正确。
 7. 配置 MCP 时验证未连接、握手失败和工具列表为空等降级路径。
+
+## 发布到 PyPI
+
+核对 GitHub Release 的标签、安装包和 SHA256SUMS 后，从同一标签手动运行：
+
+```bash
+gh workflow run pypi-publish.yml --ref v1.2.1
+```
+
+Trusted Publisher 使用 GitHub Release 中经过核对的 wheel 和源码包。
+发布后从 PyPI 再次比对两份文件的 SHA256，在干净环境中安装指定版本，
+运行 `xenon --version` 和 `xenon demo --json`。PyPI 不能替换已上传的同名文件，
+已发布的版本不要重新构建覆盖 GitHub 资产。
 
 ## 平台矩阵
 

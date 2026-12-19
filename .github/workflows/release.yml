@@ -33,9 +33,11 @@ jobs:
     steps:
       - name: Resolve the ref to publish
         id: ref
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
           else
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
@@ -110,8 +112,9 @@ jobs:
         env:
           TAG: ${{ steps.ref.outputs.tag }}
         run: |
+          export REVISION="$(git rev-parse HEAD)"
           python - <<'PY'
-          import os
+          import os, re
           from pathlib import Path
 
           tag = os.environ["TAG"]
@@ -123,33 +126,35 @@ jobs:
               start = changelog.index(marker)
               nxt = changelog.find("\n## [", start + 1)
               section = changelog[start : nxt if nxt != -1 else None].strip()
+          if not section:
+              raise SystemExit(f"Missing changelog section for {version}")
+          repo = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}"
+          section = re.sub(r"\]\((?=docs/|integrations/)", f"]({repo}/tree/{tag}/", section)
           sums = Path("dist/SHA256SUMS").read_text(encoding="utf-8").strip()
 
           notes = "\n".join(
               [
                   f"# Xenon {version}",
                   "",
-                  "## 版本",
-                  "",
-                  section or "（CHANGELOG 里没有这一节的记录——这本身就是个问题，请补上再发。）",
+                  section,
                   "",
                   "## 安装",
                   "",
                   "```bash",
-                  f"pip install xenon_harness-{version}-py3-none-any.whl",
+                  f"python -m pip install --upgrade xenon-harness=={version}",
                   "xenon --version",
+                  "xenon demo",
                   "```",
                   "",
-                  "轮子里带了 TS 前端 bundle，安装后不需要 Node.js 才能启动 `xenon`；"
-                  "仅从源码跑前端（`cd frontend && npm ci`）才需要 Node 20+。",
+                  "需要 Python 3.10+。交互界面需要 Node.js 20+，wheel 已包含前端构建产物。"
+                  "离线演示需要 Git。PyPI 尚未同步时可下载下方 wheel 并用 pip 安装。",
                   "",
                   "## 验证",
                   "",
                   "- 本 Release 的资产由 `.github/workflows/release.yml` 在 tag 上构建："
                   "同一份前端构建脚本、`twine check`、以及「wheel 必须含 "
                   "`xenon/frontend/assets/xenon-ui.js`」的断言。",
-                  "- 离线套件与 patch coverage 的当次数值以该 tag 的 CI run 为准，"
-                  "不在这里抄写（抄写会漂移）。",
+                  f"- [发布提交与检查记录]({repo}/commit/{os.environ['REVISION']})，含 CI、Codecov 和 Xenon Review。",
                   "- 真实供应商 / live 用例不在发布门禁内；需要时单独出验收记录。",
                   "",
                   "## 诚实边界",

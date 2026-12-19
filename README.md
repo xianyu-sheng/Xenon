@@ -16,10 +16,10 @@
 Use **Audit** to compare a session log with Git, or call **MCP** to check file changes before an agent answers.
 Works with Claude Code, Codex, DeepSeek Harness, Pi, OpenHands and SWE-agent.
 
-**Try an offline audit** from the repository root on `main` with Python 3.10+ and Git.
+**Try an offline audit** with Python 3.10+ and Git. No API key or session log required.
 
 ```bash
-python -m pip install -e .
+python -m pip install --upgrade xenon-harness==1.2.1
 xenon demo
 ```
 
@@ -36,7 +36,9 @@ The log mentions `pytest -q` without independent evidence that it ran. Use `xeno
 
 ![Codex calls Xenon to track text that predates, survives or disappears during five edits](docs/evidence/codex-checkpoints/demo.gif)
 
-> **Research beta · development after v1.2.0** · The [nine offline cases](docs/evidence/false-completion/) use simulated receipts. The current kernel has not been re-benchmarked on SWE-bench. Do not use in production.
+**[What’s new in v1.2.1](https://github.com/xianyu-sheng/Xenon/releases/tag/v1.2.1)** · A one-time welcome, answer-first terminal and dashboard views, safer ledger continuation, and path checks that preserve case, leading dots and directories.
+
+> **Research beta · v1.2.1** · The [nine offline cases](docs/evidence/false-completion/) use simulated receipts. The current kernel has not been re-benchmarked on SWE-bench. Do not use in production.
 
 <p align="center">
   <a href="#audit-the-other-agents">Audit</a> ·
@@ -223,14 +225,14 @@ Requires **Python 3.10–3.12** and **Node.js 20+** (the interactive UI is a Typ
 
 ```bash
 pip install xenon-harness
-xenon --version   # 1.2.0
+xenon --version   # 1.2.1
 xenon             # first run: the UI tells you to type /setup if no key is configured
 ```
 
 > PyPI mirrors (Tsinghua, Aliyun, …) can lag the new release; if pip reports `No matching distribution found`, install the wheel straight from GitHub Releases (mirror-independent):
 >
 > ```bash
-> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.2.0/xenon_harness-1.2.0-py3-none-any.whl
+> pip install https://github.com/xianyu-sheng/Xenon/releases/download/v1.2.1/xenon_harness-1.2.1-py3-none-any.whl
 > ```
 
 Windows: add pip's Scripts directory to `PATH`, or use `python -m xenon`.

@@ -16,7 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A manual or weekly full suite must not cancel the push check on main.
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -330,11 +331,13 @@ jobs:
           -q --timeout=120 -p no:cacheprovider -rs
 
   # The full offline suite on the platforms that are not the reference one.
-  # Scheduled (and manual) rather than per-PR: it takes minutes, and the point
+  # Scheduled, manual or release push rather than per-PR: it takes minutes, and the point
   # is a trustworthy weekly signal, not a slower merge gate.
   platform-full:
     name: Full offline suite (${{ matrix.os }})
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
