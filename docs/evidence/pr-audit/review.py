@@ -1,11 +1,11 @@
-"""GitHub job summary for PR path claims. Only the base installs the reviewer."""
+"""Review PR path claims or a checked-out commit against its first parent."""
 
+import argparse
 import html
 import json
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 from run import audit
@@ -42,8 +42,12 @@ def inspect(root, event):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root).decode("utf-8")
 
-    pr = event.get("pull_request")
-    if pr:
+    if event is None:
+        head = git("rev-parse", "HEAD").strip()
+        target = git("rev-parse", head + "^1").strip()
+        paths = declaration(git("show", "-s", "--format=%B", head))
+        source = "Commit message"
+    elif pr := event.get("pull_request"):
         head = pr["head"]["sha"]
         target = pr["base"]["sha"]
         paths = declaration(pr.get("body") or "")
@@ -58,7 +62,7 @@ def inspect(root, event):
     if not all(re.fullmatch("[0-9a-f]{40}", x) for x in (head, target)):
         raise ValueError("Expected full Git revisions")
     if git("rev-parse", "HEAD").strip() != head:
-        raise ValueError("PR changed during review")
+        raise ValueError("Checkout changed during review")
     base = git("merge-base", target, head).strip()
     if paths:
         report = audit(root, base, head, paths)
@@ -92,7 +96,9 @@ def summary(report):
     ]
     if report["paths_agree"] is None:
         lines.append(
-            "Add a `xenon-paths` fenced block to the PR description, one repository-relative path per line. Editing the description reruns this check."
+            "No commit declaration. Inventory only."
+            if report["source"] == "Commit message"
+            else "Add a `xenon-paths` fenced block to the PR description, one repository-relative path per line. Editing the description reruns this check."
         )
     else:
         lines.append(f"MCP path verdict: **{report['mcp_verdict']}**")
@@ -114,23 +120,43 @@ def summary(report):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument(
+        "--commit", action="store_true", help="require a declaration in HEAD"
+    )
+    parser.add_argument(
+        "--actions", action="store_true", help="write a push report in Actions"
+    )
+    args = parser.parse_args()
+    if args.commit and not args.actions:
+        result = inspect(args.root.resolve(), None)
+        print(json.dumps(result, indent=2))
+        raise SystemExit(int(result["paths_agree"] is not True))
+
     output = Path(os.environ["GITHUB_STEP_SUMMARY"])
     try:
-        result = inspect(
-            Path(sys.argv[1]).resolve(),
-            json.loads(
+        event = (
+            None
+            if args.commit
+            else json.loads(
                 Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")
-            ),
+            )
         )
-        Path("xenon-review.json").write_text(
-            json.dumps(result, indent=2) + "\n", encoding="utf-8"
+        result = inspect(args.root.resolve(), event)
+        name = (
+            f"xenon-review-{result['head']}.json"
+            if args.commit
+            else "xenon-review.json"
         )
-        output.write_text(summary(result), encoding="utf-8")
+        Path(name).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        with output.open("a" if args.commit else "w", encoding="utf-8") as stream:
+            stream.write(summary(result))
     except Exception:
-        output.write_text(
-            "## Xenon Review · unavailable\n\nCheck the path block, revisions and workflow logs. No verification granted.\n",
-            encoding="utf-8",
-        )
+        with output.open("a" if args.commit else "w", encoding="utf-8") as stream:
+            stream.write(
+                "## Xenon Review · unavailable\n\nCheck the path block, revisions and workflow logs. No verification granted.\n"
+            )
         raise
     if result["paths_agree"] is None:
         print("::warning::No xenon-paths declaration. Inventory only, no verification.")

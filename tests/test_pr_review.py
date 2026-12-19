@@ -66,3 +66,46 @@ def test_pr_review_requires_independent_scope(tmp_path):
     assert mismatch["undeclared"] == ["a.py"]
     assert review("../a.py", 1) is None
     assert review("a.py", 1, sha=base) is None
+
+
+def test_commit_review_reads_each_message_against_first_parent(tmp_path):
+    candidate = tmp_path / "repo"
+    candidate.mkdir()
+    init_git(candidate)
+    git(candidate, "commit", "--allow-empty", "-qm", "base")
+    summary = tmp_path / "summary"
+
+    def commit(name, declaration, code, actions=False):
+        (candidate / name).write_text("pass\n", encoding="utf-8")
+        git(candidate, "add", name)
+        git(candidate, "commit", "-qm", "change", "-m", declaration)
+        head = git(candidate, "rev-parse", "HEAD").stdout.strip()
+        process = subprocess.run(
+            [
+                sys.executable,
+                ROOT / "docs/evidence/pr-audit/review.py",
+                "--commit",
+                *(["--actions"] if actions else []),
+                candidate,
+            ],
+            cwd=tmp_path,
+            env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)),
+            capture_output=True,
+            timeout=60,
+        )
+        assert process.returncode == code, process.stderr
+        data = json.loads(
+            (tmp_path / f"xenon-review-{head}.json").read_bytes()
+            if actions
+            else process.stdout
+        )
+        assert data["head"] == head
+        assert data["changed"] == [name]
+        assert data["answer_verified"] is False
+        return data
+
+    assert commit("a.py", "", 1)["paths_agree"] is None
+    assert commit("b.py", "```xenon-paths\nb.py\n```", 0)["paths_agree"] is True
+    assert commit("c.py", "```xenon-paths\nb.py\n```", 1, True)["missing"] == ["b.py"]
+    assert commit("d.py", "", 0, True)["paths_agree"] is None
+    assert summary.read_text(encoding="utf-8").count("## Xenon Review") == 2
