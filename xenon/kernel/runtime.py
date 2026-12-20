@@ -2959,6 +2959,17 @@ class LoopRuntime:
             },
         )
 
+    def _tool_refusal(self, action: CallTool) -> str:
+        """Ask the gateway before opening either kind of approval panel."""
+        preflight = getattr(self._gateway, "preflight", None)
+        if not callable(preflight):
+            return ""
+        try:
+            detail = str(preflight(action) or "")
+        except Exception:  # noqa: BLE001 — advisory only, dispatch still enforces policy
+            return ""
+        return f"tool boundary refuses this call: {detail}" if detail else ""
+
     def _check_policies(
         self, view: Any, action: Action, *, can_adapt: bool = True
     ) -> Any:
@@ -2994,6 +3005,17 @@ class LoopRuntime:
                         },
                     )
                 continue
+            if (
+                decision.kind is PolicyDecisionKind.REQUIRE_APPROVAL
+                and isinstance(action, CallTool)
+                and (refusal := self._tool_refusal(action))
+            ):
+                self._revoke_grants()
+                blocked = self._refuse_and_continue(
+                    action, refusal, EventSource.GATE, can_adapt=can_adapt,
+                    advice=" Approval cannot fix this. Use an available alternative.",
+                )
+                return _POLICY_REFUSED if blocked is None else blocked
             # One id across "opened" and "resolved", so the wait can be measured
             # instead of inferred from adjacency (`gate_wait_ms`, #131 §7).
             gate_id = (
@@ -3237,31 +3259,12 @@ class LoopRuntime:
         # alternative (the refusal text already does), so the model routes
         # around the wall instead of paying for an approval to meet it.
         call = CallTool(action.intent)
-        preflight = getattr(self._gateway, "preflight", None)
-        if callable(preflight):
-            try:
-                refusal = str(preflight(call) or "")
-            except Exception:  # noqa: BLE001 — a broken preflight fails open
-                refusal = ""
-            if refusal:
-                # Not a terminal block: the refusal names a runnable
-                # alternative, so the loop should route around the wall.
-                # Asking the human here would grant nothing and — as measured
-                # — the model re-asked the same refused command until the cap
-                # killed the turn.
-                blocked = self._refuse_and_continue(
-                    action,
-                    f"tool boundary refuses this call: {refusal}",
-                    EventSource.GATE,
-                    advice=(
-                        " Do not ask for this call again — an approval cannot "
-                        "make the tool run it. Use the alternative the "
-                        "refusal names."
-                    ),
-                )
-                # ``None`` means "the loop may try another action"; this
-                # handler's caller returns whatever is not ``None``.
-                return blocked
+        refusal = self._tool_refusal(call)
+        if refusal:
+            return self._refuse_and_continue(
+                action, refusal, EventSource.GATE,
+                advice=" Approval cannot fix this. Use an available alternative.",
+            )
 
         if self._approval is None:
             # "Nobody could be asked" is a property of the environment, not a

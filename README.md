@@ -254,6 +254,8 @@ Try `Read https://example.com` or `Summarize https://example.com`. Check the des
 
 Use one public HTTPS link, without credentials or signed parameters. URLs and excerpts enter the local ledger. This shortcut accepts uncompressed UTF-8 HTML, plain text, Markdown, CSV and JSON up to 512 KiB, shows up to 3,800 characters and does not follow redirects. It cannot render JavaScript. An explicit HTTPS proxy handles its own DNS and destination filtering.
 
+For a current weather check, try `今天重庆天气怎么样`. For a single city in Xenon’s Chinese city list, the interactive client shows the wttr.in URL for approval and uses the same HTTPS reader. It checks the returned location and local forecast date. No shell or model is needed for this shortcut. Requests for other dates, multiple cities, or an explicitly named MCP tool stay in the normal task loop.
+
 ## Benchmark
 
 | Item | Value |

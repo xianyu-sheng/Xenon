@@ -1,5 +1,7 @@
 """A public read gets one approval, one GET, and at most one text-only summary."""
 
+import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -55,7 +57,7 @@ def server(monkeypatch):
     return state
 
 
-def turn(tmp_path, state, task="读取 " + URL):
+def turn(tmp_path, state, task="读取 " + URL, *, url=URL, tool=public_read.NAME):
     registry = ModelRegistry()
     registry.add_model("test/fake", "fake")
 
@@ -86,12 +88,10 @@ def turn(tmp_path, state, task="读取 " + URL):
         for e in Ledger.open(run.ledger_path).read()
         if e.kind.value == "tool_receipt"
     ]
-    assert state.approvals == [[URL]]
-    assert [r["tool"] for r in receipts] == (
-        [public_read.NAME] if state.approve else []
-    )
+    assert state.approvals == [[url]]
+    assert [r["tool"] for r in receipts] == ([tool] if state.approve else [])
     if receipts and run.result.accepted:
-        assert receipts[0]["effects"][0]["url"] == URL
+        assert receipts[0]["effects"][0]["url"] == url
     return run.result, _result_summary(run.result, ledger_path=run.ledger_path)
 
 
@@ -200,3 +200,62 @@ def test_fail_once(tmp_path, server, status, mime, body, reason):
 )
 def test_other_tasks_not_hijacked(task):
     assert public_read.request(task) is None
+
+
+@pytest.mark.parametrize("case", ["ok", "deny", "stale", "other-city", "malformed"])
+def test_weather_turn(tmp_path, server, case):
+    today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+    server.approve = case != "deny"
+    server.headers = {"Content-Type": "text/plain; charset=utf-8"}
+    data = {
+        "current_condition": [
+            {"temp_C": "0", "FeelsLikeC": "-3", "weatherDesc": [{"value": "Fog"}]}
+        ],
+        "nearest_area": [
+            {
+                "areaName": [
+                    {"value": "Beijing" if case == "other-city" else "Chongqing"}
+                ],
+                "country": [{"value": "China"}],
+            }
+        ],
+        "padding": "x" * 5000,
+        "weather": [
+            {
+                "date": "2000-01-01" if case == "stale" else today,
+                "mintempC": "-4",
+                "maxtempC": "5",
+            }
+        ],
+    }
+    server.body = b"{}" if case == "malformed" else json.dumps(data).encode()
+    url = "https://wttr.in/Chongqing?format=j1"
+    result, answer = turn(
+        tmp_path, server, "今天重庆天气怎么样", url=url, tool=public_read.WEATHER
+    )
+    assert not server.answers and len(server.requests) == int(server.approve)
+    if case == "ok":
+        assert (
+            result.accepted and "重庆" in answer and today in answer and url in answer
+        )
+        assert "当前 0°C" in answer and "体感 -3°C" in answer and "雾" in answer
+    else:
+        assert not result.accepted and "°C" not in answer
+        if not server.approve:
+            assert not server.lookups
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "明天重庆天气怎么样",
+        "天气怎么样",
+        "今天重庆天气怎么样并保存到文档",
+        "不要查重庆天气",
+        "用MCP查重庆天气",
+        "重庆和北京天气",
+        "重庆天气项目的测试",
+    ],
+)
+def test_no_guessing_or_replacing_mixed_tasks(prompt):
+    assert public_read.request(prompt) is None

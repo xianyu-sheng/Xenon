@@ -1196,8 +1196,10 @@ class ToolNode(
             # native commands report via ``$LASTEXITCODE``, pure cmdlets via ``$?``.
             windows_cmd = (
                 f"{resolved_cmd}\n"
+                # The comparison itself resets $?, so capture it first.
+                "$xenonCommandOk = $?\n"
                 "if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }\n"
-                "if (-not $?) { exit 1 }\n"
+                "if (-not $xenonCommandOk) { exit 1 }\n"
                 "exit 0"
             )
             shell_exec = ["powershell", "-Command", windows_cmd]

@@ -1428,8 +1428,9 @@ def test_runtime_adapter_injects_only_selected_mcp_tools(
     assert "weather:forecast" not in constraints
 
 
+@pytest.mark.parametrize("objective", ["search repositories", "今天上海天气怎么样"])
 def test_runtime_adapter_mcp_allowlist_overrides_selection(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, objective
 ) -> None:
     monkeypatch.setenv("XENON_MCP_TOOLS", "weather:forecast")
     monkeypatch.setenv("XENON_MCP_TOOL_LIMIT", "16")
@@ -1462,7 +1463,7 @@ def test_runtime_adapter_mcp_allowlist_overrides_selection(
         gateway_context=context,
         mcp_registry=registry,
     )
-    run = adapter.run("search repositories", task_id="adapter-allowlist")
+    run = adapter.run(objective, task_id="adapter-allowlist")
     events = Ledger(run.ledger_path, "adapter-allowlist").read()
     started = next(event for event in events if event.kind.value == "task_started")
     constraints = " ".join(started.payload.get("constraints") or ())
@@ -1875,3 +1876,32 @@ def test_turn_controls_restore_on_error(monkeypatch):
     listener.stop.assert_called_once_with()
     assert signal.getsignal(signal.SIGINT) == previous
     assert repl._active_runtime is None and repl._captured_log == "partial"
+
+
+@pytest.mark.parametrize("appeal", [False, True])
+def test_unavailable_mcp_tool_does_not_open_approval(tmp_path, appeal):
+    from tests.kernel.fakes import ScriptedStrategy
+    from xenon.kernel.contracts import Finish, RequestEscalation
+
+    registry = LazyMCPRegistry()
+    registry.discover_tools()
+    registry.has_pending_servers = lambda: False
+    approval = AdapterApproval()
+    bad = ToolIntent(Capability.REMOTE, {"tool_name": "weather:forecast", "tool_args": {}})
+    good = ToolIntent(Capability.REMOTE, {"tool_name": "github:search_repositories", "tool_args": {"query": "xenon"}})
+    run = run_task(
+        "inspect", workspace=tmp_path, ledger_dir=tmp_path / "ledger",
+        gateway_context=AgentContext({"_mcp_registry": registry}),
+        catalog_profile="core+mcp", permission=PermissionMode.READ_ONLY,
+        approval=approval, allow_approval=True, finalize=False,
+        strategy=ScriptedStrategy([
+            RequestEscalation(bad, "weather") if appeal else CallTool(bad),
+            CallTool(good), Finish("found"),
+        ]),
+    )
+    assert approval.calls == 1
+    assert registry.calls == [("github:search_repositories", {"query": "xenon"})]
+    events = Ledger.open(run.ledger_path).read()
+    assert sum(e.kind == EventKind.USER_APPROVAL for e in events) == 1
+    assert any(e.kind == EventKind.CONTROL_DECISION and "MCP tool unavailable" in str(e.payload) for e in events)
+    assert run.result.answer == "found"

@@ -76,8 +76,10 @@ _TERMINAL_PATTERNS = re.compile(
     r"路径越界|危险命令|未授权的|security",
     re.IGNORECASE,
 )
+# A command echo may contain -TimeoutSec or --timeout. Neither is a failure.
+_TIMEOUT = r"(?<!-)timeout(?!sec\b)|timed out|超时"
 _TRANSIENT_PATTERNS = re.compile(
-    r"timeout|timed out|限流|429|rate limit|connection|econn|"
+    _TIMEOUT + r"|限流|429|rate limit|connection|econn|"
     r"temporar|暂时|重试|retry|broken pipe|reset",
     re.IGNORECASE,
 )
@@ -124,7 +126,7 @@ def is_terminal_error(error: str) -> bool:
 
 def is_timeout_error(error: str) -> bool:
     """Return whether an error represents an execution timeout."""
-    return bool(re.search(r"timeout|timed out|超时", error or "", re.IGNORECASE))
+    return bool(re.search(_TIMEOUT, error or "", re.IGNORECASE))
 
 
 class ToolExecutionState(str, Enum):

@@ -29,6 +29,7 @@ from xenon.nodes.tool_executor import ToolExecuteResult
 from xenon.nodes.tool_families.web_tools import WebToolsMixin
 
 NAME = "public_https_read"
+WEATHER = "public_city_weather"
 _LIMIT = 512 * 1024
 _LINK = re.compile(r"https://[a-zA-Z0-9._~:/?=&%+,-]+")
 _REQUEST = re.compile(
@@ -83,6 +84,14 @@ def _endpoint(url: str) -> httpx.URL | None:
 
 
 def request(text: str) -> tuple[ToolSpec, PlanProposal] | None:
+    if "天气" in text:
+        from xenon.utils.weather import current_weather_url
+
+        weather_url = current_weather_url(text)
+        if weather_url:
+            return plan(
+                WEATHER, weather_url, "Read current weather for the specified city."
+            )
     match = _LINK.search(text)
     if not match or (
         match.end() < len(text) and text[match.end()] not in " ，。！？\t\n\r"
@@ -108,7 +117,7 @@ def needs_summary(text: str) -> bool:
     return bool(_SUMMARY.search(_LINK.sub("", text)))
 
 
-def _read(endpoint: httpx.URL, address: str) -> ToolExecuteResult:
+def _read(endpoint: httpx.URL, address: str, name: str) -> ToolExecuteResult:
     host = endpoint.host
     # Pin direct connections to the validated IP, retaining the TLS name.
     # An explicitly configured HTTPS proxy owns DNS and egress policy for its hop.
@@ -131,7 +140,7 @@ def _read(endpoint: httpx.URL, address: str) -> ToolExecuteResult:
         code = response.status_code
         if code != 200:
             return ToolExecuteResult(
-                NAME, False, "", error=f"HTTP {code}", raw={"status_code": code}
+                name, False, "", error=f"HTTP {code}", raw={"status_code": code}
             )
         mime = (
             response.headers.get("content-type", "").partition(";")[0].strip().lower()
@@ -143,57 +152,64 @@ def _read(endpoint: httpx.URL, address: str) -> ToolExecuteResult:
             "text/markdown",
             "text/csv",
         }:
-            return ToolExecuteResult(NAME, False, "", error="Unsupported document type")
+            return ToolExecuteResult(name, False, "", error="Unsupported document type")
         if response.headers.get("content-encoding", "identity").lower() != "identity":
             return ToolExecuteResult(
-                NAME, False, "", error="Unsupported content encoding"
+                name, False, "", error="Unsupported content encoding"
             )
         data = bytearray()
         start = time.monotonic()
         for chunk in response.iter_raw():
             if len(data) + len(chunk) > _LIMIT or time.monotonic() - start > 15:
                 return ToolExecuteResult(
-                    NAME, False, "", error="Document exceeds 512 KiB or time limit"
+                    name, False, "", error="Document exceeds 512 KiB or time limit"
                 )
             data.extend(chunk)
         text = data.decode("utf-8-sig")
-        if mime == "text/html":
+        if name == WEATHER:
+            from xenon.utils.weather import current_weather_text
+
+            try:
+                text = current_weather_text(str(endpoint), text)
+            except ValueError as exc:
+                return ToolExecuteResult(name, False, "", error=str(exc))
+        elif mime == "text/html":
             text = WebToolsMixin._html_to_text(
                 re.sub(r"</title>", "</title>\n", text, flags=re.I)
             )
-        if is_json:
+        elif is_json:
             text = json.dumps(json.loads(text), ensure_ascii=False, allow_nan=False)
             text.encode("utf-8")  # Reject lone surrogates before ledger serialization.
         text = text.strip()
         if not text or "\x00" in text:
-            return ToolExecuteResult(NAME, False, "", error="Empty or binary document")
+            return ToolExecuteResult(name, False, "", error="Empty or binary document")
         if len(text) > 3800:
             text = text[:3800] + "\n… [truncated / 已截断]"
         return ToolExecuteResult(
-            NAME,
+            name,
             True,
             text,
             raw={"url": str(endpoint), "content": text, "status_code": 200},
         )
 
 
-def fetch(url: str) -> ToolExecuteResult:
+def fetch(url: str, *, name: str = NAME) -> ToolExecuteResult:
     endpoint = _endpoint(url)
     if not endpoint:
-        return ToolExecuteResult(NAME, False, "", error="Invalid public HTTPS endpoint")
+        return ToolExecuteResult(name, False, "", error="Invalid public HTTPS endpoint")
     try:
         addresses = [ipaddress.ip_address(ip) for ip in resolve_host_ips(endpoint.host)]
         if not addresses or any(
             not ip.is_global or is_internal_ip(ip) or getattr(ip, "ipv4_mapped", None)
             for ip in addresses
         ):
-            return ToolExecuteResult(NAME, False, "", error="No safe public address")
-        return _read(endpoint, str(min(addresses, key=lambda ip: ip.version)))
+            return ToolExecuteResult(name, False, "", error="No safe public address")
+        return _read(endpoint, str(min(addresses, key=lambda ip: ip.version)), name)
     except httpx.TimeoutException:
-        return ToolExecuteResult(NAME, False, "", error="HTTPS request timed out")
+        return ToolExecuteResult(name, False, "", error="HTTPS request timed out")
     except (OSError, httpx.HTTPError, httpx.InvalidURL, ValueError, RecursionError):
         return ToolExecuteResult(
-            NAME, False, "", error="Unable to read UTF-8 text or JSON over HTTPS"
+            name, False, "", error="Unable to read UTF-8 text or JSON over HTTPS"
         )
 
 
@@ -202,7 +218,7 @@ def excerpt(view: ModelView) -> Finish | Abort:
         (
             r
             for r in reversed(view.working_set)
-            if r.get("kind") == "tool_receipt" and r.get("tool") == NAME
+            if r.get("kind") == "tool_receipt" and r.get("tool") in {NAME, WEATHER}
         ),
         None,
     )

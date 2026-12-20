@@ -1007,13 +1007,19 @@ class RuntimeAdapter:
 
         prompt = user_objective or objective
         route = None if self.plan_only else (overview(prompt) or public_read.request(prompt))
+        if (
+            route and route[0].name == public_read.WEATHER
+            and self.mcp_registry is not None and _mcp_tool_allowlist()
+        ):
+            # Keep an explicit operator selection ahead of default weather lookup.
+            route = None
         if route:
             profile = LoopProfile(plan=True, step_scope=True, follow_plan=True)
             provider = (
                 _PublicDocumentAnswer(
                     route[0].params_schema["url"], public_read.needs_summary(prompt),
                     self.model_config, self.client,
-                ) if route[0].name == public_read.NAME else report
+                ) if route[0].name in {public_read.NAME, public_read.WEATHER} else report
             )
             strategy = LoopStrategy(
                 profile=profile, actor=provider, finisher=provider, fixed_plan=route[1]

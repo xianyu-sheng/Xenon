@@ -338,7 +338,7 @@ class ApprovalUxMixin:
                     + (f"命令: {brief}\n" if brief else "")
                     + f"原因：{reason or '工具边界策略'}"
                 )
-                if tool_name == "mcp_call" and params.get("tool_name") in {"github_public_overview", "public_https_read"}:
+                if tool_name == "mcp_call" and params.get("tool_name") in {"github_public_overview", "public_https_read", "public_city_weather"}:
                     body = "是否匿名读取此公开网址？\n" + escape(str(params.get("url") or ""))
                 if target_note:
                     body += f"\n作用范围：{target_note}"

@@ -421,3 +421,13 @@ def test_failed_assertions_are_not_retryable_tool_outages(tool_script):
     assert not result.success and not result.retryable
     assert result.attempts == 1
     assert executor.breakers.get("test").failures == 0
+
+
+@pytest.mark.parametrize("command", ["Invoke-WebRequest -TimeoutSec 20", "curl --timeout 10"])
+def test_command_timeout_option_is_not_a_timeout(command):
+    from xenon.nodes.tool_executor import ToolExecuteResult, is_timeout_error
+
+    result = ToolExecuteResult("bash", False, "", error=f"{command}: ParserError")
+    assert not result.timed_out and result.state is ToolExecutionState.FAILED
+    assert is_timeout_error(f"{command}: connection timeout")
+    assert is_timeout_error("ReadTimeout")

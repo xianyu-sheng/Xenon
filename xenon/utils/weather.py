@@ -11,9 +11,10 @@ WeatherTool — 天气查询工具。
 
 from __future__ import annotations
 
+import json
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -85,6 +86,7 @@ _WEATHER_DESC_ZH: dict[str, str] = {
     "overcast": "阴天",
     "mist": "薄雾",
     "fog": "雾",
+    "smoky haze": "烟霾",
     "light rain": "小雨",
     "moderate rain": "中雨",
     "heavy rain": "大雨",
@@ -138,6 +140,73 @@ _CLOTHING_RULES: list[tuple[int, str, str]] = [
         "极寒天气！建议穿加厚羽绒服、防寒服，做好全身保暖，尽量减少外出。",
     ),
 ]
+
+
+def current_weather_url(prompt: str) -> str | None:
+    """Match one named city only. Forecasts and compound tasks stay in the loop."""
+    match = re.fullmatch(
+        r"(?:请)?(?:帮我)?(?:查一下|查询|查查|看看|查|看一下)?(?:今天|今日|现在|目前)?"
+        r"([\u4e00-\u9fff]{2,6}?)(?:市)?(?:今天|今日|现在|当前)?的?天气"
+        r"(?:怎么样|如何|怎样|情况)?[？?。！!]?",
+        re.sub(r"\s+", "", prompt),
+    )
+    city = _CITY_PINYIN.get(match[1]) if match else None
+    return f"https://wttr.in/{quote(city)}?format=j1" if city else None
+
+
+def current_weather_text(url: str, text: str) -> str:
+    """Validate provider identity and date before reducing the full response."""
+    city = next(
+        (
+            k
+            for k, v in _CITY_PINYIN.items()
+            if url == f"https://wttr.in/{quote(v)}?format=j1"
+        ),
+        None,
+    )
+    if not city:
+        raise ValueError("未知天气查询地址")
+    try:
+        data = json.loads(text)
+        area = data["nearest_area"][0]
+        place = area["areaName"][0]["value"]
+        region = area["country"][0]["value"]
+        current = data["current_condition"][0]
+        today = data["weather"][0]
+        date = today["date"]
+        values = [
+            str(v)
+            for v in (
+                current["temp_C"],
+                current["FeelsLikeC"],
+                today["mintempC"],
+                today["maxtempC"],
+            )
+        ]
+        desc = current["weatherDesc"][0]["value"]
+    except (KeyError, IndexError, TypeError, ValueError, RecursionError) as exc:
+        raise ValueError("天气服务返回的数据不完整") from exc
+    regions = {
+        "香港": ("Hong Kong", "China"),
+        "澳门": ("Macao", "Macau", "China"),
+        "台北": ("Taiwan", "China"),
+    }
+    if place != _CITY_PINYIN[city] or region not in regions.get(city, ("China",)):
+        raise ValueError("天气服务返回的地点不匹配")
+    if date != datetime.now(timezone(timedelta(hours=8))).date().isoformat():
+        raise ValueError("天气服务未返回当地今天的数据")
+    if (
+        not all(re.fullmatch(r"-?\d{1,3}", v) for v in values)
+        or not isinstance(desc, str)
+        or not re.fullmatch(r"[A-Za-z ,.-]{1,80}", desc)
+    ):
+        raise ValueError("天气数据格式异常")
+    temp, feels, low, high = values
+    description = _WEATHER_DESC_ZH.get(desc.strip().lower(), desc.strip())
+    return (
+        f"{city} · {date} · {description}\n"
+        f"当前 {temp}°C，体感 {feels}°C，今日预报 {low}～{high}°C"
+    )
 
 
 def _resolve_city(city: str) -> str:

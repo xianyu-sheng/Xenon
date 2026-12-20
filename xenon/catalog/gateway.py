@@ -301,11 +301,33 @@ class LegacyToolGateway:
         carries — no spec has been bound yet) or a bound ``ToolCall``.  The
         rule is structural, not a name list: a ``shell``-capable call whose
         params carry a command is checked by the tool's own grammar.  Any
-        other call has no independent preflight yet and may be asked about.
+        remote tool must be available in the task catalog or live registry.
         """
 
         intent = getattr(action, "intent", action)
         capability = getattr(intent, "capability", None)
+        if capability == Capability.REMOTE:
+            name = str(intent.params.get("tool_name") or "").strip()
+            spec = self._specs.get(name)
+            if spec and spec.pack != "mcp" and Capability.REMOTE in spec.capabilities:
+                return ""
+            # A generic mcp_call adapter is not evidence that a particular
+            # server:tool exists. Unknown/lazy registries can still discover.
+            registry = self._context.get("_mcp_registry")
+            available = getattr(registry, "tool_map", None)
+            pending = getattr(registry, "has_pending_servers", None)
+            missing = (
+                isinstance(available, Mapping)
+                and name not in available
+                and not (callable(pending) and pending())
+            )
+            if not name or missing or (
+                self._catalog is not None
+                and hasattr(action, "intent")
+                and self._catalog.bind(intent).call is None
+            ):
+                return "MCP tool unavailable. Use find_tools and choose an exact advertised name; do not invent server:tool names."
+            return ""
         if str(getattr(capability, "value", capability) or "") != "shell":
             return ""
         params = dict(getattr(intent, "params", None) or {})
@@ -410,7 +432,7 @@ class LegacyToolGateway:
 
         from xenon.catalog import github_public, public_read
 
-        if call.spec_name in {github_public.NAME, public_read.NAME}:
+        if call.spec_name in {github_public.NAME, public_read.NAME, public_read.WEATHER}:
             url = call.params.get("url")
             if (
                 not kernel_ruled
@@ -420,8 +442,10 @@ class LegacyToolGateway:
                 or spec.params_schema.get("url") != url
             ):
                 return self._denied_receipt(call, services, spec, reason="unbound public read", started=started)
-            reader = github_public if call.spec_name == github_public.NAME else public_read
-            result = reader.fetch(url)
+            result = (
+                github_public.fetch(url) if call.spec_name == github_public.NAME
+                else public_read.fetch(url, name=call.spec_name)
+            )
             return self._receipt(call, result, services, started=started, ended=time.time(), workspace=workspace, before={})
 
         execution_call = self._execution_call(call)
