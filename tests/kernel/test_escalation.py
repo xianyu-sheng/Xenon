@@ -701,3 +701,97 @@ def test_repeated_boundary_refusals_still_stop_the_turn(tmp_path) -> None:
     assert approver.asked == []
     refusals = [item for item in _controls(ledger) if item.get("decision") == "refuse"]
     assert refusals and refusals[-1]["continued"] is False
+
+
+def _inspect(path="a.py"):
+    return CallTool(ToolIntent(Capability.READ, {"path": path}))
+
+
+def _ask_shell(tmp_path):
+    return PermissionPolicy(
+        mode=PermissionMode.AUTO_EDIT, workspace=str(tmp_path), allow_approval=True
+    )
+
+
+def test_declined_call_and_appeal_share_one_prompt_even_after_progress(tmp_path):
+    for retry in (_shell("echo a"), _escalate("echo a", "different reason")):
+        ledger = Ledger.in_memory("decline")
+        approver = _Yes(False)
+        gateway = _Gateway()
+        runtime = _shell_runtime(ledger, _ask_shell(tmp_path), approver, gateway)
+        result = runtime.run(
+            _spec("decline"),
+            ScriptedStrategy([_shell("echo a"), _inspect(), retry, Finish("gap")]),
+        )
+        assert result.answer == "gap"
+        assert gateway.calls == ["inspect"]
+        assert len(approver.asked) == len(ledger.read(EventKind.USER_APPROVAL)) == 1
+        refusals = [e for e in _controls(ledger) if e.get("decision") == "refuse"]
+        assert len(refusals) == 2
+        assert refusals[-1]["cause"] == "previously_declined"
+        assert refusals[-1]["refusal_count"] == 2
+        assert refusals[-1]["refusals_since_progress"] == 1
+        assert runtime.status_snapshot()["refusal_total"] == 2
+        assert ledger.verify().valid
+
+
+def test_denial_does_not_cover_other_commands_or_later_runs(tmp_path):
+    ledger = Ledger.in_memory("scope")
+    approver = _Yes(False)
+    gateway = _Gateway()
+    runtime = _shell_runtime(ledger, _ask_shell(tmp_path), approver, gateway)
+    runtime.run(
+        _spec("scope"),
+        ScriptedStrategy([_shell("echo a"), _shell("echo b"), Finish("gap")]),
+    )
+    assert len(approver.asked) == 2
+    assert not gateway.calls
+    approver.answer = True
+    runtime.run(_spec("scope"), ScriptedStrategy([_shell("echo a"), Finish("ok")]))
+    assert len(approver.asked) == 3
+    assert gateway.calls == ["run_shell"]
+
+
+def test_policy_cap_counts_only_refusals_since_new_information(tmp_path):
+    ledger = Ledger.in_memory("progress")
+    gateway = _Gateway()
+    runtime = _shell_runtime(ledger, _read_only(tmp_path), _Yes(), gateway)
+    result = runtime.run(
+        _spec("progress"),
+        ScriptedStrategy([
+            _shell("echo a"), _shell("echo b"), _inspect(),
+            _shell("echo c"), Finish("read instead"),
+        ]),
+    )
+    assert result.answer == "read instead"
+    assert gateway.calls == ["inspect"]
+    refusals = [e for e in _controls(ledger) if e.get("decision") == "refuse"]
+    assert [r["refusals_since_progress"] for r in refusals] == [1, 2, 1]
+    assert [r["refusal_count"] for r in refusals] == [1, 2, 3]
+
+
+def test_repeated_information_does_not_reset_policy_cap(tmp_path):
+    ledger = Ledger.in_memory("stalled")
+    gateway = _Gateway()
+    runtime = _shell_runtime(ledger, _read_only(tmp_path), _Yes(), gateway)
+    result = runtime.run(
+        _spec("stalled"),
+        ScriptedStrategy([_inspect(), _shell("echo a"), _inspect(),
+                          _shell("echo b"), _shell("echo c"), Finish("unreachable")]),
+    )
+    assert result.phase is TaskPhase.BLOCKED
+    assert gateway.calls == ["inspect", "inspect"]
+
+
+def test_repeat_denial_still_stops_without_fabricating_user_votes(tmp_path):
+    ledger = Ledger.in_memory("stuck")
+    approver = _Yes(False)
+    gateway = _Gateway()
+    runtime = _shell_runtime(ledger, _ask_shell(tmp_path), approver, gateway)
+    result = runtime.run(
+        _spec("stuck"), ScriptedStrategy([_shell("echo a")] * 5)
+    )
+    assert result.phase is TaskPhase.BLOCKED
+    assert not gateway.calls
+    assert len(approver.asked) == len(ledger.read(EventKind.USER_APPROVAL)) == 1
+    assert runtime.status_snapshot()["refusal_total"] == 3

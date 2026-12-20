@@ -71,7 +71,11 @@ from xenon.kernel.contracts import (
 from xenon.kernel.controller import VerificationController as DefaultController
 from xenon.kernel.controller import index_facts
 from xenon.kernel.finalize import FinalizeDecision, FinalizeGuard
-from xenon.kernel.loop_signals import DEFAULT_MAX_IDENTICAL, StuckDetector
+from xenon.kernel.loop_signals import (
+    DEFAULT_MAX_IDENTICAL,
+    StuckDetector,
+    call_signature,
+)
 from xenon.kernel.phases import assert_transition
 from xenon.kernel.protocols import (
     ApprovalProvider,
@@ -468,6 +472,8 @@ class LoopRuntime:
         #: protocol problem, not a model problem: the agent keeps proposing
         #: calls the catalog cannot bind.
         self._refusals: dict[str, int] = {}
+        self._stalled_refusals: dict[str, int] = {}
+        self._declined_calls: dict[str, str] = {}
         #: (step ordinal, obligation) for every edit this turn performed, so a
         #: plan-less turn still has a V1 to close over (#420).
         self._edit_steps: list[tuple[int, Obligation]] = []
@@ -559,7 +565,9 @@ class LoopRuntime:
         #: Refusals that happened *before* dispatch (#417).  A high count is a
         #: protocol problem, not a model problem: the agent keeps proposing
         #: calls the catalog cannot bind.
-        self._refusals: dict[str, int] = {}
+        self._refusals.clear()
+        self._stalled_refusals.clear()
+        self._declined_calls.clear()
         self._accept_debt = bool(spec.accept_debt)
         self._compaction_signature = ""
         self._summarized_up_to = 0
@@ -1423,11 +1431,12 @@ class LoopRuntime:
             # binding failures and gateway exceptions.
             self._revoke_grants()
 
-    def _note_refusal(self, reason: str, capability: str) -> None:
+    def _note_refusal(self, reason: str, capability: str) -> str:
         """Count a pre-dispatch refusal so it can be reported, not just logged."""
 
         key = f"{capability}:{reason.split(':')[0][:60]}"
         self._refusals[key] = self._refusals.get(key, 0) + 1
+        return key
 
     def _reuse_write(self, action: CallTool, call: ToolCall) -> bool:
         """Reconcile repeated edits against this run's receipts and current bytes."""
@@ -1702,6 +1711,9 @@ class LoopRuntime:
             # still kill the run after it was taught once.
             self._last_progress_at = self._clock()
             self._loop_taught.clear()
+            # A genuinely new fact ends a stall, but never erases either
+            # the turn's refusal totals or the operator's negative answers.
+            self._stalled_refusals.clear()
 
         verdict = self._controller.reconcile(self._active_step, receipt)
         self._append(
@@ -2933,9 +2945,35 @@ class LoopRuntime:
                 },
             )
 
+    @staticmethod
+    def _approval_key(action: CallTool | RequestEscalation) -> str:
+        # An appeal changes the explanation, not the operation. Include
+        # routing hints and explicit targets so distinct calls stay distinct.
+        intent = action.intent
+        return call_signature(
+            intent.capability.value,
+            {
+                "params": dict(intent.params),
+                "targets": intent.targets,
+                "prefer": intent.prefer,
+            },
+        )
+
     def _check_policies(
         self, view: Any, action: Action, *, can_adapt: bool = True
     ) -> Any:
+        if self._declined_calls and isinstance(action, (CallTool, RequestEscalation)):
+            declined = self._declined_calls.get(self._approval_key(action))
+            if declined is not None:
+                # No new gate, vote, lesson or grant. The original decision
+                # remains in the ledger. Leave alternative actions available.
+                self._revoke_grants()
+                blocked = self._refuse_and_continue(
+                    action, declined, EventSource.GATE, can_adapt=can_adapt,
+                    cause="previously_declined",
+                    advice=" This request was already declined. Use a different read or report the gap.",
+                )
+                return _POLICY_REFUSED if blocked is None else blocked
         for policy in self._policies:
             decision = policy.check(view, action)
             if decision.kind is PolicyDecisionKind.ALLOW:
@@ -3088,12 +3126,12 @@ class LoopRuntime:
 
         capability = (
             action.intent.capability.value
-            if isinstance(action, CallTool)
+            if isinstance(action, (CallTool, RequestEscalation))
             else type(action).__name__
         )
-        self._note_refusal(reason, capability)
-        key = f"{capability}:{reason.split(':')[0][:60]}"
-        count = self._refusals.get(key, 0)
+        key = self._note_refusal(reason, capability)
+        count = self._stalled_refusals.get(key, 0) + 1
+        self._stalled_refusals[key] = count
         # A kernel veto is a decision with a form of appeal.  Saying only
         # "choose something else" is how a real run hit ``read-only mode``
         # twice, answered from the truncated layout, and never raised the
@@ -3119,7 +3157,8 @@ class LoopRuntime:
                 "reason": reason,
                 "scope": [capability],
                 "continued": can_adapt and count < _MAX_POLICY_REFUSALS,
-                "refusal_count": count,
+                "refusal_count": self._refusals[key],
+                "refusals_since_progress": count,
                 # The code is chosen where the cause is known; a caller that has
                 # to parse `reason` is one rewording away from being wrong.
                 "cause": cause or "unknown",
@@ -3337,11 +3376,14 @@ class LoopRuntime:
             return True, decision.reason or "user approval"
         # The provider knows *why* it said no (rejected / cancelled / no UI).
         # Losing that turns a blocked run into a mystery.
-        return False, str(
+        reason = str(
             getattr(self._approval, "last_reason", "")
             or decision.reason
             or "user denied approval"
         )
+        if isinstance(action, CallTool):
+            self._declined_calls[self._approval_key(action)] = reason
+        return False, reason
 
     def _remember_grant(
         self, action: Action, decision: Any, scope: str
