@@ -248,6 +248,12 @@ source .venv/bin/activate && pip install -e .   # Linux / macOS
 cd frontend && npm ci && npm run build:release && cd ..
 ```
 
+### Read a public page in the interactive session
+
+Try `Read https://example.com` or `Summarize https://example.com`. Check the destination in the approval prompt. A direct read uses one anonymous GET and displays a text excerpt with its source. A summary sends that excerpt to your configured model without tools. A successful fetch records what the site returned. It does not establish that the page or summary is accurate.
+
+Use one public HTTPS link, without credentials or signed parameters. URLs and excerpts enter the local ledger. This shortcut accepts uncompressed UTF-8 HTML, plain text, Markdown, CSV and JSON up to 512 KiB, shows up to 3,800 characters and does not follow redirects. It cannot render JavaScript. An explicit HTTPS proxy handles its own DNS and destination filtering.
+
 ## Benchmark
 
 | Item | Value |

@@ -5,17 +5,12 @@ import re
 
 import httpx
 
+from xenon.catalog.public_read import plan
 from xenon.kernel.contracts import (
     Abort,
-    Capability,
-    EffectKind,
     Finish,
     ModelView,
     PlanProposal,
-    Risk,
-    StepContract,
-    StepKind,
-    ToolIntent,
     ToolSpec,
 )
 from xenon.nodes.network_security import ssrf_check_url
@@ -89,19 +84,7 @@ def overview(text: str) -> tuple[ToolSpec, PlanProposal] | None:
     url = "https://api.github.com/" + (
         f"repos/{owner}/{repo}" if repo else f"users/{owner}"
     )
-    spec = ToolSpec(
-        name=NAME,
-        pack="core",
-        capabilities=frozenset({Capability.REMOTE}),
-        effects=frozenset({EffectKind.NETWORK}),
-        risk=Risk.SENSITIVE,
-        params_schema={"url": url},
-        description="Read this public GitHub overview without credentials.",
-    )
-    intent = ToolIntent(Capability.REMOTE, {"tool_name": NAME, "url": url})
-    return spec, PlanProposal(
-        steps=(StepContract(1, StepKind.INSPECT, intent, targets=(url,)),)
-    )
+    return plan(NAME, url, "Read this public GitHub overview without credentials.")
 
 
 def fetch(url: str) -> ToolExecuteResult:

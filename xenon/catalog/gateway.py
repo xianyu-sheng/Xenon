@@ -408,9 +408,9 @@ class LegacyToolGateway:
         if call.spec_name == "find_tools":
             return self._discovery_receipt(call, services, started)
 
-        from xenon.catalog import github_public
+        from xenon.catalog import github_public, public_read
 
-        if call.spec_name == github_public.NAME:
+        if call.spec_name in {github_public.NAME, public_read.NAME}:
             url = call.params.get("url")
             if (
                 not kernel_ruled
@@ -419,8 +419,9 @@ class LegacyToolGateway:
                 or not isinstance(url, str)
                 or spec.params_schema.get("url") != url
             ):
-                return self._denied_receipt(call, services, spec, reason="unbound GitHub read", started=started)
-            result = github_public.fetch(url)
+                return self._denied_receipt(call, services, spec, reason="unbound public read", started=started)
+            reader = github_public if call.spec_name == github_public.NAME else public_read
+            result = reader.fetch(url)
             return self._receipt(call, result, services, started=started, ended=time.time(), workspace=workspace, before={})
 
         execution_call = self._execution_call(call)

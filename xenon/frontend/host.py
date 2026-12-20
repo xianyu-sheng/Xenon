@@ -1704,7 +1704,7 @@ def _targets_for(tool_name: str, params: Mapping[str, Any]) -> list[str]:
 
     from xenon.nodes.approval_policy import write_targets_for
 
-    if tool_name == "mcp_call" and params.get("tool_name") == "github_public_overview":
+    if tool_name == "mcp_call" and params.get("tool_name") in {"github_public_overview", "public_https_read"}:
         return [str(params.get("url") or "")]
 
     try:
