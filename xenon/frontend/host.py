@@ -1704,6 +1704,9 @@ def _targets_for(tool_name: str, params: Mapping[str, Any]) -> list[str]:
 
     from xenon.nodes.approval_policy import write_targets_for
 
+    if tool_name == "mcp_call" and params.get("tool_name") == "github_public_overview":
+        return [str(params.get("url") or "")]
+
     try:
         targets = [str(p) for p in (write_targets_for(tool_name, dict(params)) or [])]
     except Exception:  # noqa: BLE001 — an unparsable target is simply not shown

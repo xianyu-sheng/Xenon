@@ -802,6 +802,7 @@ class RuntimeAdapter:
         client: Any = None,
         approval: Any = None,
         allow_approval: bool = False,
+        allow_public_prompt: bool = False,
         catalog_profile: str = "core",
         gateway_context: Any = None,
         mcp_registry: Any = None,
@@ -856,6 +857,7 @@ class RuntimeAdapter:
         self.client = client
         self.approval = approval
         self.allow_approval = bool(allow_approval)
+        self.allow_public_prompt = allow_public_prompt
         self.catalog_profile = catalog_profile
         self.gateway_context = gateway_context
         self.mcp_registry = mcp_registry
@@ -953,9 +955,17 @@ class RuntimeAdapter:
             # Plan-only never executes a step; the profile only needs the plan
             # phase.
             profile = LoopProfile(plan=True)
-        strategy = build_llm_loop_strategy(
-            self.model_config, profile, client=self.client
-        )
+        from xenon.catalog.github_public import overview, report
+        from xenon.kernel.strategies import LoopStrategy
+
+        route = None if self.plan_only else overview(user_objective or objective)
+        if route:
+            profile = LoopProfile(plan=True, step_scope=True, follow_plan=True)
+            strategy = LoopStrategy(profile=profile, actor=report, finisher=report, fixed_plan=route[1])
+        else:
+            strategy = build_llm_loop_strategy(
+                self.model_config, profile, client=self.client
+            )
         if self.progress_sink is not None:
             from xenon.harness.llm import bind_progress_sink
 
@@ -968,7 +978,18 @@ class RuntimeAdapter:
             "runtime:kernel",
             f"model:{self.model_config.model_id}",
         ]
-        extra_specs, names = self.mcp_extra_specs(objective, user_objective)
+        if route:
+            extra_specs, names = (route[0],), []
+        else:
+            extra_specs, names = self.mcp_extra_specs(objective, user_objective)
+        if self.permission is PermissionMode.READ_ONLY and not route and not self.plan_only:
+            constraints.append(
+                "Use read/search or an available remote read first. Shell commands "
+                "cannot run directly in this turn. If essential, use request_escalation "
+                "with the exact command and reason before attempting it. Never retry "
+                "a refusal with alternate shell syntax. If access is declined, say "
+                "what data is missing and ask the user to supply it."
+            )
         if names:
             # The ledger records what this task *added* to the contract;
             # the whole set is already named by the tool schemas and by
@@ -1004,7 +1025,10 @@ class RuntimeAdapter:
             # auto-prompt; an explicit ``request_escalation`` is a separate,
             # human-driven path that only exists because this bridge is wired.
             approval=self.approval,
-            allow_approval=self.allow_approval,
+            allow_approval=self.allow_approval or (
+                route is not None and self.allow_public_prompt
+                and self.permission is PermissionMode.READ_ONLY
+            ),
             catalog_profile=self.catalog_profile,
             gateway_context=self.gateway_context,
             extra_specs=extra_specs,
@@ -1170,6 +1194,7 @@ class RuntimeAdapter:
                     and int(level) == int(ExecutionLevel.READ_ONLY)
                 )
             ),
+            allow_public_prompt=int(level) == int(ExecutionLevel.READ_ONLY),
             catalog_profile="core+mcp" if has_mcp else "core",
             gateway_context=gateway_context,
             mcp_registry=mcp_registry if has_mcp else None,
@@ -1449,6 +1474,8 @@ def _result_summary(result: TaskResult, *, ledger_path: Any = None) -> str:
         # The run did not fail — it is waiting on the operator.  Saying
         # "未交付" first made a clarifying question look like a crash (#402).
         return detail
+    if "read-only mode" in detail:
+        detail += "。只读模式不能执行命令或写入。可直接提供待分析的内容，或用 /permissions 检查权限。"
     if detail:
         return f"任务未交付（phase={result.phase.value}）：{detail}"
     return f"任务未交付（phase={result.phase.value}）。"

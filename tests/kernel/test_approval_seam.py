@@ -366,3 +366,18 @@ def test_an_empty_question_does_not_hide_a_real_reason(tmp_path):
     ledger.append(EventKind.USER_QUESTION, EventSource.LLM, {"question": "  "})
 
     assert blocking_reason(ledger.path, task_id="e") == "shell requires a grant"
+
+
+def test_remote_approval_binds_tool_and_url_together():
+    policy = PermissionPolicy(mode=PermissionMode.READ_ONLY, workspace=".", allow_approval=True)
+    view = _view()
+    params = {"tool_name": "lookup", "url": "https://example.com/one"}
+    action = _action(Capability.REMOTE, params)
+    grants = policy.approve(policy.check(view, action), action)
+    assert policy.check(view, action).kind is PolicyDecisionKind.ALLOW
+    for other in ({"tool_name": "lookup"}, {"url": params["url"]},
+                  {**params, "url": "https://example.com/two"}, {**params, "tool_name": "other"}):
+        assert policy.check(view, _action(Capability.REMOTE, other)).kind is not PolicyDecisionKind.ALLOW
+    assert policy.check(view, _action(Capability.SHELL, params)).kind is not PolicyDecisionKind.ALLOW
+    policy.revoke(grants)
+    assert policy.check(view, action).kind is PolicyDecisionKind.REQUIRE_APPROVAL

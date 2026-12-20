@@ -620,6 +620,12 @@ def _last_blocking(events: Sequence[Any]) -> str:
     answered = _answered_approvals(events)
     for event in reversed(events):
         kind = getattr(getattr(event, "kind", None), "value", "")
+        # An explicit Abort carries the final diagnosis. Earlier retry
+        # advice can otherwise hide it in both the REPL and dashboard.
+        if kind == "state_transition":
+            transition = _payload(event)
+            if transition.get("to") == "aborted" and transition.get("reason"):
+                return str(transition["reason"])
         if kind not in _BLOCKING_KINDS:
             continue
         if int(getattr(event, "seq", 0) or 0) in answered:

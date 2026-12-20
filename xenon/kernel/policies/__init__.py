@@ -74,12 +74,13 @@ class ScopedGrant:
     expires_at: float | None = None
     effects: frozenset[EffectKind] = field(default_factory=frozenset)
     reason: str = ""
+    approved_targets: tuple[str, ...] = ()
 
     def active(self, now: float) -> bool:
         return self.expires_at is None or now < self.expires_at
 
     def allows(self, capability: Capability, target: str) -> bool:
-        if capability is not self.capability:
+        if self.approved_targets or capability is not self.capability:
             return False
         actual = _normalize(target)
         if not self.target:
@@ -856,13 +857,15 @@ class PermissionPolicy:
             if decision.ttl_seconds is not None
             else None
         )
-        grants = tuple(
+        # One decision covers the whole ordered set. Splitting it made
+        # approved calls with both a tool and URL fail at the gateway.
+        grants = (
             ScopedGrant(
                 capability=action.intent.capability,
-                target=target,
+                target=targets[0],
                 expires_at=expires_at,
-            )
-            for target in targets
+                approved_targets=targets if len(targets) > 1 else (),
+            ),
         )
         self.grants = tuple(self.grants) + grants
         return grants
@@ -939,6 +942,10 @@ class PermissionPolicy:
             if not grant.active(now):
                 continue
             if not targets:
+                continue
+            if grant.approved_targets:
+                if grant.capability is capability and tuple(targets) == grant.approved_targets:
+                    return grant
                 continue
             if all(grant.allows(capability, target) for target in targets):
                 return grant
