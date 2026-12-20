@@ -266,6 +266,8 @@ cd frontend && npm ci && npm run build:release && cd ..
 
 ## 评测
 
+可先用[三项只读工作区任务](docs/evidence/basic-tasks/README.md)检查基础能力。默认用脚本回答验证流程，也可以接入本地模型。答案与来源回执单独核对，结果不计入下方历史 SWE-bench 数据。
+
 固定协议，逐项冻结，任何人可复现：
 
 | 项 | 取值 |

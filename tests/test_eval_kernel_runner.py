@@ -112,3 +112,35 @@ def test_finalize_is_disabled_so_git_diff_is_the_patch(tmp_path: Path) -> None:
 
     source = inspect.getsource(run_eval_task)
     assert "finalize=False" in source
+
+
+def test_model_cost_comes_from_ledger_even_without_tools(tmp_path):
+    def client(model, messages, **kwargs):
+        kwargs["usage_sink"]({"prompt_tokens": 11, "completion_tokens": 4})
+        return json.dumps({"action": "finish", "answer": "hello", "claims": []})
+
+    result = run_eval_task(
+        objective="say hello", worktree=_repo(tmp_path), model=ModelConfig("test/fake"),
+        name="react", ledger_dir=tmp_path / "logs", client=client,
+    )
+    assert not result.tool_trace
+    assert result.usage["calls"] == 1
+    assert result.usage["total_tokens"] == 15
+    assert result.usage["estimated_calls"] == 0
+
+
+def test_runner_exception_cannot_pass_or_leak_credentials(tmp_path, monkeypatch):
+    from evals import kernel_runner
+    from evals.agentic_completion import Task, _run_task, _total_calls
+
+    def fail(**kwargs):
+        assert isinstance(kwargs["model"], ModelConfig)
+        raise RuntimeError("secret")
+
+    monkeypatch.setattr(kernel_runner, "run_eval_task", fail)
+    task = Task("probe", "inspect", check=lambda *_: (True, "already existed"))
+    row = _run_task("test/fake", task, tmp_path, {}, 5)
+    assert not row.passed and row.execution_error == "RuntimeError"
+    assert "secret" not in str(row)
+    assert row.llm_calls is None and row.accepted is None
+    assert _total_calls([row]) == "unknown"

@@ -19,6 +19,9 @@ from xenon.harness.llm import ModelConfig, build_llm_loop_strategy
 from xenon.harness.runner import HarnessRun, run_task
 from xenon.kernel.policies import PermissionMode
 from xenon.kernel.strategies import LoopProfile
+from xenon.kernel.usage import UsageTotals
+from xenon.ledger.events import EventKind
+from xenon.ledger.store import Ledger
 
 # Legacy eval names stay valid so archived result files remain comparable; each
 # name now maps to a loop profile instead of an engine class.
@@ -54,6 +57,16 @@ class KernelRunResult:
     ledger_path: Path
     finalize_sha: str | None
     debt: tuple[str, ...]
+    evidence_status: str
+    usage: dict[str, int] | None
+
+
+def ledger_usage(ledger: Ledger) -> dict[str, int] | None:
+    """Missing provider telemetry is unknown, never inferred from tools."""
+    totals = UsageTotals()
+    for event in ledger.read(EventKind.MODEL_USAGE):
+        totals.add(event.payload)
+    return totals.as_dict() if totals.calls else None
 
 
 def run_eval_task(
@@ -95,6 +108,8 @@ def run_eval_task(
     )
     return KernelRunResult(
         answer=run.result.answer,
+        evidence_status=run.result.evidence_status.value,
+        usage=ledger_usage(Ledger.open(run.ledger_path)),
         accepted=run.result.accepted,
         phase=run.result.phase.value,
         tool_trace=_tool_trace(run),
@@ -106,9 +121,6 @@ def run_eval_task(
 
 def _tool_trace(run: HarnessRun) -> tuple[dict[str, Any], ...]:
     """Receipt-level trace, in ledger order."""
-
-    from xenon.ledger.events import EventKind
-    from xenon.ledger.store import Ledger
 
     ledger = Ledger(run.ledger_path, run.task_id)
     trace: list[dict[str, Any]] = []

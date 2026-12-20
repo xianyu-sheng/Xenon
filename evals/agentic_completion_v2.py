@@ -26,6 +26,7 @@ from evals.agentic_completion import (
     _load_credentials,
     _pytest,
     _run_task,
+    _total_calls,
     _write,
 )
 
@@ -345,7 +346,7 @@ def main() -> int:
                 f"{'PASS' if result.passed else 'FAIL'} | {result.detail} | "
                 f"{result.elapsed_s}s | llm={result.llm_calls} "
                 f"tools={result.tool_calls} fail={result.failed_tools} "
-                f"hints={result.loop_hints}",
+                f"tokens={result.usage['total_tokens'] if result.usage else 'unknown'}",
                 flush=True,
             )
 
@@ -355,7 +356,7 @@ def main() -> int:
         passed = sum(1 for row in rows if row.passed)
         print(
             f"{model}: {passed}/{len(rows)} passed | "
-            f"llm={sum(r.llm_calls for r in rows)} "
+            f"llm={_total_calls(rows)} "
             f"tools={sum(r.tool_calls for r in rows)} "
             f"failed={sum(r.failed_tools for r in rows)} "
             f"time={sum(r.elapsed_s for r in rows):.1f}s"

@@ -776,7 +776,7 @@ _DEFAULT_MAX_TOKENS = 8192
 _DEFAULT_MODELS_PATH = Path.home() / ".xenon" / "models.yaml"
 _DEFAULT_CREDENTIALS_PATH = Path.home() / ".xenon" / "credentials.yaml"
 
-_PLAN_PROTOCOL = """\
+_PLAN_EXAMPLE = """\
 PlanFirst planning protocol (overrides the generic protocol above):
 Return exactly one JSON object, with no markdown fence and no prose outside it.
 The object is a capability-based plan:
@@ -789,16 +789,29 @@ The object is a capability-based plan:
       "capability": "read",
       "params": {"file_path": "path"},
       "targets": ["path"],
-      "expects": [
-        {"id": "e1", "kind": "file_created", "target": "path"}
-      ],
+      "expects": [],
       "depends_on": []
     }
   ]
 }
+"""
 
+_READ_ONLY_PLAN = _PLAN_EXAMPLE + """\
+For an information lookup, plan only the minimum inspection steps needed.
+Use read {"file_path":"path"} for a named file, search {"pattern":"text"}
+to locate content, or remote for an available read-only tool. Each step
+uses kind "inspect", a unique integer id and "expects":[].
+Do not invent changes, tests or commits. If the user actually requests
+a restricted action, identify the required access and leave approval to
+the user. Never report an unperformed action as complete.
+"""
+
+_PLAN_PROTOCOL = _PLAN_EXAMPLE + """\
 Rules:
 - Steps use capabilities, never concrete tool names.
+- For inspection use read {"file_path":"path"} or search {"pattern":"text"}.
+  Use "expects":[] for both. Reading an existing file cannot create or change
+  it. Only an edit can support file_created or file_changed.
 - `capability` MUST be one of: read, search, edit, verify, vcs, shell, remote.
 - `verify` runs tests through the structured test tool, e.g.
   `{"test_paths": ["tests/test_x.py"], "test_framework": "pytest"}`; never pass a
@@ -845,10 +858,11 @@ _FINISH_PLACEHOLDER = "Plan execution completed; final summary unavailable."
 _FINISH_PROTOCOL = """\
 Plan execution is complete. Do not call any more tools.
 Return exactly one JSON object, with no markdown fence and no prose outside it:
-{"action":"finish","answer":"...","claims":[
-  {"id":"c1","kind":"file_changed","target":"path"},
+{"action":"finish","answer":"...","claims":[]}
+
+For proven edits and tests, examples of individual claims are:
+  {"id":"c1","kind":"file_changed","target":"path"}
   {"id":"c2","kind":"test_passed","target":"tests/test_x.py"}
-]}
 
 A claim is always an object with `kind` and `target`.  The shorthand strings
 "file_changed:path" and "test_passed:tests/test_x.py" are accepted, but the
@@ -856,6 +870,11 @@ object form is preferred.  Use `claims: []` when nothing was proven.
 
 Rules:
 - Answer the user's objective from the deterministic working set below.
+- For a lookup, answer from the read or search receipt in the requested
+  format. Use "claims":[] when reporting only an observed value or path.
+  If asked for only a value, copy the value verbatim without the key,
+  delimiter, quotes, explanation or Markdown. For example, for color=blue
+  and a request for the value alone, use "answer":"blue".
 - Do not claim file_changed/test_passed/commit_created unless a receipt proves it.
 - A `test_passed` claim must name the specific test file that passed; a
   directory (e.g. `tests`) proves nothing new and must not be claimed.
@@ -969,6 +988,7 @@ Allowed `capability` values: read, search, edit, verify, vcs, shell, remote.
 Supported actions:
 1. One tool call that makes progress on this step:
    {"action":"call_tool","capability":"read","params":{"file_path":"path"}}
+   {"action":"call_tool","capability":"search","params":{"pattern":"text"}}
    {"action":"call_tool","capability":"edit","params":{"files":[{"path":"path","content":"full content"}]}}
    {"action":"call_tool","capability":"edit","params":{"edits":[{"file_path":"path","old_text":"exact text","new_text":"replacement"}]}}
    {"action":"call_tool","capability":"verify","params":{"test_paths":["tests/test_x.py"],"test_framework":"pytest"}}
@@ -976,9 +996,10 @@ Supported actions:
 2. A short note when you need to think:
    {"action":"think","text":"what this step still needs"}
 3. This step is done:
-   {"action":"finish","answer":"step summary","claims":[
-     {"id":"c1","kind":"file_changed","target":"path"}
-   ]}
+   {"action":"finish","answer":"step summary","claims":[]}
+   For a lookup, finish once a successful read or search answers the question.
+   If a path is missing, locate it with search or correct the path. Do not
+   repeat an unchanged failed call or bypass a permission denial.
 4. Read what happened earlier, including the turns before this task:
    {"action":"get_state","what":"state"}
    {"action":"get_state","what":"session"}
@@ -2347,7 +2368,8 @@ def build_plan_messages(view: ModelView) -> list[dict[str, str]]:
         )
         lines.append(user[0])
         user = lines
-    return _phase_request(view, _PLAN_PROTOCOL, user)
+    protocol = _READ_ONLY_PLAN if "permission:read_only" in view.task.constraints else _PLAN_PROTOCOL
+    return _phase_request(view, protocol, user)
 
 
 def build_finish_messages(view: ModelView) -> list[dict[str, str]]:

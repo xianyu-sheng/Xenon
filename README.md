@@ -258,6 +258,8 @@ For a current weather check, try `今天重庆天气怎么样`. For a single cit
 
 ## Benchmark
 
+Try [three read-only workspace tasks](docs/evidence/basic-tasks/README.md) with scripted responses or a local model. The checks score answers and source receipts separately from the historical SWE-bench results below.
+
 | Item | Value |
 |---|---|
 | Protocol | fully blind: no official test patch during solving, no FAIL_TO_PASS names in the prompt |

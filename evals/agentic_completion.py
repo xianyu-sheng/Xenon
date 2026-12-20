@@ -26,8 +26,7 @@ from typing import Any, Callable
 
 import yaml
 
-from xenon.engine.callbacks import EngineCallback
-from xenon.repl.model_registry import ModelConfig
+from xenon.harness.llm import ModelConfig
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_DIR = ROOT / "evals" / "reports"
@@ -227,18 +226,6 @@ TASKS: list[Task] = [
 ]
 
 
-class Trace(EngineCallback):
-    def __init__(self) -> None:
-        self.warnings: list[str] = []
-        self.loop_hints = 0
-        self.llm_calls = 0
-
-    def on_warning(self, message: str) -> None:
-        self.warnings.append(message)
-        if "潜在循环" in message:
-            self.loop_hints += 1
-
-
 @dataclass
 class RunResult:
     model: str
@@ -246,16 +233,28 @@ class RunResult:
     passed: bool
     detail: str
     elapsed_s: float
-    llm_calls: int
+    llm_calls: int | None
     tool_calls: int
     failed_tools: int
-    loop_hints: int
+    usage: dict[str, int] | None
+    execution_error: str | None
+    phase: str | None
+    accepted: bool | None
+    evidence_status: str | None
+    loop_hints: int | None = None
     warnings: list[str] = field(default_factory=list)
 
 
 def _load_credentials() -> dict[str, Any]:
     path = Path.home() / ".xenon" / "credentials.yaml"
+    if not path.is_file():
+        return {}
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+def _total_calls(rows: list[RunResult]) -> int | str:
+    calls = [row.llm_calls for row in rows if row.llm_calls is not None]
+    return sum(calls) if len(calls) == len(rows) else "unknown"
 
 
 def _run_task(
@@ -270,18 +269,17 @@ def _run_task(
     provider = model.split("/", 1)[0].lower()
     config = ModelConfig(
         model_id=model,
-        alias=model.rsplit("/", 1)[-1],
         api_key=credentials.get(provider, ""),
-        base_url="https://api.deepseek.com" if provider == "deepseek" else None,
+        base_url="https://api.deepseek.com" if provider == "deepseek" else "",
         max_tokens=4096,
         context_window=128000,
     )
     previous = Path.cwd()
     os.chdir(work)
     started = time.monotonic()
-    trace = Trace()
+    outcome = None
+    error = None
     trace_data: list[dict[str, Any]] = []
-    llm_calls = 0
     try:
         from evals.kernel_runner import run_eval_task
 
@@ -294,13 +292,15 @@ def _run_task(
             ledger_dir=None,
         )
         trace_data = [dict(item) for item in outcome.tool_trace]
-        llm_calls = len(outcome.tool_trace) + (1 if outcome.answer else 0)
-    except Exception:  # noqa: BLE001 - benchmark records failures via checks
-        pass
+    except Exception as exc:  # noqa: BLE001 - report failures without provider secrets
+        error = type(exc).__name__
     finally:
         os.chdir(previous)
 
-    if task.check:
+    usage = outcome.usage if outcome else None
+    if error:
+        passed, detail = False, f"execution failed ({error})"
+    elif task.check:
         passed, detail = task.check(work, meta)
     else:
         passed, detail = False, "task has no check"
@@ -311,11 +311,14 @@ def _run_task(
         passed=passed,
         detail=detail,
         elapsed_s=round(time.monotonic() - started, 1),
-        llm_calls=llm_calls,
+        llm_calls=usage["calls"] if usage else None,
+        usage=usage,
+        execution_error=error,
+        phase=outcome.phase if outcome else None,
+        accepted=outcome.accepted if outcome else None,
+        evidence_status=outcome.evidence_status if outcome else None,
         tool_calls=len(trace_data),
         failed_tools=failed,
-        loop_hints=trace.loop_hints,
-        warnings=trace.warnings,
     )
 
 
@@ -349,7 +352,7 @@ def main() -> int:
                 f"{'PASS' if result.passed else 'FAIL'} | {result.detail} | "
                 f"{result.elapsed_s}s | llm={result.llm_calls} "
                 f"tools={result.tool_calls} fail={result.failed_tools} "
-                f"hints={result.loop_hints}",
+                f"tokens={result.usage['total_tokens'] if result.usage else 'unknown'}",
                 flush=True,
             )
 
@@ -359,7 +362,7 @@ def main() -> int:
         passed = sum(1 for row in rows if row.passed)
         print(
             f"{model}: {passed}/{len(rows)} passed | "
-            f"llm={sum(r.llm_calls for r in rows)} "
+            f"llm={_total_calls(rows)} "
             f"tools={sum(r.tool_calls for r in rows)} "
             f"failed={sum(r.failed_tools for r in rows)} "
             f"time={sum(r.elapsed_s for r in rows):.1f}s"

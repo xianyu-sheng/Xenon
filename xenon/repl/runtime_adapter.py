@@ -1045,6 +1045,7 @@ class RuntimeAdapter:
         else:
             extra_specs, names = self.mcp_extra_specs(objective, user_objective)
         if self.permission is PermissionMode.READ_ONLY and not route and not self.plan_only:
+            constraints.append("permission:read_only")
             constraints.append(
                 "Use read/search or an available remote read first. Shell commands "
                 "cannot run directly in this turn. If essential, use request_escalation "
