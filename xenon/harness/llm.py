@@ -592,6 +592,23 @@ def _tool_capability(view: ModelView, name: str) -> Capability | None:
     return None
 
 
+def _edit_params(params: dict[str, Any]) -> dict[str, Any]:
+    """Recover one exact replacement sent in the whole-file envelope."""
+    files = params.get("files")
+    if set(params) != {"files"} or not isinstance(files, list) or len(files) != 1:
+        return params
+    row = files[0]
+    if not isinstance(row, Mapping) or set(row) != {"path", "old_text", "new_text"}:
+        return params
+    if not all(isinstance(value, str) for value in row.values()):
+        return params
+    if not row["path"].strip() or not row["old_text"]:
+        return params
+    return {"edits": [{
+        "file_path": row["path"], "old_text": row["old_text"], "new_text": row["new_text"],
+    }]}
+
+
 def action_from_tool_call(
     view: ModelView, name: str, arguments: Mapping[str, Any]
 ) -> Action:
@@ -678,6 +695,8 @@ def action_from_tool_call(
     if capability is None:
         raise ActionParseError(f"unknown tool: {name!r}")
     params = {str(k): v for k, v in arguments.items()}
+    if spec_name == "apply_patch":
+        params = _edit_params(params)
     if capability is Capability.REMOTE and spec_name != "mcp_call":
         # A per-tool MCP spec is called by its own function name; the executor
         # entry (``mcp_call``) reads the remote tool name and its business
@@ -691,9 +710,10 @@ def action_from_tool_call(
         value = params.get(key)
         if isinstance(value, str) and value.strip():
             targets.append(value.strip())
-    for item in params.get("files") or ():
-        if isinstance(item, Mapping) and item.get("path"):
-            targets.append(str(item["path"]))
+    for items, key in (("files", "path"), ("edits", "file_path")):
+        for item in params.get(items) or ():
+            if isinstance(item, Mapping) and item.get(key):
+                targets.append(str(item[key]))
     return CallTool(
         ToolIntent(
             capability=capability,
@@ -1503,6 +1523,8 @@ def parse_action(payload: str | Mapping[str, Any]) -> Action:
                 f"unknown capability: {raw_capability!r}"
             ) from exc
         params = dict(_mapping(data.get("params"), "params"))
+        if capability is Capability.EDIT and data.get("prefer") in (None, "", "apply_patch"):
+            params = _edit_params(params)
         if capability is Capability.VCS:
             # ``vcs`` is advertised in every step protocol and backed by a real
             # ``git`` spec, but this parser used to reject *every* VCS call as
@@ -2594,6 +2616,13 @@ def build_step_messages(
             + json.dumps({"event": event}, ensure_ascii=False, separators=(",", ":"))
         )
     lines.extend(_tail_context(view))
+    if step.kind.value == "edit":
+        lines.append(
+            'For a targeted replacement use {"edits":[{"file_path":"path",'
+            '"old_text":"exact original","new_text":"replacement"}]}. '
+            "Preserve unrelated content. Never invent a whole file or use "
+            "placeholders. Remove protected paths before retrying a refused batch."
+        )
     protocol = _NATIVE_STEP_PROTOCOL if native else _STEP_PROTOCOL
     lines.append(
         "Call one tool for the next move."

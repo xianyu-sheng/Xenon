@@ -80,6 +80,19 @@ def test_workspace_edit_is_allowed_but_escape_is_not(tmp_path) -> None:
     )
     assert outside.kind is PolicyDecisionKind.VETO
 
+    from xenon.kernel.contracts import WriteScope
+
+    policy.grant((ScopedGrant(Capability.EDIT, "*"),))
+    policy.write_scope = WriteScope(allowed_paths=("calc/add.py",))
+    for path in ("other/add.py", "calc/.add.py", "calc/../other/add.py"):
+        intent = ToolIntent(Capability.EDIT, {"files": [{"path": path}]})
+        assert policy.check_intent(intent).cause == "write_scope"
+        assert policy.refuse_escalation(intent)
+    allowed = ToolIntent(Capability.EDIT, {"file_path": str(tmp_path / "calc/add.py")})
+    assert policy.check_intent(allowed).kind is PolicyDecisionKind.ALLOW
+    policy.write_scope = WriteScope(allows_write=False)
+    assert policy.check_intent(allowed).kind is PolicyDecisionKind.VETO
+
 
 def test_a_test_command_is_an_execution_not_a_whitelisted_name(tmp_path) -> None:
     """No "safe runner" vocabulary: a verify command goes through approval.

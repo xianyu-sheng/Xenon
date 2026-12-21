@@ -8,9 +8,11 @@ from xenon.kernel.contracts import (
     ControlDecisionKind,
     Debt,
     EffectKind,
+    FsDelete,
     FsWrite,
     Obligation,
     ObligationSource,
+    Opaque,
     PropositionKind,
     ReceiptStatus,
     StepContract,
@@ -444,6 +446,20 @@ def test_a_later_failing_test_overrides_an_earlier_pass():
     claim = _claim(PropositionKind.TEST_PASSED, target)
     ok = TestRun(target=target, tests_run=2, passed=2)
     _append(ledger, (ok,))
+    before_edit = ledger.watermark()
+    _append(ledger, (FsWrite(paths=("calc.py",), changed=False),))
+    assert resolver.resolve(claim, ledger).status.value == "bound"
+    for change, receipt_status in (
+        (FsWrite(paths=("calc.py",), changed=True), ReceiptStatus.OK),
+        (FsDelete(paths=("calc.py",)), ReceiptStatus.OK),
+        (Opaque(command="build", workspace_delta=("calc.py",)), ReceiptStatus.FAILED),
+    ):
+        _append(ledger, (change,), status=receipt_status)
+        stale = resolver.resolve(claim, ledger)
+        assert stale.status.value == "unresolved" and "rerun" in stale.reason
+        assert resolver.resolve(claim, ledger, up_to_seq=before_edit).status.value == "bound"
+        _append(ledger, (ok,))
+        assert resolver.resolve(claim, ledger).status.value == "bound"
     cutoff = ledger.watermark()
     _append(ledger, (TestRun(target="other.py", failed=1),), status=ReceiptStatus.FAILED)
     assert resolver.resolve(claim, ledger).status.value == "bound"

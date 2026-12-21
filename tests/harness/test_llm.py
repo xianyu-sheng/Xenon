@@ -127,6 +127,18 @@ def test_parse_action_supports_capability_protocol() -> None:
     assert isinstance(expanded, CallTool)
     assert expanded.intent.prefer == "tool_result_read"
 
+    row = {"path": "shipping.py", "old_text": "FEE = 5", "new_text": "FEE = 7"}
+    payload = {"action": "call_tool", "capability": "edit", "params": {"files": [row]}}
+    assert parse_action(payload).intent.params == {"edits": [{
+        "file_path": "shipping.py", "old_text": "FEE = 5", "new_text": "FEE = 7",
+    }]}
+    native = llm.action_from_tool_call(_native_view(), "apply_patch", payload["params"])
+    assert native.intent.params == parse_action(payload).intent.params
+    assert native.intent.targets == ("shipping.py",)
+    for rows in ([row, row], [dict(row, old_text="")], [dict(row, content="other")]):
+        mixed = dict(payload, params={"files": rows})
+        assert parse_action(mixed).intent.params == mixed["params"]
+
 
 def test_a_cached_result_id_routes_to_the_result_reader() -> None:
     """A measured run wrote the tool name into the path slot.
@@ -750,6 +762,8 @@ def test_resume_task_executes_an_approved_plan_in_the_same_ledger(
     _repo(tmp_path)
     plan = parse_plan(_plan_dict())
     ledger_dir = tmp_path.parent / f"{tmp_path.name}-resume-ledger"
+    from xenon.kernel.contracts import PolicyDecisionKind, ToolIntent, WriteScope
+
     planned = run_task(
         plan.objective,
         strategy=build_llm_loop_strategy(
@@ -760,6 +774,7 @@ def test_resume_task_executes_an_approved_plan_in_the_same_ledger(
         workspace=tmp_path,
         ledger_dir=ledger_dir,
         task_id="resume-plan-1",
+        write_scope=WriteScope(protected_paths=("keep.txt",)),
         finalize=False,
         mode=TaskMode.PLAN,
     )
@@ -771,7 +786,14 @@ def test_resume_task_executes_an_approved_plan_in_the_same_ledger(
         canonical_json(accepted.payload["plan"]).encode("utf-8")
     ).hexdigest()
 
+    def check_resumed_scope(runtime):
+        policy = runtime._policies[0]
+        edit = ToolIntent(Capability.EDIT, {"files": [{"path": "keep.txt"}]})
+        assert policy.check_intent(edit).kind is PolicyDecisionKind.VETO
+        assert policy.refuse_escalation(edit)
+
     resumed = resume_task(
+        on_runtime=check_resumed_scope,
         task_id="resume-plan-1",
         plan=plan.proposal,
         plan_digest=digest,
@@ -2329,6 +2351,8 @@ def test_the_step_protocol_documents_how_to_write() -> None:
     assert '"capability":"edit"' in turn
     assert '"files"' in turn
     assert '"edits"' in turn
+    assert "protected paths" in turn
+    assert "old_text" in turn and "new_text" in turn
 
 
 def test_the_step_reviewer_sees_the_refusal_notes() -> None:

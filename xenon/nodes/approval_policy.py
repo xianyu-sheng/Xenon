@@ -69,7 +69,6 @@ def write_targets_for(tool_name: str, params: dict) -> list[str]:
                 for key in _WRITE_TARGET_KEYS:
                     if item.get(key):
                         targets.append(str(item[key]))
-                        break
         return targets
     for key in _WRITE_TARGET_KEYS:
         if params.get(key):

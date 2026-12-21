@@ -252,6 +252,9 @@ _WRITE = re.compile(
     r"(?:这个|该|那个|当前|上述)?\s*[\w./\\-]+\.[A-Za-z0-9]{1,10}"
     r"|\b(?:fix|repair|correct|update|change|modify|edit|patch|refactor|rewrite)"
     r"\s+(?:the\s+|a\s+|an\s+)?[\w./\\-]+\.[A-Za-z0-9]{1,10}\b"
+    # An imperative replacement names the file after the values.
+    r"|^(?:please\s+)?(?:change|replace)\s+[^.!?;\n]{1,48}?\s+(?:to|with)\s+"
+    r"[^.!?;\n]{1,48}?\s+in\s+[`'\"]?[\w./\\-]+\.[A-Za-z0-9]{1,10}\b"
     r"|(?:把|将).{1,24}(?:改|修复|修改|更新)(?:好|了|掉)?(?=[\s，。！？,.!?]|$)"
     r"|\bgit\s+(?:add|commit|push|merge|rebase|checkout)\b",
     re.IGNORECASE,

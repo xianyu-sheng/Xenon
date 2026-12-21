@@ -20,8 +20,10 @@ from xenon.kernel.contracts import (
     ControlDecision,
     ControlDecisionKind,
     Debt,
+    FsDelete,
     FsWrite,
     Obligation,
+    Opaque,
     PropositionKind,
     ReceiptStatus,
     Resolution,
@@ -93,7 +95,10 @@ def facts_from_events(events: Iterable[Any]) -> tuple[Fact, ...]:
         stored_ids = list(payload.get("fact_ids") or ())
         for index, effect in enumerate(receipt.effects):
             # A failed rerun is counterevidence, never proof of a write or pass.
-            if receipt.status is not ReceiptStatus.OK and not isinstance(effect, TestRun):
+            if receipt.status is not ReceiptStatus.OK and not (
+                isinstance(effect, TestRun)
+                or (isinstance(effect, Opaque) and effect.workspace_delta)
+            ):
                 continue
             identifier = (
                 stored_ids[index]
@@ -267,10 +272,21 @@ class ClaimResolver:
             # Select attempts before checking success. Filtering first resurrects
             # an older pass after a failed, timed out or empty rerun.
             latest: dict[str, Fact] = {}
+            missing = "no passing test fact for target"
             for fact in facts:
                 run = fact.effect
+                # A pass describes the workspace tested at that sequence.
+                # Without dependency evidence a later edit requires a rerun.
+                if (
+                    isinstance(run, (FsWrite, FsDelete)) and run.changed and run.paths
+                ) or (isinstance(run, Opaque) and run.workspace_delta):
+                    if latest:
+                        missing = "workspace changed after the last test; rerun the target"
+                        latest.clear()
+                    continue
                 if not isinstance(run, TestRun) or not _test_matches(run, claim.target):
                     continue
+                missing = "no passing test fact for target"
                 # A narrower rerun cannot erase a failure of the entire file.
                 # A subsequent full run supersedes its individual nodes.
                 if claim.target and not run.target.startswith(claim.target + "::"):
@@ -288,7 +304,7 @@ class ClaimResolver:
             ]
             if claim.target and len(matches) != len(latest):
                 matches = []
-            return self._latest(claim, matches, "no passing test fact for target")
+            return self._latest(claim, matches, missing)
 
         if kind is PropositionKind.COMMIT_CREATED:
             matches = _unique_facts(

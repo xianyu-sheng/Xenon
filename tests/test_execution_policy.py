@@ -501,7 +501,7 @@ def test_protected_path_denies_the_named_target_only():
     )
 
 
-def test_protected_path_denies_apply_patch_touching_the_target():
+def test_protected_path_denies_apply_patch_touching_the_target(tmp_path):
     context = AgentContext(
         {
             "_execution_level": 3,
@@ -512,6 +512,59 @@ def test_protected_path_denies_apply_patch_touching_the_target():
     assert execution_policy_denial(
         "apply_patch",
         {"files": [{"path": "plan_probe.txt", "content": "x"}]},
+        context,
+    )
+
+    from tests.kernel.fakes import ScriptedStrategy
+    from xenon.engine.tool_runtime import ToolRuntime
+    from xenon.harness.runner import run_task
+    from xenon.kernel.contracts import (
+        CallTool,
+        Capability,
+        Finish,
+        ToolIntent,
+        WriteScope,
+    )
+    from xenon.ledger.store import Ledger
+
+    executor = ToolExecutor(runtime=ToolRuntime(workspace_root=tmp_path))
+    protected = tmp_path / "plan_probe.txt"
+    protected.write_text("original")
+    business = tmp_path / "shipping.py"
+    for key in ("files", "edits"):
+        def item(path, kind=key):
+            if kind == "files":
+                return {"path": path, "content": "new"}
+            return {"file_path": path, "old_text": "original", "new_text": "new"}
+
+        good, bad = item(business.name), item(protected.name)
+        for items in ([good, bad], [bad, good]):
+            business.write_text("original")
+            params = {key: items}
+            result = executor.execute("apply_patch", params, context, tools={"apply_patch": {}})
+            assert result.attempts == 0 and not result.success
+            assert business.read_text() == protected.read_text() == "original"
+
+            # A headless run has no REPL context. Reject before dispatch,
+            # then let a corrected action proceed in the same task.
+            run = run_task(
+                "change shipping.py",
+                strategy=ScriptedStrategy([
+                    CallTool(ToolIntent(Capability.EDIT, params)),
+                    CallTool(ToolIntent(Capability.EDIT, {key: [good]})),
+                    Finish("done"),
+                ]),
+                workspace=tmp_path, ledger_dir=tmp_path / "logs", finalize=False,
+                write_scope=WriteScope(protected_paths=(protected.name,)),
+            )
+            assert protected.read_text() == "original"
+            assert business.read_text() == "new"
+            events = Ledger.open(run.ledger_path).read()
+            assert sum(e.kind.value == "tool_receipt" for e in events) == 1
+            assert any(e.payload.get("cause") == "write_scope" for e in events)
+
+    assert execution_policy_denial(
+        "apply_patch", {"files": [{"path": protected.name, "file_path": business.name}]},
         context,
     )
 
@@ -945,6 +998,10 @@ def test_negated_paths_become_protected_for_every_phrasing():
         "保留 calc.py 不变，只改 util.py": "calc.py",
         "不要修改 probe.txt": "probe.txt",
     }
+    change = "Change FEE = 5 to FEE = 7 in shipping.py. Do not modify tests/test_shipping.py."
+    policy = build_turn_contract(change).to_execution_policy()
+    assert policy.allows_write and policy.protected_write_paths == ("tests/test_shipping.py",)
+    assert not build_turn_contract("How do I change X to Y in shipping.py?").allows_write
     for text, protected in cases.items():
         policy = build_turn_contract(text).to_execution_policy()
         assert protected in policy.protected_write_paths, text

@@ -34,6 +34,7 @@ from xenon.kernel.contracts import (
     ToolCall,
     ToolIntent,
     ToolSpec,
+    WriteScope,
 )
 from xenon.utils.git_command import is_read_only_git as _is_read_only_git
 
@@ -234,9 +235,10 @@ def _targets(intent: ToolIntent) -> tuple[str, ...]:
         for item in values:
             if not isinstance(item, Mapping):
                 continue
-            value = item.get("file_path") or item.get("path")
-            if isinstance(value, str) and value:
-                found.append(value)
+            for name in ("file_path", "path"):
+                value = item.get(name)
+                if isinstance(value, str) and value:
+                    found.append(value)
     command = params.get(_CMD_KEY)
     if isinstance(command, str) and command:
         found.append(command)
@@ -441,6 +443,8 @@ class PermissionPolicy:
     # ``selector()`` so the policy does not import the rules module.
     deny_rules: tuple[Any, ...] = ()
     ask_rules: tuple[Any, ...] = ()
+    write_scope: WriteScope = WriteScope()
+    write_path_resolver: Callable[[str], Path] | None = None
 
     def check(self, view: ModelView, action: Action) -> PolicyDecision:
         del view  # the view is intentional context, not a policy input here
@@ -765,13 +769,28 @@ class PermissionPolicy:
         return self._approval(capability, targets, f"{what} requires approval")
 
     def refuse_escalation(self, intent: ToolIntent) -> str:
-        """No built-in hard rules any more (#414).
+        """Approval cannot expand the user's explicit task boundary."""
+        return self._scope_refusal(intent.capability, _targets(intent))
 
-        Kept as an extension hook: a deployment may still declare something
-        un-approvable.  The built-in policy returns nothing, because "the
-        kernel decides for you" is exactly what Xenon is not supposed to be.
-        """
-
+    def _scope_refusal(self, capability: Capability, targets: Sequence[str]) -> str:
+        scope = self.write_scope
+        if capability is not Capability.EDIT or scope.is_open:
+            return ""
+        if not scope.allows_write or not targets:
+            return "Task write scope forbids this edit. Do not retry it."
+        resolve = self.write_path_resolver or (lambda p: (Path(self.workspace) / p).resolve())
+        try:
+            protected = {resolve(p) for p in scope.protected_paths}
+            allowed = {resolve(p) for p in scope.allowed_paths}
+            for target in targets:
+                path = resolve(target)
+                if path in protected or (allowed and path not in allowed):
+                    return (
+                        f"Outside task write scope: {target}. No files were changed. "
+                        "Resubmit only the permitted files."
+                    )
+        except (OSError, RuntimeError, ValueError):
+            return "Cannot resolve task write scope. No files were changed."
         return ""
 
     def describe_boundary(self) -> str:
@@ -908,6 +927,9 @@ class PermissionPolicy:
         harness refuses" must not share a branch, or one of them silently wins.
         """
 
+        refusal = self._scope_refusal(capability, targets)
+        if refusal:
+            return self._deny(capability, targets, refusal, cause="write_scope")
         for rule in self.deny_rules:
             matches = getattr(rule, "matches", None)
             if callable(matches) and matches(capability, targets):

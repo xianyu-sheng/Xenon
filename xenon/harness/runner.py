@@ -191,6 +191,7 @@ def _runtime_bundle(
     approval_ttl_seconds: float,
     catalog_profile: str,
     gateway_context: Any,
+    write_scope: WriteScope | None,
     extra_specs: Sequence[ToolSpec],
     tool_runtime: Any = None,
     audit_provider: Any = None,
@@ -198,7 +199,7 @@ def _runtime_bundle(
     session_grants: Sequence[Any] = (),
     deny_rules: Sequence[Any] = (),
     ask_rules: Sequence[Any] = (),
-) -> tuple[Path, Path, Ledger, LoopRuntime]:
+) -> tuple[Path, Path, Ledger, LoopRuntime, WriteScope]:
     root = Path(workspace).resolve()
     if not root.is_dir():
         raise ValueError(f"workspace is not a directory: {root}")
@@ -221,7 +222,33 @@ def _runtime_bundle(
     # only one way a process dies.  Pair starts with receipts and disclose the
     # unmatched ones before anything asserts the record is complete.
     _reconcile_interrupted_calls(ledger)
+    if write_scope is None:
+        # Approval resumes the recorded task. A fresh run always supplies
+        # its own scope, including when reusing an existing task ID.
+        write_scope = WriteScope()
+        for event in reversed(ledger.read()):
+            if event.kind is EventKind.TASK_STARTED:
+                break
+            if event.kind is EventKind.INTAKE_RECORDED:
+                raw = event.payload.get("write_scope", {})
+                write_scope = WriteScope(
+                    allows_write=raw.get("allows_write", True) is True,
+                    allowed_paths=tuple(raw.get("allowed_paths", ())),
+                    protected_paths=tuple(raw.get("protected_paths", ())),
+                )
+                break
+    def resolve_write_path(raw: str) -> Path:
+        from xenon.nodes.network_security import SecurityError
+        from xenon.nodes.path_targets import resolve_target_path
+
+        try:
+            return resolve_target_path(raw, cwd=root).resolve()
+        except SecurityError as exc:
+            raise ValueError(str(exc)) from exc
+
     policy = PermissionPolicy(
+        write_path_resolver=resolve_write_path,
+        write_scope=write_scope,
         mode=permission,
         workspace=str(root),
         allow_approval=allow_approval,
@@ -266,7 +293,7 @@ def _runtime_bundle(
         audit_provider=audit_provider,
         summary_provider=summary_provider,
     )
-    return root, ledger_path, ledger, runtime
+    return root, ledger_path, ledger, runtime, write_scope
 
 
 def _bind_accounting(strategy: Strategy, runtime: Any) -> None:
@@ -338,7 +365,8 @@ def run_task(
     """
 
     identifier = task_id or f"task-{uuid.uuid4().hex[:12]}"
-    root, ledger_path, ledger, runtime = _runtime_bundle(
+    root, ledger_path, ledger, runtime, write_scope = _runtime_bundle(
+        write_scope=write_scope or WriteScope(),
         workspace=workspace,
         ledger_dir=ledger_dir,
         task_id=identifier,
@@ -364,7 +392,7 @@ def run_task(
         workspace=str(root),
         user_objective=user_objective,
         constraints=tuple(constraints),
-        write_scope=write_scope or WriteScope(),
+        write_scope=write_scope,
         mode=mode,
         budget=Budget(
             max_steps=max_steps if max_steps > 0 else None,
@@ -439,7 +467,8 @@ def resume_task(
     phase before appending the execution events.
     """
 
-    root, ledger_path, ledger, runtime = _runtime_bundle(
+    root, ledger_path, ledger, runtime, write_scope = _runtime_bundle(
+        write_scope=None,
         workspace=workspace,
         ledger_dir=ledger_dir,
         task_id=task_id,
@@ -470,6 +499,7 @@ def resume_task(
         workspace=str(root),
         user_objective=user_objective,
         constraints=tuple(constraints),
+        write_scope=write_scope,
         mode=TaskMode.TASK,
         budget=Budget(
             max_steps=max_steps if max_steps > 0 else None,
