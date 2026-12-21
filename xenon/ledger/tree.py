@@ -74,7 +74,22 @@ def verify_tree(
 
     parent = Ledger.open(ledger_path)
     integrity = parent.verify()
-    events = parent.read()
+    branches = verify_branches(ledger_path, parent.read(), parent.task_id)
+    return integrity, branches
+
+
+def verify_branches(
+    ledger_path: Path | str,
+    events: tuple[Any, ...],
+    parent_task_id: str,
+) -> tuple[BranchReport, ...]:
+    """Check the branches sealed in ``events``, read from one parent snapshot.
+
+    Callers that already opened and verified the parent pass its events here,
+    so the branch decision and the parent's own report share one read.  The
+    parent file is never reopened by this function.
+    """
+
     base = Path(ledger_path).parent
 
     starts: dict[str, dict[str, Any]] = {}
@@ -112,7 +127,7 @@ def verify_tree(
                 BranchReport(child_id, str(path), "tampered", child_report.reason[:200])
             )
             continue
-        if not _child_names_parent(child, parent.task_id):
+        if not _child_names_parent(child, parent_task_id):
             reports.append(
                 BranchReport(
                     child_id,
@@ -184,7 +199,7 @@ def verify_tree(
                 head_hash=child.last_hash(),
             )
         )
-    return integrity, tuple(reports)
+    return tuple(reports)
 
 
-__all__ = ["BranchReport", "verify_tree"]
+__all__ = ["BranchReport", "verify_branches", "verify_tree"]
