@@ -257,6 +257,14 @@ def test_scoped_no_write_keeps_unrelated_writes():
     assert signals.no_write_targets == ("plan_probe.txt",)
     assert signals.explicit_write is True
 
+    english = extract_execution_signals(
+        "Change FEE = 5 to FEE = 7 in shipping.py. Do not modify tests/test_shipping.py. "
+        "Preserve all other lines. The current shipping.py contains a comment."
+    )
+    assert english.no_write_targets == ("tests/test_shipping.py",)
+    assert not english.no_write_others and not english.no_write
+    assert english.explicit_write
+
 
 def test_untargeted_no_write_stays_global():
     signals = extract_execution_signals("不要写任何文件")

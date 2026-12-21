@@ -622,7 +622,8 @@ _NO_WRITE_GLOBAL_WORDS = re.compile(
 _NO_WRITE_RELATIVE = re.compile(
     r"其他|其它|别的|其余|剩下的|remaining|the\s+rest|other", re.IGNORECASE
 )
-_CLAUSE_BREAK = re.compile("[\u3001\u3002\uff1b\uff0c\uff01\uff1f\n,;!?]")
+# A sentence-ending period separates instructions. Dots inside paths do not.
+_CLAUSE_BREAK = re.compile(r"[、。；，！？\n,;!?]|\.(?=\s|$)")
 
 
 def _clause_span(text: str, start: int, end: int) -> tuple[int, int]:
