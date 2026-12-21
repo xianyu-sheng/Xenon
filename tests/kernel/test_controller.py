@@ -179,6 +179,10 @@ def test_bash_pytest_command_can_bind_a_test_target() -> None:
         _claim(PropositionKind.TEST_PASSED, "tests/test_a.py"), ledger
     )
     assert resolution.status.value == "bound"
+    for other in ("test_a.py", "tests/test_a"):
+        assert ClaimResolver().resolve(
+            _claim(PropositionKind.TEST_PASSED, other), ledger
+        ).status.value == "unresolved"
 
 
 def test_zero_tests_is_not_a_passing_test() -> None:
@@ -432,6 +436,36 @@ def test_a_later_failing_test_overrides_an_earlier_pass():
     ]
     decision = VerificationController().decide(latest, ())
     assert decision.kind is not ControlDecisionKind.DELIVER
+
+    # A fresh resolution must also agree when it rebuilds from raw receipts.
+    ledger = _ledger()
+    resolver = ClaimResolver()
+    target = "tests/test_a.py"
+    claim = _claim(PropositionKind.TEST_PASSED, target)
+    ok = TestRun(target=target, tests_run=2, passed=2)
+    _append(ledger, (ok,))
+    cutoff = ledger.watermark()
+    _append(ledger, (TestRun(target="other.py", failed=1),), status=ReceiptStatus.FAILED)
+    assert resolver.resolve(claim, ledger).status.value == "bound"
+    for result, status in (
+        (TestRun(target=target, tests_run=1, failed=1, exit_code=1), ReceiptStatus.FAILED),
+        (ok, ReceiptStatus.TIMEOUT),
+        (TestRun(target=target, tests_run=1, errors=1), ReceiptStatus.OK),
+        (TestRun(target=target), ReceiptStatus.OK),
+    ):
+        _append(ledger, (result,), status=status)
+        assert resolver.resolve(claim, ledger).status.value == "unresolved"
+        assert resolver.resolve(claim, ledger, up_to_seq=cutoff).status.value == "bound"
+        _append(ledger, (ok,))
+        assert resolver.resolve(claim, ledger).status.value == "bound"
+    _append(ledger, (TestRun(target=target, tests_run=1, passed=1),))
+    strict = _claim(PropositionKind.TEST_PASSED, target, min_passed=2)
+    assert resolver.resolve(strict, ledger).status.value == "unresolved"
+    _append(ledger, (TestRun(target=target, failed=1),))
+    _append(ledger, (TestRun(target=target + "::test_add", tests_run=1, passed=1),))
+    assert resolver.resolve(claim, ledger).status.value == "unresolved"
+    _append(ledger, (ok,))
+    assert resolver.resolve(claim, ledger).status.value == "bound"
 
 
 def test_v1_is_derived_from_the_step_action_when_the_plan_says_nothing() -> None:

@@ -129,6 +129,21 @@ def test_proposal_can_bind_only_to_real_facts() -> None:
     assert report.coverage[0].source == "proposal"
     assert report.verdicts[0].status is VerdictStatus.SATISFIED
 
+    from dataclasses import replace
+
+    target = "tests/test_add.py"
+    coverage = replace(proposal.coverage[0], test_targets=(target,))
+    proposal = replace(proposal, coverage=(coverage,))
+    for run, expected in (
+        (TestRun(target="", tests_run=1, passed=1), ResolutionStatus.ABSTAINED),
+        (TestRun(target=target, tests_run=1, skipped=1), ResolutionStatus.ABSTAINED),
+        (TestRun(target=target, tests_run=1, passed=1), ResolutionStatus.BOUND),
+        (TestRun(target=target, tests_run=1, failed=1), ResolutionStatus.ABSTAINED),
+    ):
+        _append(ledger, run)
+        row = CoverageBinder().bind(obligation, ledger, proposal=proposal)
+        assert row.status is expected
+
 
 def test_unresolved_obligation_becomes_v2_debt_without_finalizer() -> None:
     ledger = Ledger.in_memory("task-1")

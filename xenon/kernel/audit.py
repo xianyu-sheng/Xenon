@@ -13,6 +13,7 @@ from typing import Any, Sequence
 from xenon.kernel.contracts import (
     AuditProposal,
     AuditReport,
+    Claim,
     CoverageClaim,
     CoverageRow,
     FsWrite,
@@ -20,7 +21,6 @@ from xenon.kernel.contracts import (
     Obligation,
     PropositionKind,
     ResolutionStatus,
-    TestRun,
     VcsPush,
     Verdict,
     VerdictStatus,
@@ -30,7 +30,6 @@ from xenon.kernel.controller import (
     ClaimResolver,
     Fact,
     _path_match,
-    _test_target_match,
     index_facts,
     obligation_claim,
 )
@@ -161,21 +160,18 @@ class CoverageBinder:
             artifact_ids.extend(fact.fact_id for fact in matches)
         test_ids: list[str] = []
         for target in coverage.test_targets:
-            matches = [
-                fact
-                for fact in facts
-                if (
-                    isinstance(fact.effect, TestRun)
-                    and _test_target_match(fact.effect.target, target)
-                    and fact.effect.tests_run > 0
-                    and fact.effect.failed == 0
-                    and fact.effect.errors == 0
-                    and fact.effect.exit_code == 0
-                )
-            ]
-            if not matches:
+            if not target:
                 return None
-            test_ids.extend(fact.fact_id for fact in matches)
+            claim = Claim(
+                id=obligation.id, kind=PropositionKind.TEST_PASSED, target=target,
+                since_seq=obligation.since_seq,
+                # A model-proposed target needs explicit receipt support.
+                expect={"explicit_target": True},
+            )
+            resolution = ClaimResolver().resolve_facts(claim, facts)
+            if resolution.status is not ResolutionStatus.BOUND:
+                return None
+            test_ids.extend(resolution.fact_ids)
         if not artifact_ids and not test_ids:
             return None
         return CoverageRow(

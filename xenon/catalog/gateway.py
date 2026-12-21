@@ -185,7 +185,7 @@ def _test_target(
     command = str(meta.get("command") or params.get("command") or "")
     for token in command.replace("\\", "/").split():
         candidate = token.strip("\"'")
-        if candidate.endswith(".py") and "test" in candidate.lower():
+        if ".py::" in candidate or (candidate.endswith(".py") and "test" in candidate.lower()):
             return candidate
     # Nothing specific was named: this ran *the whole suite*.  Returning the
     # command string here would produce a "target" that no obligation can ever

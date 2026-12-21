@@ -132,6 +132,20 @@ def test_a_two_step_cycle_three_times_is_a_loop() -> None:
     assert signals[-1] is not None
     assert signals[-1].kind == "capability_cycle"
 
+    from dataclasses import replace
+
+    from xenon.kernel.contracts import FsWrite
+
+    detector = StuckDetector()
+    for digest in ("a", "b", "c", "d"):
+        write = FsWrite(paths=("calc.py",), hashes={"calc.py": digest}, changed=True)
+        edit = replace(_read(), tool="edit", effects=(write,))
+        assert detector.observe(edit) is None
+        assert detector.observe(_test_run("t.py")) is None
+    # Replaying the same content no longer counts as repair progress.
+    signals = [detector.observe(r) for r in (edit, _test_run("t.py")) * 3]
+    assert signals[-1].kind == "capability_cycle"
+
 
 def test_the_same_capability_three_times_is_not_a_cycle() -> None:
     """Reading three different files is one capability used three times."""
@@ -200,15 +214,17 @@ def test_re_reading_the_same_file_counts_as_no_progress() -> None:
 
 
 def test_a_changed_file_is_progress_even_when_the_path_repeats() -> None:
-    changed = ToolReceipt(
-        receipt_id="r",
-        call_id="c",
-        task_id="t",
-        tool="edit",
-        status=ReceiptStatus.OK,
-        effects=(),
-    )
-    assert progress_key(changed)  # a successful call identifies itself
+    from dataclasses import replace
+
+    from xenon.kernel.contracts import FsWrite
+
+    def write(digest, changed=True):
+        effect = FsWrite(paths=("x.py",), hashes={"x.py": digest}, changed=changed)
+        return replace(_read(), tool="edit", effects=(effect,))
+
+    assert progress_key(write("one")) != progress_key(write("two"))
+    assert progress_key(write("one", False)) == progress_key(write("two", False))
+    assert not progress_key(replace(write("two"), status=ReceiptStatus.FAILED))
 
 
 def test_a_reset_clears_the_streak() -> None:

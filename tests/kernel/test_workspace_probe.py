@@ -438,6 +438,8 @@ def test_the_gateway_records_a_whole_suite_run_as_no_target():
     from xenon.catalog.gateway import _test_target
 
     assert _test_target({"command": "python -m pytest -q"}, {}) == ""
+    node = "tests/test_a.py::test_add"
+    assert _test_target({"command": f"python -m pytest {node} -q"}, {}) == node
     assert (
         _test_target({"command": "python -m pytest tests/test_a.py -q"}, {})
         == "tests/test_a.py"

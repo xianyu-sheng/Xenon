@@ -92,6 +92,8 @@ def progress_key(receipt: Any) -> str:
                 parts.append(f"content={digest}")
         for path in getattr(effect, "paths", ()) or ():
             parts.append(f"{type(effect).__name__}:path={path}:{bool(changed)}")
+            if changed and (digest := getattr(effect, "hashes", {}).get(path)):
+                parts.append(f"write={path}:{digest}")
         target = getattr(effect, "target", "")
         if target:
             ran = int(getattr(effect, "tests_run", 0) or 0)
@@ -227,6 +229,14 @@ class StuckDetector:
         self._tools.append(tool)
 
         if key and key not in self._seen_progress:
+            # Different verified bytes break a repair cycle. A repeated
+            # digest, no-op or a failed write must not refresh this window.
+            if any(
+                getattr(effect, "changed", False)
+                and any(getattr(effect, "hashes", {}).get(p) for p in getattr(effect, "paths", ()))
+                for effect in getattr(receipt, "effects", ()) or ()
+            ):
+                self._tools.clear()
             self._seen_progress.add(key)
             self._no_progress = 0
             self._last_progress = key

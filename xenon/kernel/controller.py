@@ -53,6 +53,7 @@ class Fact:
     seq: int
     receipt_id: str
     workspace: str = ""
+    receipt_status: ReceiptStatus = ReceiptStatus.OK
 
 
 def index_facts(ledger: Any, up_to_seq: int | None = None) -> tuple[Fact, ...]:
@@ -89,10 +90,11 @@ def facts_from_events(events: Iterable[Any]) -> tuple[Fact, ...]:
         if not isinstance(receipt_payload, dict):
             continue
         receipt = receipt_from_payload(receipt_payload)
-        if receipt.status is not ReceiptStatus.OK:
-            continue
         stored_ids = list(payload.get("fact_ids") or ())
         for index, effect in enumerate(receipt.effects):
+            # A failed rerun is counterevidence, never proof of a write or pass.
+            if receipt.status is not ReceiptStatus.OK and not isinstance(effect, TestRun):
+                continue
             identifier = (
                 stored_ids[index]
                 if index < len(stored_ids)
@@ -104,6 +106,7 @@ def facts_from_events(events: Iterable[Any]) -> tuple[Fact, ...]:
                     effect=effect,
                     seq=event.seq,
                     receipt_id=receipt.receipt_id,
+                    receipt_status=receipt.status,
                     workspace=workspace,
                 )
             )
@@ -133,7 +136,12 @@ def _test_matches(effect: TestRun, target: str) -> bool:
         return True
     if _test_target_match(effect.target, target):
         return True
-    return target in effect.command
+    # Older receipts sometimes recorded the command itself as the target.
+    # Never match a basename, prefix or unrelated flag by substring.
+    return effect.target == effect.command and any(
+        _test_target_match(token.strip("\"'"), target)
+        for token in effect.command.split()
+    )
 
 
 def _match_key(fact: Fact, claim: Claim) -> str:
@@ -255,20 +263,31 @@ class ClaimResolver:
             return self._latest(claim, matches, "no created file fact")
 
         if kind is PropositionKind.TEST_PASSED:
-            minimum = int(claim.expect.get("min_passed") or 1)
-            matches = _unique_facts(
-                [
-                    fact
-                    for fact in facts
-                    if isinstance(fact.effect, TestRun)
-                    and _test_matches(fact.effect, claim.target)
-                    and fact.effect.tests_run > 0
-                    and fact.effect.passed >= minimum
-                    and fact.effect.failed == 0
-                    and fact.effect.errors == 0
-                    and fact.effect.exit_code == 0
-                ]
-            )
+            minimum = max(1, int(claim.expect.get("min_passed") or 1))
+            # Select attempts before checking success. Filtering first resurrects
+            # an older pass after a failed, timed out or empty rerun.
+            latest: dict[str, Fact] = {}
+            for fact in facts:
+                run = fact.effect
+                if not isinstance(run, TestRun) or not _test_matches(run, claim.target):
+                    continue
+                # A narrower rerun cannot erase a failure of the entire file.
+                # A subsequent full run supersedes its individual nodes.
+                if claim.target and not run.target.startswith(claim.target + "::"):
+                    latest.clear()
+                latest[run.target] = fact
+            matches = [
+                fact for fact in latest.values()
+                if fact.receipt_status is ReceiptStatus.OK
+                and (not claim.expect.get("explicit_target") or fact.effect.target)
+                and fact.effect.tests_run > 0
+                and fact.effect.passed >= minimum
+                and fact.effect.failed == 0
+                and fact.effect.errors == 0
+                and fact.effect.exit_code == 0
+            ]
+            if claim.target and len(matches) != len(latest):
+                matches = []
             return self._latest(claim, matches, "no passing test fact for target")
 
         if kind is PropositionKind.COMMIT_CREATED:
