@@ -24,6 +24,7 @@ from xenon.kernel.contracts import (
     ToolSpec,
 )
 from xenon.ledger.events import EventKind
+from xenon.ledger.projections import latest_run_events
 
 _DEFAULT_MAX_TOKENS = 8000
 #: How much of one effect's content a receipt may carry into the view.
@@ -818,22 +819,18 @@ def trailing_state_reads(
     )
 
 
-def _latest_workspace_layout(ledger: Any) -> str:
+def _latest_workspace_layout(events: Sequence[Any]) -> str:
     """The rendered layout this run recorded, or "" when none was taken.
 
     Width-only here: the decision to probe belongs to the runtime, and a view
     built from an older ledger must not start probing on its own.
     """
 
-    try:
-        events = ledger.read(EventKind.WORKSPACE_LAYOUT)
-    except (AttributeError, TypeError):
-        return ""
-    if not events:
-        return ""
-    payload = events[-1].payload or {}
-    text = payload.get("rendered")
-    return str(text) if isinstance(text, str) else ""
+    for event in reversed(events):
+        if event.kind is EventKind.WORKSPACE_LAYOUT:
+            text = event.payload.get("rendered")
+            return text if isinstance(text, str) else ""
+    return ""
 
 
 def _context_section(
@@ -1188,10 +1185,11 @@ def build_model_view(
     # The session's earlier expansions are unioned in: resetting every tool to
     # an index row at a new task boundary would rewrite the tool block the
     # provider cached, and the first call of the task would pay for it again.
+    history = tuple(ledger.read())
     expanded_mcp = set(spec.expanded_tools)
     expanded_mcp.update(
         str(event.payload.get("receipt", {}).get("tool") or "")
-        for event in ledger.read()
+        for event in history
         if event.kind is EventKind.TOOL_RECEIPT
         and str(event.payload.get("receipt", {}).get("tool") or "").strip()
     )
@@ -1202,8 +1200,11 @@ def build_model_view(
         )
         for item in specs
     )
+    # A reused task ID may share tool schemas, never previous receipts or
+    # layouts. Resume has no fresh task_started and keeps its own prefix.
+    current = latest_run_events(history)
     working_set, compacted, folded_items = _working_set(
-        tuple(ledger.read()),
+        current,
         mode=spec.mode,
         budget=budget,
         superseded=frozenset(int(seq) for seq in superseded),
@@ -1212,7 +1213,7 @@ def build_model_view(
     # The layout is read back from the ledger rather than probed here: a view
     # must be reproducible from the record alone, so what the model saw is a
     # fact about the run, not about the disk at replay time.
-    layout_text = _latest_workspace_layout(ledger)
+    layout_text = _latest_workspace_layout(current)
     # The catalog is split by lifetime, not by tool: whatever is always present
     # (core, plugin, `mcp_call`) goes into the session-stable system prompt;
     # the per-task MCP selection goes into the turn brief.  Keeping every spec

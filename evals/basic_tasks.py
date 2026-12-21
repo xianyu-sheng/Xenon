@@ -10,6 +10,7 @@ from pathlib import Path
 
 from evals.kernel_runner import ledger_usage
 from xenon.harness.runner import ledger_path_for
+from xenon.kernel.paths import path_key
 from xenon.ledger.events import EventKind
 from xenon.ledger.store import Ledger
 from xenon.repl.runtime_adapter import ModelConfig, PermissionMode, RuntimeAdapter
@@ -64,26 +65,26 @@ def scripted(case, phase):
 
 def observed(case, workspace, receipts):
     def matches(path):
-        return (
-            path and (workspace / path).resolve() == (workspace / case.source).resolve()
+        return isinstance(path, str) and path_key(path, str(workspace)) == path_key(
+            case.source, str(workspace)
         )
 
-    for receipt in receipts:
-        if receipt["status"] != "ok":
+    # The final observation must support the answer. Earlier reads may be stale.
+    if not receipts or receipts[-1].get("status") != "ok":
+        return False
+    expected = FILES[case.source]
+    for effect in receipts[-1].get("effects") or ():
+        if not isinstance(effect, dict):
             continue
-        for effect in receipt["effects"]:
-            if (
-                effect["type"] == "read"
-                and matches(effect["path"])
-                and (effect["content"].strip() == FILES[case.source].strip())
-            ):
-                return True
-            if effect["type"] == "search" and any(
-                matches(hit.get("file"))
-                and hit.get("content") == FILES[case.source].strip()
-                for hit in effect["matches"]
-            ):
-                return True
+        if effect.get("type") == "read" and matches(effect.get("path")):
+            return effect.get("content") == expected
+        if effect.get("type") == "search" and any(
+            isinstance(hit, dict)
+            and matches(hit.get("file"))
+            and hit.get("content") == expected.rstrip("\n")
+            for hit in effect.get("matches") or ()
+        ):
+            return True
     return False
 
 
@@ -124,7 +125,7 @@ def run_case(case, port=None, responder=scripted):
         return body["choices"][0]["message"]["content"]
 
     with tempfile.TemporaryDirectory() as root:
-        workspace = Path(root) / "project"
+        workspace = Path(root).resolve() / "project"
         workspace.mkdir()
         for path, text in FILES.items():
             (workspace / path).write_text(text, encoding="utf-8")

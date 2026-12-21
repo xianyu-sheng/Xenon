@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from xenon.kernel.contracts import DELIVERY_ROLLBACK_OBLIGATION
+from xenon.kernel.lookup import answer_fact
 from xenon.kernel.paths import path_key
 from xenon.kernel.view_consistency import check as check_view
 from xenon.ledger.projections import delivery_record, latest_run_events
@@ -443,6 +444,7 @@ def build_report(
     commit = result["finalize_sha"] or ""
 
     view_problems = check_view(history)
+    lookup_fact = answer_fact(events, result["answer"]) if integrity.valid and not problem else None
     report = {
         "schema": SCHEMA,
         "task": {
@@ -464,7 +466,12 @@ def build_report(
             # The harness status describes *receipts*, not the answer.  A run
             # can have verified tool receipts and still make no checkable claim
             # (a research summary is the common case).  Team readers need both.
-            "answer_verified": bool(claims)
+            "lookup_fact_id": lookup_fact,
+            "answer_verified": bool(claims or lookup_fact)
+            and not view_problems
+            and not unknown_calls
+            and not gaps
+            and result["accepted"]
             and integrity.valid
             and bool(result["answer"].strip())
             and not problem

@@ -1,14 +1,20 @@
 """Protocol, recovery and independent outcome checks with real tool receipts."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from evals.basic_tasks import CASES, run_case, scripted
 from xenon.harness import llm
 
+# Keep a model-driven task for fault injection even when exact lookups bypass inference.
+GENERAL = replace(
+    CASES[0], prompt="Inspect settings.txt and give me the release identifier."
+)
 
-@pytest.mark.parametrize("case", CASES)
+
+@pytest.mark.parametrize("case", [GENERAL, CASES[2]])
 def test_scripted_lookup(case):
     row = run_case(case)
     assert row["passed"] and row["accepted"]
@@ -25,7 +31,7 @@ def test_lookup_needs_both_source_and_answer(wrong_phase):
             return scripted(CASES[2], phase)
         return scripted(case, phase)
 
-    row = run_case(CASES[0], responder=respond)
+    row = run_case(GENERAL, responder=respond)
     assert row["exact"] != row["observed"]
     assert not row["passed"]
 
@@ -49,7 +55,7 @@ def test_recovery_does_not_grant_shell(capability, params):
             )
         return scripted(case, phase)
 
-    row = run_case(CASES[0], responder=respond)
+    row = run_case(GENERAL, responder=respond)
     assert row["passed"] and row["calls"].count("step_actor") == 2
     assert row["tools"] == ([("read", "failed")] if capability == "read" else []) + [
         ("read", "ok")
@@ -66,7 +72,7 @@ def test_lookup_example_does_not_create_write_obligations(monkeypatch):
         return messages
 
     monkeypatch.setattr(llm, "build_plan_messages", capture)
-    assert run_case(CASES[0])["passed"]
+    assert run_case(GENERAL)["passed"]
     assert llm._READ_ONLY_PLAN in seen[0]
     assert "MUST add an edit step" not in seen[0]
     assert "MUST add an edit step" in llm._PLAN_PROTOCOL
@@ -92,7 +98,7 @@ def test_model_failure_is_reported_without_a_false_pass():
     def fail(case, phase):
         raise ValueError("private response")
 
-    row = run_case(CASES[0], responder=fail)
+    row = run_case(GENERAL, responder=fail)
     assert not row["passed"]
     assert row["error"] == "ValueError"
     assert "private response" not in str(row)
@@ -106,6 +112,6 @@ def test_an_explanation_is_not_a_value_only_answer():
             )
         return scripted(case, phase)
 
-    row = run_case(CASES[1], responder=verbose)
+    row = run_case(GENERAL, responder=verbose)
     assert row["observed"] and not row["exact"]
     assert not row["passed"]

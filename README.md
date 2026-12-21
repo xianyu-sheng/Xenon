@@ -258,6 +258,8 @@ For a current weather check, try `今天重庆天气怎么样`. For a single cit
 
 ## Benchmark
 
+In read-only mode, try `Read build.cfg and return only the value of build_no.` on a flat file containing `build_no=001`. Xenon can verify the literal value against a full read with no model call.
+
 Try [three read-only workspace tasks](docs/evidence/basic-tasks/README.md) with scripted responses or a local model. The checks score answers and source receipts separately from the historical SWE-bench results below.
 
 | Item | Value |

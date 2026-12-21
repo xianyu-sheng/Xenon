@@ -71,6 +71,8 @@ from xenon.kernel.contracts import (
 from xenon.kernel.controller import VerificationController as DefaultController
 from xenon.kernel.controller import index_facts
 from xenon.kernel.finalize import FinalizeDecision, FinalizeGuard
+from xenon.kernel.lookup import answer_fact
+from xenon.kernel.lookup import request as lookup_request
 from xenon.kernel.loop_signals import (
     DEFAULT_MAX_IDENTICAL,
     StuckDetector,
@@ -100,6 +102,7 @@ from xenon.ledger.events import (
     receipt_from_payload,
 )
 from xenon.ledger.producer import producer_stamp
+from xenon.ledger.projections import latest_run_events
 from xenon.utils.errors import envelope
 from xenon.utils.redact import mask_sensitive_params, redact_text
 
@@ -3987,6 +3990,20 @@ class LoopRuntime:
             return EvidenceStatus.CONTRADICTED
         if self._debt:
             return EvidenceStatus.PARTIAL
+        # V0 only proves a tool ran. A flat lookup additionally binds the
+        # exact delivered value to a single, complete, successful read.
+        if (
+            "permission:read_only" in self._spec.constraints
+            and lookup_request(self._spec.objective, self._spec.user_objective)
+            and all(
+                v.stage is VerificationStage.V0
+                and v.status is VerdictStatus.SATISFIED
+                and not v.from_proposal
+                for v in checks
+            )
+            and answer_fact(latest_run_events(self._ledger.read()), self._last_answer)
+        ):
+            return EvidenceStatus.VERIFIED
         # Evidence comes from every verdict this run recorded, not only the
         # finish claim's: a run whose only confirmation is "the model said
         # done" has not established anything, while one where each step

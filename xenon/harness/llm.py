@@ -21,6 +21,7 @@ from typing import Any, Callable, Mapping, Sequence
 import yaml
 
 from xenon.harness.plan import PlanError, parse_plan
+from xenon.kernel import lookup
 from xenon.kernel.contracts import (
     Abort,
     Action,
@@ -35,6 +36,8 @@ from xenon.kernel.contracts import (
     PropositionKind,
     RequestEscalation,
     StateRead,
+    StepContract,
+    StepKind,
     SubmitPlan,
     Think,
     ToolIntent,
@@ -2446,6 +2449,15 @@ def build_reflect_messages(
     return _phase_request(view, _REFLECT_PROTOCOL, lines)
 
 
+def _lookup_step(view: ModelView) -> StepContract | None:
+    if "permission:read_only" not in view.task.constraints or view.debt or view.notes:
+        return None
+    query = lookup.request(view.task.objective, view.task.user_objective)
+    if not query:
+        return None
+    return StepContract(1, StepKind.INSPECT, ToolIntent(Capability.READ, {"file_path": query[0]}))
+
+
 class LLMStepActor:
     """Propose one action for the active plan step only."""
 
@@ -2465,6 +2477,9 @@ class LLMStepActor:
         self._native = native_tools and client is None and _real_transport()
 
     def __call__(self, view: ModelView, step: Any, calls: int) -> Action:
+        # Only the first attempt is mechanical. Failures keep the normal repair loop.
+        if calls == 1 and getattr(view, "steps", ()) == (step,) and step == _lookup_step(view):
+            return CallTool(step.intent)
         if self._native:
             try:
                 messages = build_step_messages(view, step, calls, native=True)
@@ -2815,6 +2830,9 @@ class LLMPlanProposer:
         self._client = client
 
     def __call__(self, view: ModelView) -> PlanProposal:
+        step = _lookup_step(view)
+        if step and not view.steps:
+            return PlanProposal((step,), "Read the explicitly requested setting")
         messages = build_plan_messages(view)
         raw = _call_model(
             self.config,
@@ -2901,6 +2919,13 @@ class LLMPlanFinisher:
         self._client = client
 
     def __call__(self, view: ModelView) -> Finish:
+        if getattr(view, "steps", ()) and view.steps == (_lookup_step(view),):
+            receipts = [r for r in view.working_set if r.get("kind") == "tool_receipt"]
+            query = lookup.request(view.task.objective, view.task.user_objective)
+            if query and len(receipts) == 1:
+                value = lookup.scalar(query, view.task.workspace, receipts[0])
+                if value is not None:
+                    return Finish(value)
         raw = _call_model(
             self.config,
             self._client,
