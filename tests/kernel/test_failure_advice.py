@@ -19,6 +19,11 @@ def test_a_missing_parameter_names_the_fix() -> None:
     assert "required parameter" in advice
     assert "finish" in advice, "offer the action that fits the intent"
 
+    omitted = advice_for_failure(
+        {"status": "failed", "error": "整文件写入预检失败：发现省略内容的占位注释"}
+    )
+    assert "edits" in omitted and "old_text" in omitted and "new_text" in omitted
+
 
 def test_a_missing_path_points_at_search() -> None:
     advice = advice_for_failure({"status": "failed", "error": "文件不存在: a/b.py"})

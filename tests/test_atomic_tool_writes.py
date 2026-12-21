@@ -31,6 +31,12 @@ def test_write_file_failure_keeps_original(monkeypatch, tmp_path):
 
     target = tmp_path / "important.txt"
     target.write_text("original")
+    blocked = ToolNode(
+        "write", action_type="write_file", file_path=str(target),
+        content="replacement\n# Other lines...",
+    ).execute(AgentContext())
+    assert not blocked["success"] and "edits" in blocked["error"]
+    assert target.read_text() == "original"
     monkeypatch.setattr(
         file_mutation,
         "atomic_write_text",
@@ -50,7 +56,8 @@ def test_write_file_failure_keeps_original(monkeypatch, tmp_path):
 
 def test_edit_file_is_atomic_and_leaves_backup(tmp_path):
     target = tmp_path / "main.py"
-    target.write_text("value = 'old'\n")
+    original = b"# keep\r\nvalue = 'old'\r\n# end\n"
+    target.write_bytes(original)
 
     result = ToolNode(
         "edit",
@@ -61,8 +68,8 @@ def test_edit_file_is_atomic_and_leaves_backup(tmp_path):
     ).execute(AgentContext())
 
     assert result["success"] is True
-    assert target.read_text() == "value = 'new'\n"
-    assert (tmp_path / "main.py.bak").read_text() == "value = 'old'\n"
+    assert target.read_bytes() == original.replace(b"'old'", b"'new'")
+    assert (tmp_path / "main.py.bak").read_bytes() == original
 
 
 def test_batch_write_rolls_back_existing_and_new_files(monkeypatch, tmp_path):
@@ -115,10 +122,54 @@ def test_batch_write_preflight_error_changes_nothing(tmp_path):
     assert result["success_count"] == 0
     assert target.read_text() == "old"
 
+    from xenon.engine.tool_runtime import ToolRuntime
+    from xenon.nodes.tool_executor import ToolExecutor
+
+    executor = ToolExecutor(runtime=ToolRuntime(workspace_root=tmp_path))
+    code = tmp_path / "shipping.py"
+    old = b"# keep\r\nFEE = 5\r\ndef total(): return FEE\r\n"
+    code.write_bytes(old)
+    for marker in ("# Other lines...", "# Other content", "// ... existing code ...", "# 其余代码不变", "# 其他代码"):
+        files = [
+            {"path": target.name, "content": "new"},
+            {"path": code.name, "content": "FEE = 7\n" + marker},
+        ]
+        for batch in (files, files[::-1]):
+            rejected = executor.execute(
+                "apply_patch", {"files": batch}, AgentContext(), tools={"apply_patch": {}}
+            )
+            assert not rejected.success and rejected.attempts == 1
+            assert not rejected.retryable and "edits" in rejected.error
+            assert code.read_bytes() == old and target.read_text() == "old"
+
+    fixed = executor.execute(
+        "apply_patch", {"edits": [
+            {"file_path": code.name, "old_text": "FEE = 5", "new_text": "FEE = 7"}
+        ]}, AgentContext(), tools={"apply_patch": {}},
+    )
+    assert fixed.success and fixed.attempts == 1
+    assert code.read_bytes() == old.replace(b"5", b"7")
+
+    # Adding a heading to an intact document must remain possible.
+    updated = executor.execute(
+        "apply_patch", {"files": [{"path": target.name, "content": "old\n# Other content"}]},
+        AgentContext(), tools={"apply_patch": {}},
+    )
+    assert updated.success and target.read_text() == "old\n# Other content"
+
+    # Reusing an existing comment or quoting a marker is not an omission.
+    code.write_bytes(b"# Other lines...\r\nFEE = 5\r\n")
+    complete = '# Other lines...\r\nFEE = 7\r\nnote = "# Other content"\r\n'
+    valid = executor.execute(
+        "apply_patch", {"files": [{"path": code.name, "content": complete}]},
+        AgentContext(), tools={"apply_patch": {}},
+    )
+    assert valid.success and code.read_bytes() == complete.encode()
+
 
 def test_batch_edit_supports_ordered_edits_to_same_file(tmp_path):
     target = tmp_path / "a.txt"
-    target.write_text("one two")
+    target.write_bytes(b"one two\r\nend\r\n")
 
     result = ToolNode(
         "batch-edit",
@@ -131,7 +182,13 @@ def test_batch_edit_supports_ordered_edits_to_same_file(tmp_path):
 
     assert result["success"] is True
     assert result["success_count"] == 2
-    assert target.read_text() == "three four"
+    assert target.read_bytes() == b"three four\r\nend\r\n"
+
+    result = ToolNode(
+        "multiline", action_type="apply_patch",
+        edits=[{"file_path": str(target), "old_text": "three four\nend", "new_text": "a\nb"}],
+    ).execute(AgentContext())
+    assert result["success"] and target.read_bytes() == b"a\r\nb\r\n"
 
 
 def test_batch_edit_execution_failure_restores_every_file(monkeypatch, tmp_path):

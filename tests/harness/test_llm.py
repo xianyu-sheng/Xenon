@@ -132,6 +132,10 @@ def test_parse_action_supports_capability_protocol() -> None:
     assert parse_action(payload).intent.params == {"edits": [{
         "file_path": "shipping.py", "old_text": "FEE = 5", "new_text": "FEE = 7",
     }]}
+    flat = {"file_path": "shipping.py", "old_text": "FEE = 5", "new_text": "FEE = 7"}
+    assert parse_action(dict(payload, params=flat)).intent.params == {"edits": [flat]}
+    for invalid in (dict(flat, old_text=""), dict(flat, files=[]), dict(flat, new_text=None)):
+        assert parse_action(dict(payload, params=invalid)).intent.params == invalid
     native = llm.action_from_tool_call(_native_view(), "apply_patch", payload["params"])
     assert native.intent.params == parse_action(payload).intent.params
     assert native.intent.targets == ("shipping.py",)
@@ -2349,10 +2353,51 @@ def test_the_step_protocol_documents_how_to_write() -> None:
     turn = messages[1]["content"]
 
     assert '"capability":"edit"' in turn
-    assert '"files"' in turn
-    assert '"edits"' in turn
+    assert turn.index('"edits"') < turn.index('"files"')
     assert "protected paths" in turn
     assert "old_text" in turn and "new_text" in turn
+
+
+def test_the_step_actor_defers_a_premature_edit_until_the_edit_step() -> None:
+    params = {"file_path": "shipping.py", "old_text": "FEE = 5", "new_text": "FEE = 7"}
+    response = json.dumps({"action": "call_tool", "capability": "edit", "params": params})
+    actor = LLMStepActor(ModelConfig(model_id="test/fake"), client=lambda *a, **kw: response)
+    view = _reflect_view()
+    assert isinstance(actor(view, StepContract(1, StepKind.INSPECT), 1), Think)
+    step = StepContract(2, StepKind.EDIT, llm.ToolIntent(Capability.EDIT, params))
+    assert actor(view, step, 1).intent.params == {"edits": [params]}
+    turn = llm.build_step_messages(view, step, 1)[-1]["content"]
+    assert '"edits":[{"file_path":"shipping.py","old_text":"FEE = 5","new_text":"FEE = 7"}]' in turn
+
+    # Real actor output after reading a file with a comment above the fee.
+    whole = {"path": "shipping.py", "content": "FEE = 7\n"}
+    for rows in ([whole], [dict(whole, path="other.py")], [dict(whole, content="FEE = 8")],
+                 [whole, dict(whole, path="tests/test_shipping.py")]):
+        response = json.dumps({
+            "action": "call_tool", "capability": "edit", "params": {"files": rows},
+        })
+        action = actor(view, step, 1)
+        if rows == [whole]:
+            assert action.intent.params == {"edits": [params]}
+        else:
+            assert isinstance(action, Think)
+        unbound = actor(view, StepContract(2, StepKind.EDIT), 1)
+        assert unbound.intent.params == {"files": rows}
+
+    from dataclasses import replace
+
+    explicit = replace(view, task=replace(view.task, objective="修改 shipping.py，将 FEE = 5 改为 FEE = 7"))
+    for content in ("FEE = 7\n# keep\n", "FEE = 7\nFEE = 7", "FEE = 5\nFEE = 7", "FEE = 70"):
+        response = json.dumps({
+            "action": "call_tool", "capability": "edit",
+            "params": {"files": [dict(whole, content=content)]},
+        })
+        assert isinstance(actor(view, step, 1), Think)
+        action = actor(explicit, step, 1)
+        if content == "FEE = 7\n# keep\n":
+            assert action.intent.params == {"edits": [params]}
+        else:
+            assert isinstance(action, Think)
 
 
 def test_the_step_reviewer_sees_the_refusal_notes() -> None:

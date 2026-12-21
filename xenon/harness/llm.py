@@ -14,7 +14,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -593,7 +593,12 @@ def _tool_capability(view: ModelView, name: str) -> Capability | None:
 
 
 def _edit_params(params: dict[str, Any]) -> dict[str, Any]:
-    """Recover one exact replacement sent in the whole-file envelope."""
+    """Recover a single exact replacement with unambiguous fields."""
+    if set(params) == {"file_path", "old_text", "new_text"} and (
+        all(isinstance(value, str) for value in params.values())
+        and params["file_path"].strip() and params["old_text"]
+    ):
+        return {"edits": [params]}
     files = params.get("files")
     if set(params) != {"files"} or not isinstance(files, list) or len(files) != 1:
         return params
@@ -1012,8 +1017,10 @@ Supported actions:
 1. One tool call that makes progress on this step:
    {"action":"call_tool","capability":"read","params":{"file_path":"path"}}
    {"action":"call_tool","capability":"search","params":{"pattern":"text"}}
-   {"action":"call_tool","capability":"edit","params":{"files":[{"path":"path","content":"full content"}]}}
+   For existing code, preserve surrounding lines with an exact replacement:
    {"action":"call_tool","capability":"edit","params":{"edits":[{"file_path":"path","old_text":"exact text","new_text":"replacement"}]}}
+   For a new file or an explicitly requested full rewrite only:
+   {"action":"call_tool","capability":"edit","params":{"files":[{"path":"path","content":"full content"}]}}
    {"action":"call_tool","capability":"verify","params":{"test_paths":["tests/test_x.py"],"test_framework":"pytest"}}
    {"action":"call_tool","capability":"vcs","params":{"git_command":"log","action":"--oneline -3"}}
 2. A short note when you need to think:
@@ -2480,6 +2487,41 @@ def _lookup_step(view: ModelView) -> StepContract | None:
     return StepContract(1, StepKind.INSPECT, ToolIntent(Capability.READ, {"file_path": query[0]}))
 
 
+def _planned_edit(step: StepContract) -> dict[str, str] | None:
+    """Only one complete, unambiguous replacement can constrain a file write."""
+    intent = step.intent
+    if (
+        step.kind is not StepKind.EDIT or not isinstance(intent, ToolIntent)
+        or intent.capability is not Capability.EDIT or intent.prefer not in (None, "", "apply_patch")
+    ):
+        return None
+    params = _edit_params(dict(intent.params))
+    rows = params.get("edits")
+    if set(params) != {"edits"} or not isinstance(rows, list) or len(rows) != 1:
+        return None
+    row = rows[0]
+    if not isinstance(row, Mapping) or set(row) != {"file_path", "old_text", "new_text"}:
+        return None
+    return dict(row) if "edits" in _edit_params(dict(row)) else None
+
+
+def _matches_replacement(row: Any, edit: dict[str, str], objective: str) -> bool:
+    if not isinstance(row, Mapping) or set(row) != {"path", "content"}:
+        return False
+    content, new = row["content"], edit["new_text"]
+    if row["path"] != edit["file_path"] or not isinstance(content, str):
+        return False
+    if content in (new, new + "\n", new + "\r\n"):
+        return True
+    # Only extract a line from a larger proposal when the user supplied
+    # both literal snippets and the path. Never infer deletion from absence.
+    return (
+        bool(new.strip()) and all(value in objective for value in edit.values())
+        and content.splitlines().count(new) == 1
+        and edit["old_text"] not in content.splitlines()
+    )
+
+
 class LLMStepActor:
     """Propose one action for the active plan step only."""
 
@@ -2502,6 +2544,24 @@ class LLMStepActor:
         # Only the first attempt is mechanical. Failures keep the normal repair loop.
         if calls == 1 and getattr(view, "steps", ()) == (step,) and step == _lookup_step(view):
             return CallTool(step.intent)
+        action = self._propose(view, step, calls)
+        if not isinstance(action, CallTool) or action.intent.capability is not Capability.EDIT:
+            return action
+        if step.kind is StepKind.INSPECT:
+            return Think("Inspection cannot edit files. Read the original before the edit step.")
+        # A model sometimes emits just the planned replacement as an entire
+        # file. Never let that widen a precise edit into a destructive write.
+        intent = action.intent
+        planned = _planned_edit(step)
+        if planned and "files" in intent.params and intent.prefer in (None, "", "apply_patch"):
+            files = intent.params["files"]
+            if set(intent.params) == {"files"} and isinstance(files, list) and len(files) == 1:
+                if _matches_replacement(files[0], planned, view.task.objective):
+                    return CallTool(replace(intent, params={"edits": [planned]}))
+            return Think("This step plans an exact edit. Use edits, not whole-file replacements.")
+        return action
+
+    def _propose(self, view: ModelView, step: Any, calls: int) -> Action:
         if self._native:
             try:
                 messages = build_step_messages(view, step, calls, native=True)
@@ -2616,13 +2676,22 @@ def build_step_messages(
             + json.dumps({"event": event}, ensure_ascii=False, separators=(",", ":"))
         )
     lines.extend(_tail_context(view))
+    if step.kind is StepKind.INSPECT:
+        lines.append("Inspection only. Read or search now. Do not edit during this step.")
     if step.kind.value == "edit":
         lines.append(
-            'For a targeted replacement use {"edits":[{"file_path":"path",'
-            '"old_text":"exact original","new_text":"replacement"}]}. '
-            "Preserve unrelated content. Never invent a whole file or use "
-            "placeholders. Remove protected paths before retrying a refused batch."
+            "Preserve unrelated content. Remove protected paths before retrying a refused batch. "
+            "For an existing file, use the exact original and replacement text in edits. "
+            "If the original is unknown, read it first. Never use placeholders."
         )
+        if not native:
+            example = _planned_edit(step) or {
+                "file_path": "path", "old_text": "before", "new_text": "after",
+            }
+            lines.append("Exact replacement format: " + json.dumps(
+                {"action": "call_tool", "capability": "edit", "params": {"edits": [example]}},
+                ensure_ascii=False, separators=(",", ":"),
+            ))
     protocol = _NATIVE_STEP_PROTOCOL if native else _STEP_PROTOCOL
     lines.append(
         "Call one tool for the next move."

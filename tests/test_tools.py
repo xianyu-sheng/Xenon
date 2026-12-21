@@ -605,7 +605,14 @@ class TestBatchOperations:
         result = node.execute(AgentContext())
         assert result["success"] is True
         assert result["success_count"] == 1
-        assert "return 2" in f.read_text()
+        assert f.read_text() == "def foo():\n  return 2\n"
+
+        # A whitespace-only mismatch must not move the return out of its block.
+        f.write_bytes(b"def foo():\r\n\treturn   1\r\n")
+        edits[0].update(old_text="return 1", new_text="return 2")
+        result = ToolNode("be", action_type="batch_edit", edits=edits).execute(AgentContext())
+        assert result["success"]
+        assert f.read_bytes() == b"def foo():\r\n\treturn 2\r\n"
 
     def test_batch_edit_failure_carries_nearby_context(self, tmp_path):
         """批量编辑失败时，逐项诊断应带上附近上下文提示。"""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,10 +16,40 @@ MAX_WRITE_SIZE = 10 * 1024 * 1024
 MAX_VERIFY_SIZE = 1 * 1024 * 1024
 
 
+# Model shorthand for omitted source is not a whole-file replacement.
+# Only recognize standalone comments, never a bare ellipsis or a string.
+_OMISSION = re.compile(
+    r"(?:#|//|/\*|<!--)\s*(?:(?:\.{3}|…)\s*)?"
+    r"(?:(?:other|remaining|existing|rest of(?: the)?)\s+(?:lines|content|code)"
+    r"(?:\s+(?:unchanged|omitted|here))?|(?:其余|其他|剩余)(?:代码|内容)(?:不变|省略)?)"
+    r"\s*(?:(?:\.{3}|…)\s*)?(?:\*/|-->)?",
+    re.IGNORECASE,
+)
+_INCOMPLETE = (
+    "整文件写入预检失败：发现省略内容的占位注释，未修改任何文件。"
+    "请读取原文件，使用 edits 的 file_path、old_text 和 new_text 精确替换。"
+)
+
+
+def _incomplete_replacement(
+    snapshot: tuple[bytes, int] | None, content: str, encoding: str
+) -> bool:
+    if not snapshot or not snapshot[0]:
+        return False
+    markers = {
+        line.strip() for line in content.splitlines() if _OMISSION.fullmatch(line.strip())
+    }
+    if not markers:
+        return False
+    original = snapshot[0].decode(encoding, errors="replace")
+    if not markers.difference(line.strip() for line in original.splitlines()):
+        return False
+    # A heading appended to an intact document cannot have dropped source.
+    return original not in content
+
+
 def _normalize_ws(text: str) -> str:
     """归一化空白：连续空白（含换行）→ 单个空格，用于模糊匹配。"""
-    import re
-
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -31,8 +62,6 @@ def _normalized_match(content: str, old_text: str) -> str | None:
     （保留原格式），用于精确替换。若 0 或 2+ 匹配，返回 None 让调用方
     继续报错。
     """
-    import re
-
     tokens = re.split(r"\s+", old_text.strip())
     if not tokens:
         return None
@@ -96,6 +125,10 @@ def _resolve_edit(
     so a ``new_text`` equal to ``old_text`` is reported instead of silently
     producing an empty diff.
     """
+    # Match LF model snippets in a CRLF file without rewriting untouched lines.
+    if "\r\n" in content and content.count("\r\n") == content.count("\n"):
+        old_text = old_text.replace("\r\n", "\n").replace("\n", "\r\n")
+        new_text = new_text.replace("\r\n", "\n").replace("\n", "\r\n")
     count = content.count(old_text)
     if count == 0:
         # v0.8.3: LLM 生成的 old_text 常因缩进/换行/空白与文件实际内容有
@@ -104,6 +137,14 @@ def _resolve_edit(
         if normalized_hit is None:
             return None, "未找到匹配文本", _nearby_context(content, old_text)
         # 归一化匹配成功：用实际内容作为替换目标，保留原格式
+        # When the request keeps indentation unchanged, keep the file's
+        # actual prefix, including tabs. Only adjust one-line fallback edits.
+        if "\n" not in old_text + normalized_hit + new_text and new_text.strip():
+            def indent(text: str) -> str:
+                return text[:len(text) - len(text.lstrip(" \t"))]
+
+            if indent(old_text) == indent(new_text):
+                new_text = indent(normalized_hit) + new_text.lstrip(" \t")
         old_text = normalized_hit
         count = content.count(old_text)
     if count > 1:
@@ -220,6 +261,11 @@ class FileMutationToolsMixin:
         logger.info("[%s] %s文件: %s", self.id, "追加" if self.append else "写入", path)
 
         snapshot = self._snapshot_path(path)
+        if not self.append and _incomplete_replacement(snapshot, content, self.encoding):
+            return {
+                "action_type": "write_file", "file_path": str(path),
+                "bytes_written": 0, "success": False, "error": _INCOMPLETE,
+            }
         if self.append and snapshot is not None:
             final_content = snapshot[0].decode(self.encoding) + content
         else:
@@ -284,7 +330,7 @@ class FileMutationToolsMixin:
             logger.info("文件 %s 大小 %s 字节，跳过内容回读验证", path, file_size)
             return None
         try:
-            actual = path.read_text(encoding=self.encoding)
+            actual = path.read_bytes().decode(self.encoding)
         except UnicodeDecodeError:
             logger.info("文件 %s 为二进制格式，跳过内容验证", path)
             return None
@@ -312,13 +358,13 @@ class FileMutationToolsMixin:
             raise ValueError(f"[{self.id}] edit_file 需要 old_text")
 
         path = self._validate_path(file_path, for_write=True)
-        if not path.exists():
+        snapshot = self._snapshot_path(path)
+        if snapshot is None:
             return {"error": f"文件不存在: {path}", "success": False}
-        content = path.read_text(encoding=self.encoding)
+        content = snapshot[0].decode(self.encoding)
         new_content, edit_error, edit_hint = _resolve_edit(content, old_text, new_text)
         if edit_error is not None:
             return {"error": edit_error, "hint": edit_hint, "success": False}
-        snapshot = self._snapshot_path(path)
         try:
             atomic_write_text(path, new_content, backup=True, encoding=self.encoding)
         except Exception as exc:  # noqa: BLE001 - convert to tool result
@@ -329,7 +375,7 @@ class FileMutationToolsMixin:
                 "error": f"原子编辑失败: {exc}",
             }
         try:
-            actual = path.read_text(encoding=self.encoding)
+            actual = path.read_bytes().decode(self.encoding)
             if actual != new_content:
                 return {
                     "file": str(path),
@@ -395,7 +441,7 @@ class FileMutationToolsMixin:
 
         prepared: list[tuple[int, Path, str, int]] = []
         results: list[dict[str, Any]] = []
-        seen_paths: set[Path] = set()
+        snapshots: dict[Path, tuple[bytes, int] | None] = {}
         for i, file_spec in enumerate(self.files):
             error = ""
             path: Path | None = None
@@ -414,12 +460,14 @@ class FileMutationToolsMixin:
                     try:
                         path = self._validate_path(str(path_str), for_write=True)
                         content_bytes = len(content.encode(self.encoding))
-                        if path in seen_paths:
+                        if path in snapshots:
                             error = f"同一事务中路径重复: {path}"
                         elif content_bytes > MAX_WRITE_SIZE:
                             error = f"内容过大: {content_bytes} 字节"
                         else:
-                            seen_paths.add(path)
+                            snapshots[path] = self._snapshot_path(path)
+                            if _incomplete_replacement(snapshots[path], content, self.encoding):
+                                error = _INCOMPLETE
                     except Exception as exc:  # noqa: BLE001 - aggregate validation
                         error = str(exc)
             if error or path is None:
@@ -452,11 +500,13 @@ class FileMutationToolsMixin:
                 "success_count": 0,
                 "success": False,
                 "rolled_back": False,
-                "error": "批量写入预检失败，未修改任何文件",
+                "error": (
+                    _INCOMPLETE if any(row["error"] == _INCOMPLETE for row in results)
+                    else "批量写入预检失败，未修改任何文件"
+                ),
                 "results": results,
             }
 
-        snapshots = {path: self._snapshot_path(path) for _, path, _, _ in prepared}
         written_paths: list[Path] = []
         try:
             for i, path, content, content_bytes in prepared:
@@ -503,6 +553,7 @@ class FileMutationToolsMixin:
 
         results: list[dict[str, Any]] = []
         staged_content: dict[Path, str] = {}
+        snapshots: dict[Path, tuple[bytes, int] | None] = {}
         path_order: list[Path] = []
         for i, edit_spec in enumerate(self.edits):
             error = ""
@@ -524,13 +575,14 @@ class FileMutationToolsMixin:
             if not error:
                 try:
                     path = self._validate_path(str(file_path), for_write=True)
-                    if not path.exists():
+                    if path not in snapshots:
+                        snapshots[path] = self._snapshot_path(path)
+                    snapshot = snapshots[path]
+                    if snapshot is None:
                         error = f"文件不存在: {path}"
                     else:
                         if path not in staged_content:
-                            staged_content[path] = path.read_text(
-                                encoding=self.encoding
-                            )
+                            staged_content[path] = snapshot[0].decode(self.encoding)
                             path_order.append(path)
                         new_content, edit_error, edit_hint = _resolve_edit(
                             staged_content[path], old_text, new_text
@@ -568,7 +620,6 @@ class FileMutationToolsMixin:
                 "results": results,
             }
 
-        snapshots = {path: self._snapshot_path(path) for path in path_order}
         written_paths: list[Path] = []
         try:
             for path in path_order:

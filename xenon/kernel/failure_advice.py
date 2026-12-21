@@ -100,6 +100,11 @@ def advice_for_run_failure(failure: Mapping[str, Any] | None) -> str:
 #: cases before the generic ones.
 _RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (
+        re.compile(r"省略内容的占位注释"),
+        "No files changed. Read the original and retry with edits using file_path, "
+        "old_text and new_text. Do not repeat the incomplete whole-file replacement.",
+    ),
+    (
         # A boundary refusal is not a failure to work around: the capability is
         # there and a human can widen the turn for one call.  Without this line
         # a real run hit "read-only mode" twice, never asked, and delivered an
