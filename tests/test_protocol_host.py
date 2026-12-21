@@ -630,8 +630,18 @@ def test_allowing_through_the_protocol_remembers_the_grant() -> None:
     book = GrantBook("/repo")
     host, _frames = _host()
     host.repl = types.SimpleNamespace(_grant_book=book, agent_context={})
-    host.request_approval = lambda **kwargs: "allow"
+    turns = []
+    host._remember_turn = turns.append
+    for choice in ("turn", "allow"):
+        host.request_approval = lambda reply=choice, **kwargs: reply
+        assert host._confirm_tool(
+            "command", {"command": "git status"}, "EXECUTE", from_child=True
+        ) == (True, "")
+        assert not turns
+        assert not book.active("/repo")
+        assert host.repl._last_approval_scope == ""
 
+    host.request_approval = lambda **kwargs: "allow"
     approved, _reason = host._confirm_tool(
         "command", {"command": "git status"}, "EXECUTE"
     )

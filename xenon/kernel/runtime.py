@@ -3371,7 +3371,9 @@ class LoopRuntime:
         if self._approval is None:
             return False, "no approval provider; denied fail-closed"
         try:
-            approved = bool(self._approval.request(view, action, decision))
+            approved = self._approval.request(view, action, decision)
+            if not isinstance(approved, bool):
+                return False, "invalid approval response; denied fail-closed"
         except Exception as exc:  # noqa: BLE001 — approval UI must fail closed
             logger.warning("approval provider failed", exc_info=True)
             return False, f"approval provider failed: {exc}"

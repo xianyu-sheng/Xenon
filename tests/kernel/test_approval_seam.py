@@ -124,8 +124,18 @@ def test_a_broken_confirmation_ui_denies_with_a_reason():
     assert approved is False
     assert "tty died" in provider.last_reason
 
+    for value in ("false", 1, (), (True,), ("false", ""), (True, "", "extra")):
+        ui = SimpleNamespace(
+            _confirm_tool=lambda *a, reply=value, **kw: reply,
+            _last_approval_scope="session",
+        )
+        provider = KernelApprovalProvider(ui)
+        assert provider.request(_view(), _action(Capability.SHELL, {}), None) is False
+        assert "invalid approval" in provider.last_reason
+        assert provider.last_scope == ""
 
-def test_the_kernel_records_the_providers_reason():
+
+def test_the_kernel_records_the_providers_reason(monkeypatch):
     """The blocked reason must name the real cause, not the policy's label."""
 
     from xenon.catalog.gateway import LegacyToolGateway
@@ -150,6 +160,14 @@ def test_the_kernel_records_the_providers_reason():
 
     assert approved is False
     assert reason == "用户拒绝"
+
+    monkeypatch.setattr(provider, "request", lambda *args: "false")
+    approved, reason = runtime._request_approval(
+        _view(), _action(Capability.SHELL, {"command": "pwd"}),
+        PolicyDecision(PolicyDecisionKind.REQUIRE_APPROVAL),
+    )
+    assert approved is False
+    assert "invalid approval" in reason
 
 
 def test_a_blocked_run_explains_itself_from_the_ledger(tmp_path):

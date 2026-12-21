@@ -118,6 +118,14 @@ def test_a_broken_provider_denies_instead_of_allowing(tmp_path: Path) -> None:
     assert served[0].approved is False
     assert "ui exploded" in served[0].reason
 
+    class Invalid:
+        def approve_request(self, request):
+            return ("false", "")
+
+    served = serve_requests(tmp_path / "broker", Invalid())
+    assert served[0].approved is False
+    assert "invalid approval" in served[0].reason
+
 
 def test_a_provider_without_the_hook_cannot_answer(tmp_path: Path) -> None:
     class Wrong:
@@ -149,11 +157,15 @@ def test_each_request_is_asked_once(tmp_path: Path) -> None:
     assert len(provider.seen) == 1
 
 
-def test_a_child_without_an_answer_denies_after_its_wait(tmp_path: Path) -> None:
+def test_a_child_without_an_answer_denies_after_its_wait(tmp_path: Path, monkeypatch) -> None:
     child = BrokerApprovalProvider(tmp_path / "broker", wait_seconds=0.3)
 
     assert child.request(None, _Action(), None) is False
     assert "approval timed out after" in child.last_reason
+
+    monkeypatch.setattr(child, "_await", lambda request_id: {"approved": "false"})
+    assert child.request(None, _Action(), None) is False
+    assert "invalid approval" in child.last_reason
 
 
 def test_a_non_tool_action_is_never_approved(tmp_path: Path) -> None:

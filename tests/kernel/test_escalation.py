@@ -17,6 +17,7 @@ Acceptance, one test each:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from tests.kernel.fakes import ScriptedStrategy, _runtime
@@ -736,20 +737,26 @@ def test_declined_call_and_appeal_share_one_prompt_even_after_progress(tmp_path)
 
 
 def test_denial_does_not_cover_other_commands_or_later_runs(tmp_path):
-    ledger = Ledger.in_memory("scope")
-    approver = _Yes(False)
-    gateway = _Gateway()
-    runtime = _shell_runtime(ledger, _ask_shell(tmp_path), approver, gateway)
-    runtime.run(
-        _spec("scope"),
-        ScriptedStrategy([_shell("echo a"), _shell("echo b"), Finish("gap")]),
-    )
-    assert len(approver.asked) == 2
-    assert not gateway.calls
-    approver.answer = True
-    runtime.run(_spec("scope"), ScriptedStrategy([_shell("echo a"), Finish("ok")]))
-    assert len(approver.asked) == 3
-    assert gateway.calls == ["run_shell"]
+    original = _shell("echo a")
+    for other in (
+        _shell("echo b"),
+        CallTool(replace(original.intent, targets=("note.txt",))),
+        CallTool(replace(original.intent, prefer="run_shell")),
+    ):
+        ledger = Ledger.in_memory("scope")
+        approver = _Yes(False)
+        gateway = _Gateway()
+        runtime = _shell_runtime(ledger, _ask_shell(tmp_path), approver, gateway)
+        runtime.run(
+            _spec("scope"),
+            ScriptedStrategy([original, other, Finish("gap")]),
+        )
+        assert len(approver.asked) == 2
+        assert not gateway.calls
+        approver.answer = True
+        runtime.run(_spec("scope"), ScriptedStrategy([_shell("echo a"), Finish("ok")]))
+        assert len(approver.asked) == 3
+        assert gateway.calls == ["run_shell"]
 
 
 def test_policy_cap_counts_only_refusals_since_new_information(tmp_path):

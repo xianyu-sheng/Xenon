@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from xenon.catalog.specs import mcp_tool_specs, select_mcp_tool_specs
+from xenon.harness.child_broker import parse_approval
 from xenon.harness.llm import (
     ModelConfig,
     build_llm_loop_strategy,
@@ -727,6 +728,7 @@ class KernelApprovalProvider:
     ) -> bool:
         del view, decision
         self.last_reason = ""
+        self.last_scope = ""
         if not isinstance(action, CallTool):
             self.last_reason = "approval only covers tool calls"
             return False
@@ -746,20 +748,13 @@ class KernelApprovalProvider:
         except Exception as exc:  # noqa: BLE001 — UI failure must deny
             self.last_reason = f"confirmation UI failed: {exc}"
             return False
-        if isinstance(result, tuple):
-            approved = bool(result[0])
-            self.last_reason = str(result[1] or "")
-        else:
-            approved = bool(result)
+        approved, self.last_reason = parse_approval(result)
         # What the human chose to remember: "" (once) / "session" / "always" /
         # "scoped".  Read from the front-end so the closed 2-tuple result
         # vocabulary of ``_confirm_tool`` stays intact.  A child's answer is
         # one-shot by construction, so the scope is always empty for it.
-        self.last_scope = (
-            ""
-            if self.from_child
-            else str(getattr(self.repl, "_last_approval_scope", "") or "")
-        )
+        if approved and not self.from_child:
+            self.last_scope = str(getattr(self.repl, "_last_approval_scope", "") or "")
         if not approved and not self.last_reason:
             self.last_reason = "user rejected the request"
         return approved

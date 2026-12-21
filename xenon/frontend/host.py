@@ -427,10 +427,13 @@ class ProtocolHost:
             capability=capability.value if capability is not None else str(tool_name),
             tool=tool_name,
             targets=targets,
-            reason=f"风险等级 {risk}",
+            reason=f"风险等级 {risk}" + (" · 仅对本次子任务调用有效" if from_child else ""),
             risk=str(risk),
         )
         if choice in {"once", "turn", "allow"}:
+            if from_child:
+                # A delegated call cannot extend the parent's permissions.
+                return True, ""
             if choice == "turn":
                 # The runtime only knows "session"/"scoped"; a turn-scoped
                 # answer is recorded here, against this turn's id, and pushed

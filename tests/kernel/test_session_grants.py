@@ -250,13 +250,16 @@ def test_the_book_has_no_way_to_reach_disk() -> None:
 
 def test_a_remembered_answer_expires() -> None:
     book = GrantBook("/repo", ttl_seconds=60)
-    book.add(
+    grant = book.add(
         grant_from_choice(
             ALLOW, capability=Capability.SHELL, targets=("git log",), workspace="/repo"
         )
     )
 
     assert book.active("/repo")
+    assert grant.expires_at is not None
+    assert grant.active(now=grant.expires_at - 0.01)
+    assert not grant.active(now=grant.expires_at)
     book.add(
         SessionGrant(
             capability=Capability.SHELL,

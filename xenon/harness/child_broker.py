@@ -90,7 +90,11 @@ class BrokerApprovalProvider:
             # hang.  The child's kernel writes this into USER_APPROVAL.
             self.last_reason = f"approval timed out after {self.wait_seconds:.0f}s"
             return False
-        approved = bool(answer.get("approved"))
+        approved = answer.get("approved")
+        if not isinstance(approved, bool):
+            self.last_reason = "invalid approval response"
+            return False
+        self.last_reason = ""
         if not approved:
             self.last_reason = str(answer.get("reason") or "parent denied the request")
         return approved
@@ -169,13 +173,24 @@ def _ask(provider: Any, request: dict[str, Any]) -> tuple[bool, str]:
         answer = ask(request)
     except Exception as exc:  # noqa: BLE001 — a broken UI must deny, not allow
         return False, f"parent approval failed: {exc}"
-    if isinstance(answer, tuple):
-        return bool(answer[0]), str(answer[1] or "")
-    return bool(answer), ""
+    return parse_approval(answer)
+
+
+def parse_approval(answer: object) -> tuple[bool, str]:
+    """Both confirmation UIs and parent providers return bool or (bool, reason)."""
+
+    if isinstance(answer, bool):
+        return answer, ""
+    if isinstance(answer, tuple) and len(answer) == 2:
+        vote, reason = answer
+        if isinstance(vote, bool) and isinstance(reason, str):
+            return vote, reason
+    return False, "invalid approval response"
 
 
 __all__ = [
     "BrokerApprovalProvider",
+    "parse_approval",
     "DEFAULT_WAIT_SECONDS",
     "POLL_SECONDS",
     "REQUEST_PREFIX",
