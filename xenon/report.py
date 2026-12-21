@@ -17,7 +17,13 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from xenon.kernel.contracts import DELIVERY_ROLLBACK_OBLIGATION
+from xenon.kernel.contracts import (
+    DELIVERY_ROLLBACK_OBLIGATION,
+    Claim,
+    PropositionKind,
+    ResolutionStatus,
+)
+from xenon.kernel.controller import ClaimResolver, facts_from_events
 from xenon.kernel.lookup import answer_fact
 from xenon.kernel.paths import path_key
 from xenon.kernel.view_consistency import check as check_view
@@ -327,6 +333,51 @@ def _failed_paths(delivery: Mapping[str, Any]) -> list[str]:
     return sorted({item["path"] for item in delivery.get("failed_file_effects", ())})
 
 
+def _check_bindings(events: Sequence[Any]) -> dict[str, Mapping[str, Any]]:
+    """Replay each recorded binding against facts available at resolution time."""
+    proposals: dict[str, Mapping[str, Any]] = {}
+    resolutions: dict[str, Mapping[str, Any]] = {}
+    facts = None
+    for event in events:
+        kind = _kind(event)
+        if kind not in {"claim_proposed", "claim_resolved"}:
+            continue
+        row = _payload(event)
+        key = str(row.get("claim_id") or row.get("id") or "")
+        if kind == "claim_proposed":
+            proposals[key] = row
+            resolutions.pop(key, None)
+            continue
+        if row.get("status") != "bound":
+            resolutions[key] = row
+            continue
+        proposal = proposals.get(key, {})
+        try:
+            if facts is None:
+                facts = facts_from_events(events)
+            claim = Claim(
+                id=key, kind=PropositionKind(proposal.get("kind")),
+                target=str(proposal.get("target") or ""),
+                expect=dict(proposal.get("expect") or {}),
+                since_seq=int(proposal.get("since_seq") or 0),
+            )
+            binding = ClaimResolver().resolve_facts(
+                claim, tuple(f for f in facts if f.seq < event.seq)
+            )
+            valid = (
+                bool(key) and binding.status is ResolutionStatus.BOUND
+                and bool(binding.fact_ids)
+                and tuple(row.get("fact_ids") or ()) == binding.fact_ids
+            )
+        except (KeyError, TypeError, ValueError, AttributeError):
+            valid = False
+        resolutions[key] = row if valid else {
+            "status": "unresolved",
+            "reason": "recorded binding is not supported by this run's facts",
+        }
+    return resolutions
+
+
 def build_report(
     ledger_path: Path, *, result_path: Path | None = None
 ) -> dict[str, Any]:
@@ -373,9 +424,7 @@ def build_report(
             }
         )
     claims = _all(events, "claim_proposed")
-    resolutions = {str(item.get("claim_id") or ""): item for item in _all(
-        events, "claim_resolved"
-    )}
+    resolutions = _check_bindings(events)
     resolved_claims: list[dict[str, Any]] = []
     contradictions: list[dict[str, Any]] = []
     for claim in claims:
@@ -391,7 +440,7 @@ def build_report(
             "fact_ids": list(resolution.get("fact_ids") or ()),
         }
         resolved_claims.append(row)
-        if status in {"unresolved", "ambiguous", "abstained"}:
+        if status != "bound":
             contradictions.append(
                 {
                     "kind": "claim_not_bound",

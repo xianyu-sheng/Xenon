@@ -43,6 +43,7 @@ from xenon.ledger.events import (
     fact_id,
     receipt_from_payload,
 )
+from xenon.ledger.projections import latest_run_events
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,11 +56,17 @@ class Fact:
 
 
 def index_facts(ledger: Any, up_to_seq: int | None = None) -> tuple[Fact, ...]:
-    """Flatten receipt effects into facts in ledger order."""
+    """Limit facts to the run active at the requested historical cutoff."""
+    events = tuple(ledger.read(up_to_seq=up_to_seq))
+    return facts_from_events(latest_run_events(events))
+
+
+def facts_from_events(events: Iterable[Any]) -> tuple[Fact, ...]:
+    """Flatten a run already scoped by the caller, preserving ledger order."""
 
     workspace = ""
     facts: list[Fact] = []
-    for event in ledger.read(up_to_seq=up_to_seq):
+    for event in events:
         payload = event.payload or {}
         if event.kind is EventKind.TASK_STARTED:
             workspace = str(payload.get("workspace") or "")

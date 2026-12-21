@@ -128,6 +128,24 @@ def test_report_separates_receipt_evidence_from_answer_evidence(
     assert report["tools"]["tests"][0]["passed"] == 2
     assert report["integrity"]["valid"] is True
 
+    # Isolate each disqualifier. The mixed fixture above would still fail if
+    # any one of these checks disappeared.
+    for label, event in {
+        "gap": (EventKind.DEBT_OPENED, EventSource.GATE, {"obligation_id": "pending"}),
+        "unfinished": (EventKind.TOOL_STARTED, EventSource.RUNTIME, {"call_id": "other", "tool": "edit"}),
+        "correction": (EventKind.USER_INPUT, EventSource.USER, {"kind": "correction", "target_seq": 900}),
+        "blank": None,
+    }.items():
+        folder = tmp_path / label
+        folder.mkdir()
+        path = _bound_delivery(
+            folder, "verified", before_delivery=event, answer="  " if label == "blank" else "done"
+        )
+        report = build_report(path)
+        assert report["integrity"]["valid"] and report["status"]["delivered"]
+        assert report["claims"][0]["status"] == "bound"
+        assert not report["status"]["answer_verified"], label
+
 
 def test_report_redacts_home_and_tokens(tmp_path: Path) -> None:
     report = build_report(_ledger(tmp_path))
@@ -407,7 +425,9 @@ def test_open_delivery_rollback_blocks_independently_of_snapshot(tmp_path: Path)
     assert build_report(path)["gate"]["decision"] == "warn"
 
 
-def _bound_delivery(tmp_path: Path, status: str) -> Path:
+def _bound_delivery(
+    tmp_path: Path, status: str, *, answer: str = "done", before_delivery=None
+) -> Path:
     from xenon.kernel.contracts import FsWrite, ReceiptStatus, ToolReceipt
 
     path = tmp_path / "task.jsonl"
@@ -417,7 +437,7 @@ def _bound_delivery(tmp_path: Path, status: str) -> Path:
         receipt_id="r", call_id="c", task_id="task", tool="edit",
         status=ReceiptStatus.OK, effects=(FsWrite(paths=("a.py",)),),
     ))
-    facts = ledger.read(EventKind.TOOL_RECEIPT)[0].payload["fact_ids"]
+    facts = ledger.read(EventKind.TOOL_RECEIPT)[-1].payload["fact_ids"]
     ledger.append(
         EventKind.CLAIM_PROPOSED, EventSource.LLM,
         {"claim_id": "c", "kind": "file_changed", "target": "a.py"},
@@ -426,7 +446,9 @@ def _bound_delivery(tmp_path: Path, status: str) -> Path:
         EventKind.CLAIM_RESOLVED, EventSource.GATE,
         {"claim_id": "c", "status": "bound", "fact_ids": facts},
     )
-    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "done"})
+    if before_delivery:
+        ledger.append(*before_delivery)
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": answer})
     ledger.append(
         EventKind.FINALIZED, EventSource.RUNTIME,
         {"commit": None, "evidence_status": status},
@@ -567,6 +589,22 @@ def test_new_run_cannot_inherit_a_verified_answer(tmp_path, monkeypatch, second)
     assert view.events == ledger.read()
     assert path.read_bytes() == original
 
+    if second == "reused_id":
+        # Even a recorded binding cannot borrow the previous run's receipt.
+        old = ledger.read(EventKind.TOOL_RECEIPT)[0].payload["fact_ids"]
+        ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"task_id": "task"})
+        ledger.append(EventKind.CLAIM_PROPOSED, EventSource.LLM,
+                      {"claim_id": "c", "kind": "file_changed", "target": "a.py"})
+        ledger.append(EventKind.CLAIM_RESOLVED, EventSource.GATE,
+                      {"claim_id": "c", "status": "bound", "fact_ids": old})
+        ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "done"})
+        ledger.append(EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"})
+        stale = build_report(path)
+        assert stale["tools"]["calls"] == 0
+        assert not stale["status"]["answer_verified"]
+        assert stale["gate"]["decision"] == "block"
+        assert main([str(path), "--strict"]) == 1
+
 
 def test_new_run_can_verify_its_own_claim_with_full_chain_integrity(tmp_path):
     from xenon.report import main
@@ -583,5 +621,7 @@ def test_new_run_can_verify_its_own_claim_with_full_chain_integrity(tmp_path):
     # Earlier events are outside the answer scope but still protected by the chain.
     history = path.read_bytes()
     path.write_bytes(history.replace(b'"old"', b'"bad"', 1))
-    assert not build_report(path)["integrity"]["valid"]
+    broken = build_report(path)
+    assert not broken["integrity"]["valid"]
+    assert not broken["status"]["answer_verified"]
     assert main([str(path), "--strict"]) == 1

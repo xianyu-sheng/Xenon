@@ -23,6 +23,7 @@ from xenon.kernel.contracts import (
     VerificationStage,
 )
 from xenon.kernel.controller import ClaimResolver, VerificationController
+from xenon.ledger.events import EventKind, EventSource
 from xenon.ledger.store import Ledger
 
 
@@ -83,6 +84,7 @@ def test_noop_write_does_not_satisfy_file_changed() -> None:
 
 def test_baseline_excludes_older_facts() -> None:
     ledger = _ledger()
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {})
     _append(ledger, (FsWrite(paths=("a.py",)),))
     baseline = ledger.watermark()
     claim = Claim(
@@ -103,6 +105,12 @@ def test_baseline_excludes_older_facts() -> None:
         source=ClaimSource.LLM,
         since_seq=baseline,
     )
+    assert resolver.resolve(newer, ledger).status.value == "bound"
+    cutoff = ledger.watermark()
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {})
+    assert resolver.resolve(newer, ledger).status.value == "unresolved"
+    assert resolver.resolve(newer, ledger, up_to_seq=cutoff).status.value == "bound"
+    _append(ledger, (FsWrite(paths=("b.py",)),))
     assert resolver.resolve(newer, ledger).status.value == "bound"
 
 
