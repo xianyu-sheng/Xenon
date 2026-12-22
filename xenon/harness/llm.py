@@ -2544,6 +2544,10 @@ class LLMStepActor:
         # Only the first attempt is mechanical. Failures keep the normal repair loop.
         if calls == 1 and getattr(view, "steps", ()) == (step,) and step == _lookup_step(view):
             return CallTool(step.intent)
+        if calls == 1 and isinstance(step, StepContract) and step.planned_tests():
+            # Propose the structured test through the normal policy/gateway.
+            # Failures still go to the actor for repair.
+            return CallTool(step.intent)
         action = self._propose(view, step, calls)
         if not isinstance(action, CallTool) or action.intent.capability is not Capability.EDIT:
             return action

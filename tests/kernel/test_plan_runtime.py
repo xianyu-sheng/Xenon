@@ -41,6 +41,7 @@ from xenon.kernel.contracts import (
     Verdict,
     VerdictStatus,
     VerificationStage,
+    WriteScope,
 )
 from xenon.kernel.controller import VerificationController
 from xenon.kernel.runtime import LoopRuntime
@@ -1436,6 +1437,36 @@ def test_a_verify_step_keeps_its_test_passed_expectation() -> None:
 
     assert dropped == ()
     assert kept[0].expects == step.expects
+
+    # The planner confused running the protected test with creating it.
+    target = "tests/test_calc.py"
+    invented = Obligation("create", PropositionKind.FILE_CREATED, target, source=ObligationSource.PLAN)
+    protected = WriteScope(protected_paths=(target,))
+    verify = replace(
+        step, intent=ToolIntent(Capability.VERIFY, {"test_paths": [target]}),
+        expects=(*step.expects, invented),
+    )
+    kept, dropped = _drop_unprovable_expects((verify,), protected)
+    assert kept[0].expects == step.expects and len(dropped) == 1
+    assert _drop_unprovable_expects((verify,))[0] == (verify,)
+    user = replace(verify, expects=(replace(invented, source=ObligationSource.USER),))
+    assert _drop_unprovable_expects((user,), protected)[0] == (user,)
+
+
+def test_planned_tests_without_expects_cannot_be_satisfied_by_a_read() -> None:
+    step = StepContract(
+        id=1, kind=StepKind.VERIFY,
+        intent=ToolIntent(Capability.VERIFY, {"test_paths": ["tests/test_calc.py"]}),
+    )
+    ledger = Ledger.in_memory("task-1")
+    result = _runtime(ledger).run(
+        _calc_spec(),
+        _react(PlanProposal((step,)), lambda *_: CallTool(
+            ToolIntent(Capability.READ, {"file_path": "calc/add.py"})
+        ), step_calls=1),
+    )
+    assert any(d.obligation.kind is PropositionKind.TEST_PASSED for d in result.debt)
+    assert result.evidence_status.value != "verified"
 
 
 def test_cyclic_plan_is_rejected() -> None:

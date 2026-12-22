@@ -509,17 +509,22 @@ def test_protected_path_denies_the_named_target_only():
     )
 
 
-def test_protected_path_denies_apply_patch_touching_the_target(tmp_path):
+@pytest.mark.parametrize("path, fence", [
+    ("plan_probe.txt", "别改 plan_probe.txt"),
+    ("tests/test_shipping.py", "别改测试"),
+])
+def test_protected_path_denies_apply_patch_touching_the_target(tmp_path, path, fence):
+    paths = build_turn_contract("修改 shipping.py，" + fence).protected_write_paths
     context = AgentContext(
         {
             "_execution_level": 3,
-            "_protected_write_paths": ("plan_probe.txt",),
+            "_protected_write_paths": paths,
         }
     )
 
     assert execution_policy_denial(
         "apply_patch",
-        {"files": [{"path": "plan_probe.txt", "content": "x"}]},
+        {"files": [{"path": path, "content": "x"}]},
         context,
     )
 
@@ -536,7 +541,8 @@ def test_protected_path_denies_apply_patch_touching_the_target(tmp_path):
     from xenon.ledger.store import Ledger
 
     executor = ToolExecutor(runtime=ToolRuntime(workspace_root=tmp_path))
-    protected = tmp_path / "plan_probe.txt"
+    protected = tmp_path / path
+    protected.parent.mkdir(exist_ok=True)
     protected.write_text("original")
     business = tmp_path / "shipping.py"
     for key in ("files", "edits"):
@@ -545,7 +551,7 @@ def test_protected_path_denies_apply_patch_touching_the_target(tmp_path):
                 return {"path": path, "content": "new"}
             return {"file_path": path, "old_text": "original", "new_text": "new"}
 
-        good, bad = item(business.name), item(protected.name)
+        good, bad = item(business.name), item(path)
         for items in ([good, bad], [bad, good]):
             business.write_text("original")
             params = {key: items}
@@ -563,7 +569,7 @@ def test_protected_path_denies_apply_patch_touching_the_target(tmp_path):
                     Finish("done"),
                 ]),
                 workspace=tmp_path, ledger_dir=tmp_path / "logs", finalize=False,
-                write_scope=WriteScope(protected_paths=(protected.name,)),
+                write_scope=WriteScope(protected_paths=paths),
             )
             assert protected.read_text() == "original"
             assert business.read_text() == "new"
@@ -572,7 +578,7 @@ def test_protected_path_denies_apply_patch_touching_the_target(tmp_path):
             assert any(e.payload.get("cause") == "write_scope" for e in events)
 
     assert execution_policy_denial(
-        "apply_patch", {"files": [{"path": protected.name, "file_path": business.name}]},
+        "apply_patch", {"files": [{"path": path, "file_path": business.name}]},
         context,
     )
 
@@ -1049,3 +1055,16 @@ def test_the_turn_policy_becomes_the_kernels_write_scope():
         )
     )
     assert scoped == WriteScope(allows_write=True, allowed_paths=("a.py",))
+
+def test_test_file_fence_does_not_grant_execution():
+    for suffix in ("别改测试", "别改测试文件", "不要修改测试文件", "运行测试，别改测试", "别改测试，但请运行测试"):
+        text = "帮我修复满 100 元还收运费的问题，" + suffix
+        contract = build_turn_contract(text, classifier=_WriteClassifier())
+        wants_run = "运行测试" in suffix
+        assert extract_execution_signals(text).execute_snippets == (("运行测试",) if wants_run else ())
+        assert contract.level == (ExecutionLevel.EXECUTE if wants_run else ExecutionLevel.WRITE)
+        ctx = {"_execution_level": contract.level, "_protected_write_paths": contract.protected_write_paths}
+        for path in ("tests/test_shipping.py", r"tests\shipping.py", "src/fee.test.ts", "fee_test.go"):
+            assert execution_policy_denial("edit_file", {"file_path": path}, ctx)
+            assert not execution_policy_denial("read_file", {"file_path": path}, ctx)
+        assert not execution_policy_denial("edit_file", {"file_path": "shipping.py"}, ctx)

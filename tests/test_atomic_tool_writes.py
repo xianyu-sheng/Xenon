@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import stat
 
+import pytest
+
 from xenon.engine.context import AgentContext
 from xenon.nodes.tool_node import ToolNode
 from xenon.utils.atomic_write import atomic_write_text
@@ -72,7 +74,8 @@ def test_edit_file_is_atomic_and_leaves_backup(tmp_path):
     assert (tmp_path / "main.py.bak").read_bytes() == original
 
 
-def test_batch_write_rolls_back_existing_and_new_files(monkeypatch, tmp_path):
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_batch_write_rolls_back_existing_and_new_files(monkeypatch, tmp_path, concurrent):
     from xenon.nodes.tool_families import file_mutation
 
     existing = tmp_path / "a.txt"
@@ -83,6 +86,9 @@ def test_batch_write_rolls_back_existing_and_new_files(monkeypatch, tmp_path):
 
     def fail_last(path, content, **kwargs):
         if str(path) == str(failing):
+            if concurrent:
+                assert created.read_text() == "new-b"
+                created.write_text("user save")
             raise OSError("simulated disk failure")
         return real_atomic_write(path, content, **kwargs)
 
@@ -98,6 +104,12 @@ def test_batch_write_rolls_back_existing_and_new_files(monkeypatch, tmp_path):
     ).execute(AgentContext())
 
     assert result["success"] is False
+    if concurrent:
+        assert not result["rolled_back"]
+        assert result["conflict_paths"] == [str(created)]
+        assert created.read_text() == "user save"
+        assert existing.read_text() == 'old-a'
+        return
     assert result["rolled_back"] is True
     assert result["success_count"] == 0
     assert existing.read_text() == "old-a"
@@ -191,7 +203,8 @@ def test_batch_edit_supports_ordered_edits_to_same_file(tmp_path):
     assert result["success"] and target.read_bytes() == b"a\r\nb\r\n"
 
 
-def test_batch_edit_execution_failure_restores_every_file(monkeypatch, tmp_path):
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_batch_edit_execution_failure_restores_every_file(monkeypatch, tmp_path, concurrent):
     from xenon.nodes.tool_families import file_mutation
 
     first = tmp_path / "a.txt"
@@ -202,6 +215,9 @@ def test_batch_edit_execution_failure_restores_every_file(monkeypatch, tmp_path)
 
     def fail_second(path, content, **kwargs):
         if str(path) == str(second):
+            if concurrent:
+                assert first.read_text() == "new-a"
+                first.write_text("user save")
             raise OSError("simulated disk failure")
         return real_atomic_write(path, content, **kwargs)
 
@@ -216,6 +232,12 @@ def test_batch_edit_execution_failure_restores_every_file(monkeypatch, tmp_path)
     ).execute(AgentContext())
 
     assert result["success"] is False
+    if concurrent:
+        assert not result["rolled_back"]
+        assert result["conflict_paths"] == [str(first)]
+        assert first.read_text() == "user save"
+        assert second.read_text() == 'old-b'
+        return
     assert result["rolled_back"] is True
     assert first.read_text() == "old-a"
     assert second.read_text() == "old-b"
@@ -295,11 +317,35 @@ def test_restore_error_does_not_prove_a_change(tmp_path, monkeypatch):
         raise OSError("disk error")
 
     monkeypatch.setattr(file_mutation, "atomic_write_bytes", fail)
-    result = node._rollback_paths([target], snapshots)
+    result = node._rollback_paths({target: b"old"}, snapshots)
     assert not result["rolled_back"] and result["changed"] is False
     assert not result["changed_paths"]
 
     monkeypatch.setattr(ToolNode, "_snapshot_path", fail)
-    result = node._rollback_paths([target], snapshots)
+    result = node._rollback_paths({target: b"old"}, snapshots)
     assert result["unverified_paths"] == [str(target)]
     assert not result["changed_paths"] and "changed" not in result
+
+def test_edit_checks_snapshot_inside_publication(tmp_path, monkeypatch):
+    from xenon.nodes.tool_families import file_mutation
+
+    target = tmp_path / "shipping.py"
+    original = "fee = 8\nlimit = 200\n"
+    target.write_text(original)
+    tool = ToolNode("edit", action_type="edit_file", file_path=str(target),
+                    old_text="fee = 8", new_text="fee = 0")
+    assert tool.execute(AgentContext())["success"]
+    assert target.read_text() == original.replace("8", "0")
+
+    publish = file_mutation.atomic_write_text
+    for saved in ("fee = 8\nlimit = 300\n", "fee = 4\nlimit = 200\n"):
+        target.write_text(original)
+
+        def save_before_publish(path, *args, saved=saved, **kwargs):
+            path.write_text(saved)
+            return publish(path, *args, **kwargs)
+
+        monkeypatch.setattr(file_mutation, "atomic_write_text", save_before_publish)
+        result = tool.execute(AgentContext())
+        assert not result["success"] and "冲突" in result["error"]
+        assert target.read_text() == saved

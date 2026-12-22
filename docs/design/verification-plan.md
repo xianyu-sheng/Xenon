@@ -209,3 +209,21 @@ stdio MCP 读取同一账本。下表每格依次表示缺快照和有快照时�
 `python -X utf8 -I docs/evidence/finish-runtime/run.py --check-mcp`。
 [#545](https://github.com/xianyu-sheng/Xenon/issues/545) 保留给社区补充运行时跨入口测试。
 #527 和 #531 仍是本轮收尾条件。
+
+### 文件编辑、测试与外部回执的核验边界（#554–#558）
+
+- 文件工具按读取时的字节生成候选内容，写好临时文件后、替换前再次比较。
+  发现冲突时保留当前版本，重新读取后再决定如何编辑。批量失败只恢复仍与
+  本批写入内容一致的文件。检查回滚结果时同时看 `rolled_back`、
+  `conflict_paths` 和 `unverified_paths`。外部编辑器不共享锁，最后比较与
+  替换或删除之间仍有竞态。字节相同的重新保存和单独的权限变化无法据此识别。
+- “别改测试”限制结构化文件写入，仍可读取测试。“运行测试”单独表达执行意图。
+  识别 test、tests、__tests__ 目录，test_ 前缀、_test、.test、.spec 文件名
+  后缀和 conftest.py。无法从命名判断用途的文件不会自动归为测试，请明确写出
+  自定义路径，例如“别改 qa/checkout.py”。路径限制无法推断任意命令的副作用。
+- 计划中指定测试路径的标准 verify 步骤须有通过的测试回执。搜索结果无法证明
+  测试通过。自定义命令和带额外参数的运行仍需单独核对其执行与证据范围。
+- 外部审计的 JSON 中，`tools.failures` 统计被丢弃的失败声明。
+  `tools.reported_command_results` 将保留的命令分为日志自报失败、正常返回和
+  结果未知（failed、returned、unknown）。三者都计入 `tools.commands_not_verified`。
+  日志中的命令不会自动重跑，摘要不含命令参数，也不会产生独立的测试证据。

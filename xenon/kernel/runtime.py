@@ -65,6 +65,7 @@ from xenon.kernel.contracts import (
     Verdict,
     VerdictStatus,
     VerificationStage,
+    WriteScope,
     has_written_payload,
     written_paths,
 )
@@ -304,8 +305,25 @@ _PROVABLE_BY_CAPABILITY = {
 }
 
 
+def _require_planned_tests(step: StepContract) -> StepContract:
+    paths = step.planned_tests()
+    if not paths:
+        return step
+    target = ",".join(paths)  # same target as a multi-path TestRun
+    if any(
+        item.kind is PropositionKind.TEST_PASSED and item.required and item.target == target
+        for item in step.expects
+    ):
+        return step
+    check = Obligation(
+        id=f"planned-tests-{step.id}", kind=PropositionKind.TEST_PASSED,
+        target=target, source=ObligationSource.PLAN,
+    )
+    return replace(step, expects=(*step.expects, check))
+
+
 def _drop_unprovable_expects(
-    steps: Sequence[StepContract],
+    steps: Sequence[StepContract], scope: WriteScope | None = None,
 ) -> tuple[tuple[StepContract, ...], tuple[str, ...]]:
     """Remove expectations no receipt from that step's own route can prove.
 
@@ -336,17 +354,29 @@ def _drop_unprovable_expects(
         allowed = _PROVABLE_BY_ANY_ROUTE | _PROVABLE_BY_CAPABILITY.get(
             capability, frozenset()
         )
-        keep = tuple(item for item in expects if item.kind in allowed)
-        if len(keep) == len(expects):
-            out.append(step)
-            continue
         route = str(getattr(capability, "value", capability))
+        keep_items = []
         for item in expects:
             if item.kind not in allowed:
                 dropped.append(
                     f"step {step.id}: {item.kind.value} cannot be proven by a "
                     f"{route} step"
                 )
+            elif (
+                item.source is ObligationSource.PLAN
+                and item.kind in (PropositionKind.FILE_CHANGED, PropositionKind.FILE_CREATED)
+                and item.target in step.planned_tests()
+                and scope is not None and not scope.permits(item.target)
+            ):
+                # A planner may confuse verifying an existing, protected test
+                # with creating it. The user still owns all task obligations.
+                dropped.append(f"step {step.id}: {item.kind.value} outside write scope: {item.target}")
+            else:
+                keep_items.append(item)
+        keep = tuple(keep_items)
+        if keep == expects:
+            out.append(step)
+            continue
         out.append(replace(step, expects=keep))
     return tuple(out), tuple(dropped)
 
@@ -1225,7 +1255,9 @@ class LoopRuntime:
         # impossible expectation here — before the plan is recorded — keeps
         # the approved graph and the executed graph identical, and keeps the
         # repair loop from chasing a fact that will never exist.
-        raw_steps, dropped = _drop_unprovable_expects(raw_steps)
+        raw_steps, dropped = _drop_unprovable_expects(
+            raw_steps, self._spec.write_scope if self._spec else None
+        )
         if dropped:
             self._append(
                 EventKind.CONTROL_DECISION,
@@ -1243,9 +1275,10 @@ class LoopRuntime:
                 "step instead."
             )
             del self._loop_notes[:-5]
-            # ``self._plan`` is what later rounds and the panels read back; it
-            # must be the graph that actually runs.
-            plan = replace(plan, steps=raw_steps)
+        # A concrete test step still owes a passing receipt when the planner
+        # omitted expects. A search/read cannot discharge it.
+        raw_steps = tuple(_require_planned_tests(step) for step in raw_steps)
+        plan = replace(plan, steps=raw_steps)
         self._validate_steps(raw_steps)
         self._plan_since_seq = self._ledger.watermark()
         steps = tuple(self._baseline_step(step) for step in raw_steps)

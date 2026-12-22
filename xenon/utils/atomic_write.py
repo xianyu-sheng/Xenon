@@ -11,6 +11,20 @@ import os
 import stat
 import tempfile
 from pathlib import Path
+from types import EllipsisType
+
+
+class WriteConflictError(OSError):
+    """The observed destination changed before publication or rollback."""
+
+
+def check_baseline(path: Path, expected: bytes | None) -> None:
+    try:
+        current = path.read_bytes()
+    except FileNotFoundError:
+        current = None
+    if current != expected:
+        raise WriteConflictError(f"并发写入冲突，保留当前版本，请重新读取: {path}")
 
 
 def atomic_write_bytes(
@@ -18,6 +32,7 @@ def atomic_write_bytes(
     content: bytes,
     *,
     mode: int | None = None,
+    expected: bytes | None | EllipsisType = ...,
 ) -> None:
     """Atomically replace *path* with bytes while preserving file mode.
 
@@ -43,6 +58,10 @@ def atomic_write_bytes(
         target_mode = mode if mode is not None else existing_mode
         if target_mode is not None:
             os.chmod(tmp, target_mode)
+        # Check after staging, as late as possible. External editors do not
+        # share a lock: replace itself is atomic, compare-and-replace is not.
+        if expected is not ...:
+            check_baseline(path, expected)
         os.replace(tmp, str(path))
     except BaseException:
         try:
@@ -58,6 +77,7 @@ def atomic_write_text(
     *,
     backup: bool = False,
     mode: int | None = None,
+    expected: bytes | None | EllipsisType = ...,
     encoding: str = "utf-8",
 ) -> None:
     """原子写入文本文件。
@@ -73,9 +93,11 @@ def atomic_write_text(
     若写入或替换失败，清理临时文件且原文件不被触碰。
     """
     path = Path(path)
+    if backup and expected is not ...:
+        check_baseline(path, expected)
     if backup and path.exists():
         atomic_write_bytes(
             path.with_name(path.name + ".bak"),
             path.read_bytes(),
         )
-    atomic_write_bytes(path, content.encode(encoding), mode=mode)
+    atomic_write_bytes(path, content.encode(encoding), mode=mode, expected=expected)

@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from xenon.engine.context import AgentContext
-from xenon.utils.atomic_write import atomic_write_bytes, atomic_write_text
+from xenon.utils.atomic_write import (
+    WriteConflictError,
+    atomic_write_bytes,
+    atomic_write_text,
+    check_baseline,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +180,7 @@ class FileMutationToolsMixin:
 
     def _rollback_paths(
         self,
-        paths: list[Path],
+        paths: dict[Path, bytes],
         snapshots: dict[Path, tuple[bytes, int] | None],
     ) -> dict[str, Any]:
         """Restore in reverse order. Recheck failed restores against their snapshots."""
@@ -183,15 +188,19 @@ class FileMutationToolsMixin:
         created: list[str] = []
         unknown: list[str] = []
         errors: list[str] = []
+        conflicts: list[str] = []
         for path in reversed(paths):
             snapshot = snapshots[path]
             try:
                 if snapshot is None:
-                    path.unlink(missing_ok=True)
+                    check_baseline(path, paths[path])
+                    path.unlink()
                 else:
                     content, mode = snapshot
-                    atomic_write_bytes(path, content, mode=mode)
+                    atomic_write_bytes(path, content, mode=mode, expected=paths[path])
             except Exception as exc:  # noqa: BLE001 - report every rollback error
+                if isinstance(exc, WriteConflictError):
+                    conflicts.append(str(path))
                 errors.append(f"{path}: {exc}")
                 try:
                     current = self._snapshot_path(path)
@@ -209,6 +218,8 @@ class FileMutationToolsMixin:
             "changed_paths": changed,
             "created_paths": created,
         }
+        if conflicts:
+            report["conflict_paths"] = conflicts
         if unknown:
             report["unverified_paths"] = unknown
         if changed or not unknown:
@@ -220,7 +231,7 @@ class FileMutationToolsMixin:
         action: str,
         error: Exception,
         results: list[dict[str, Any]],
-        written: list[Path],
+        written: dict[Path, bytes],
         snapshots: dict[Path, tuple[bytes, int] | None],
     ) -> dict[str, Any]:
         report = self._rollback_paths(written, snapshots)
@@ -275,6 +286,7 @@ class FileMutationToolsMixin:
                 path,
                 final_content,
                 backup=snapshot is not None,
+                expected=snapshot[0] if snapshot else None,
                 encoding=self.encoding,
             )
         except Exception as exc:  # noqa: BLE001 - convert to tool result
@@ -295,7 +307,7 @@ class FileMutationToolsMixin:
                 "bytes_written": 0,
                 "success": False,
                 "error": verify_error,
-                **self._rollback_paths([path], {path: snapshot}),
+                **self._rollback_paths({path: final_content.encode(self.encoding)}, {path: snapshot}),
             }
 
         changed = snapshot is None or snapshot[0] != final_content.encode(self.encoding)
@@ -366,7 +378,9 @@ class FileMutationToolsMixin:
         if edit_error is not None:
             return {"error": edit_error, "hint": edit_hint, "success": False}
         try:
-            atomic_write_text(path, new_content, backup=True, encoding=self.encoding)
+            atomic_write_text(
+                path, new_content, backup=True, encoding=self.encoding, expected=snapshot[0]
+            )
         except Exception as exc:  # noqa: BLE001 - convert to tool result
             return {
                 "file": str(path),
@@ -382,7 +396,7 @@ class FileMutationToolsMixin:
                     "replacements": 0,
                     "success": False,
                     "error": "编辑验证失败: 文件内容与预期不一致",
-                    **self._rollback_paths([path], {path: snapshot}),
+                    **self._rollback_paths({path: new_content.encode(self.encoding)}, {path: snapshot}),
                 }
         except Exception as exc:  # noqa: BLE001 - rollback and report
             return {
@@ -390,7 +404,7 @@ class FileMutationToolsMixin:
                 "replacements": 0,
                 "success": False,
                 "error": f"编辑后验证读取失败: {exc}",
-                **self._rollback_paths([path], {path: snapshot}),
+                **self._rollback_paths({path: new_content.encode(self.encoding)}, {path: snapshot}),
             }
 
         result = {"file": str(path), "replacements": 1, "success": True}
@@ -507,12 +521,15 @@ class FileMutationToolsMixin:
                 "results": results,
             }
 
-        written_paths: list[Path] = []
+        written_paths: dict[Path, bytes] = {}
         try:
             for i, path, content, content_bytes in prepared:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write_text(path, content, backup=False, encoding=self.encoding)
-                written_paths.append(path)
+                baseline = snapshots[path]
+                atomic_write_text(
+                    path, content, encoding=self.encoding, expected=baseline[0] if baseline else None
+                )
+                written_paths[path] = content.encode(self.encoding)
                 verify_error = self._verify_write(path, content, False)
                 if verify_error:
                     raise OSError(verify_error)
@@ -620,16 +637,16 @@ class FileMutationToolsMixin:
                 "results": results,
             }
 
-        written_paths: list[Path] = []
+        written_paths: dict[Path, bytes] = {}
         try:
             for path in path_order:
                 atomic_write_text(
                     path,
                     staged_content[path],
-                    backup=False,
+                    expected=snapshots[path][0],
                     encoding=self.encoding,
                 )
-                written_paths.append(path)
+                written_paths[path] = staged_content[path].encode(self.encoding)
                 verify_error = self._verify_write(path, staged_content[path], False)
                 if verify_error:
                     raise OSError(verify_error)

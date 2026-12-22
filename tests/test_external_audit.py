@@ -124,11 +124,14 @@ def test_a_tool_result_saying_tests_passed_is_not_evidence(tmp_path: Path) -> No
         tmp_path / "session.jsonl",
         [
             _tool_use("Bash", {"command": "python -m pytest -q"}),
+            _tool_use("Bash", {"command": "pytest --token=private"}, "t2"),
+            _tool_use("Bash", {"command": "pytest"}, "missing"),
             {
                 "type": "user",
                 "message": {
                     "role": "user",
                     "content": [
+                        {"type": "tool_result", "tool_use_id": "t2", "is_error": True},
                         {
                             "type": "tool_result",
                             "tool_use_id": "t1",
@@ -145,7 +148,15 @@ def test_a_tool_result_saying_tests_passed_is_not_evidence(tmp_path: Path) -> No
 
     # The command is recorded as a claim; it never becomes a test fact, so the
     # run cannot be "verified" on the strength of its own output.
-    assert [item.command for item in result.claimed_commands] == ["python -m pytest -q"]
+    assert [item.command for item in result.claimed_commands] == [
+        "python -m pytest -q", "pytest --token=private", "pytest",
+    ]
+    assert [item.result_is_error for item in result.claimed_commands] == [False, True, None]
+    tools = to_report(result)["tools"]
+    assert tools["commands_not_verified"] == tools["calls"] == 3
+    assert tools["failures"] == 0
+    assert tools["reported_command_results"] == {"failed": 1, "returned": 1, "unknown": 1}
+    assert "--token=private" not in json.dumps(to_report(result))
     assert result.evidence_status == "unverified"
     assert to_report(result)["tools"]["tests"] == []
 

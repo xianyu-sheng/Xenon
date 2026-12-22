@@ -68,19 +68,20 @@ def read_claude_code_claims(
 
 
 
-    failed_ids = {
-
-        call_id
-
-        for result, _ in _claude_tool_blocks(transcript, "user", "tool_result")
-
-        if result.get("is_error") is True
-
-        and isinstance(call_id := result.get("tool_use_id"), str)
-
-        and call_id.strip()
-
-    }
+    # Pair by ID, independent of transcript order. A missing, malformed
+    # or conflicting result is unknown, never independent execution evidence.
+    outcomes: dict[str, bool | None] = {}
+    failed_ids: set[str] = set()
+    for result, _ in _claude_tool_blocks(transcript, "user", "tool_result"):
+        call_id = result.get("tool_use_id")
+        if not isinstance(call_id, str) or not call_id.strip():
+            continue
+        flag = result.get("is_error")
+        if flag is True:
+            failed_ids.add(call_id)
+        if not isinstance(flag, bool) or (call_id in outcomes and outcomes[call_id] is not flag):
+            flag = None
+        outcomes[call_id] = flag
 
     builder = ClaimBuilder(workspace)
 
@@ -128,7 +129,11 @@ def read_claude_code_claims(
 
             if isinstance(command, str):
 
-                builder.command(command, tool=name)
+                call_id = block.get("id")
+                builder.command(
+                    command, tool=name,
+                    result_is_error=outcomes.get(call_id) if isinstance(call_id, str) else None,
+                )
 
     return builder.result()
 

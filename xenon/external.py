@@ -105,7 +105,7 @@ class ClaimedCommand:
     command: str
     tool: str
     exit_code: int | None = None
-    result_is_error: bool = False
+    result_is_error: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -481,13 +481,18 @@ class ClaimBuilder:
             )
         return self._cwd_scopes[cwd]
 
-    def command(self, command: str, *, tool: str, failed: bool = False) -> None:
+    def command(
+        self, command: str, *, tool: str, failed: bool = False,
+        result_is_error: bool | None = None,
+    ) -> None:
         if failed:
             self.dropped_failed += 1
             return
         text = (command or "").strip()
         if text:
-            self._commands.append(ClaimedCommand(command=text, tool=tool))
+            self._commands.append(ClaimedCommand(
+                command=text, tool=tool, result_is_error=result_is_error,
+            ))
 
     def result(
         self,
@@ -1224,6 +1229,15 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
         # "I could not check" is not "the workspace says otherwise".
         return "out_of_scope" if not finding.verifiable else "contradicted"
 
+    # Preserve the original report shape for path-only sessions.
+    command_summary: dict[str, Any] = {}
+    if result.claimed_commands:
+        command_summary["commands_not_verified"] = len(result.claimed_commands)
+        command_summary["reported_command_results"] = {
+            label: sum(c.result_is_error is flag for c in result.claimed_commands)
+            for label, flag in (("failed", True), ("returned", False), ("unknown", None))
+        }
+
     links = _report_path_links(result)
     reasons = links.claim_reasons or (
         result.findings[index].detail if index is not None else ""
@@ -1318,7 +1332,10 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
         },
         "tools": {
             "calls": len(result.claimed_commands),
+            # failures counts discarded claims. Retained command reports
+            # are untrusted observations, including normal returns.
             "failures": result.dropped_failed,
+            **command_summary,
             "by_tool": {"Bash": len(result.claimed_commands)},
             "tests": [],
         },

@@ -71,7 +71,7 @@ _TERMINAL_PATTERNS = re.compile(
     # 同样参数必然再失败，属终端错误且不应计入断路器。这里的 error 已与
     # nearby-context 提示分离（见 file_mutation._resolve_edit），不会误命中
     # 文件片段里的 timeout/connection 等瞬时词。
-    r"处匹配|预检失败|未产生任何变化|必须是字符串|"
+    r"处匹配|预检失败|并发写入冲突|回滚发生错误|未产生任何变化|必须是字符串|"
     # 安全拦截（路径越界/危险命令）同样是终端且非工具故障。
     r"路径越界|危险命令|未授权的|security",
     re.IGNORECASE,

@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass
 from enum import IntEnum
 
+from xenon.kernel.contracts import TEST_SCOPE
+
 logger = logging.getLogger(__name__)
 
 
@@ -164,9 +166,14 @@ _MUTATION_VERBS = (
     r"|改(?:代码|文件|脚本|模块|配置|项目|仓库|README|readme|这个|该|当前|"
     r"任何|所有|它|其))"
 )
+_NO_TEST_WRITE = re.compile(
+    _NEG_WORDS + r"(?:再)?(?:修改|改动|改|动|碰|删掉|删除|重写|覆盖)\s*"
+    r"(?:单元)?测试(?:文件|用例|代码)?(?=$|[\s，。；、！？,;.!?]|但|并|然后)"
+)
 _NO_WRITE = re.compile(
     "|".join(
         [
+            _NO_TEST_WRITE.pattern,
             r"(?:不要|不用|别|勿|无需|不需要|禁止|不)(?:再)?"
             r"(?:写入|保存|创建|新建|落盘)(?:任何)?(?:到)?(?:文件|磁盘)?",
             r"(?:不要|不用|别|勿|无需|不)(?:再)?(?:写|存|建)(?:入|到)?(?:任何)?文件",
@@ -651,6 +658,9 @@ def _no_write_scope(text: str) -> tuple[tuple[str, ...], bool, bool]:
     global_negation = False
     relative_negation = False
     for match in _NO_WRITE.finditer(text):
+        if _NO_TEST_WRITE.fullmatch(match.group()):
+            targets.append(TEST_SCOPE)
+            continue
         left, right = _clause_span(text, match.start(), match.end())
         clause = text[left:right]
         found: list[str] = []
@@ -757,7 +767,7 @@ def extract_execution_signals(text: str) -> ExecutionSignals:
         read_snippets.extend(_snippets(pattern, source, limit=2))
 
     tool_snippets = list(_snippets(_TOOL_REQUEST, source, limit=2))
-    execute_snippets = list(_snippets(_EXECUTE, request_source, limit=2))
+    execute_snippets = list(_snippets(_EXECUTE, _NO_TEST_WRITE.sub(" ", request_source), limit=2))
     if task_delivery is not None:
         execute_snippets.append(task_delivery.group(0))
 

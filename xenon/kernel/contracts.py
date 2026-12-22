@@ -359,11 +359,27 @@ class WriteScope:
         if not target:
             return True
         for raw in self.protected_paths:
-            if _same_path(target, raw):
+            if (raw == TEST_SCOPE and is_test_target(path)) or _same_path(target, raw):
                 return False
         if not self.allowed_paths:
             return True
         return any(_same_path(target, raw) for raw in self.allowed_paths)
+
+
+# Reserved category in the existing serialized protected-path list.
+TEST_SCOPE = "<test-files>"
+
+
+def is_test_target(path: str) -> bool:
+    """Conventional test layouts. Custom locations require an explicit path."""
+    parts = str(path).replace("\\", "/").casefold().strip("/").split("/")
+    name = parts[-1]
+    stem = name.rsplit(".", 1)[0]
+    return (
+        any(part in {"tests", "test", "__tests__"} for part in parts)
+        or name.startswith("test_") or name == "conftest.py"
+        or stem.endswith(("_test", ".test", ".spec"))
+    )
 
 
 def _scope_path(value: str) -> str:
@@ -813,6 +829,24 @@ class StepContract:
     expects: tuple[Obligation, ...] = ()
     depends_on: tuple[int, ...] = ()
     prefer: str | None = None
+
+    def planned_tests(self) -> tuple[str, ...]:
+        """Concrete test targets, never shell commands or custom runners."""
+        intent = self.intent
+        if (
+            self.kind is not StepKind.VERIFY or not isinstance(intent, ToolIntent)
+            or intent.capability is not Capability.VERIFY
+            or intent.prefer not in (None, "", "test")
+            or not set(intent.params) <= {"test_paths", "test_framework", "timeout"}
+            or intent.params.get("test_framework", "auto") not in ("auto", "pytest", "unittest")
+        ):
+            return ()
+        paths = intent.params.get("test_paths")
+        if not isinstance(paths, (list, tuple)) or not all(
+            isinstance(p, str) and p.strip() and not p.lstrip().startswith("-") for p in paths
+        ):
+            return ()
+        return tuple(paths)
 
 
 @dataclass(frozen=True, slots=True)

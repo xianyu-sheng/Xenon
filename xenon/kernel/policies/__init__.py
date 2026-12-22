@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from xenon.kernel.contracts import (
+    TEST_SCOPE,
     Action,
     CallTool,
     Capability,
@@ -35,6 +36,7 @@ from xenon.kernel.contracts import (
     ToolIntent,
     ToolSpec,
     WriteScope,
+    is_test_target,
 )
 from xenon.utils.git_command import is_read_only_git as _is_read_only_git
 
@@ -780,11 +782,15 @@ class PermissionPolicy:
             return "Task write scope forbids this edit. Do not retry it."
         resolve = self.write_path_resolver or (lambda p: (Path(self.workspace) / p).resolve())
         try:
-            protected = {resolve(p) for p in scope.protected_paths}
+            protected = {resolve(p) for p in scope.protected_paths if p != TEST_SCOPE}
             allowed = {resolve(p) for p in scope.allowed_paths}
             for target in targets:
                 path = resolve(target)
-                if path in protected or (allowed and path not in allowed):
+                test_blocked = False
+                if TEST_SCOPE in scope.protected_paths:
+                    relative = Path(path).relative_to(Path(self.workspace).resolve())
+                    test_blocked = is_test_target(str(relative)) or is_test_target(target)
+                if test_blocked or path in protected or (allowed and path not in allowed):
                     return (
                         f"Outside task write scope: {target}. No files were changed. "
                         "Resubmit only the permitted files."

@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from xenon.engine.context import AgentContext
+from xenon.kernel.contracts import TEST_SCOPE, is_test_target
 from xenon.nodes.tool_node import _DYNAMIC_TOOLS
 from xenon.nodes.tool_registry import BUILTIN_TOOL_REGISTRY
 
@@ -195,7 +196,9 @@ def execution_policy_denial(
         from xenon.nodes.approval_policy import write_targets_for
 
         for target in write_targets_for(tool_name, params):
-            if _path_is_protected(target, protected):
+            if _path_is_protected(target, protected) or (
+                TEST_SCOPE in protected and is_test_target(target)
+            ):
                 return (
                     f"用户明确要求不要修改 {target}；"
                     "本轮该路径受保护，如需修改请重新给出明确指令。"
