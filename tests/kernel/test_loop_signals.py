@@ -385,6 +385,16 @@ def test_only_observation_limits_reset_after_a_workspace_change():
     assert not guard.note_call("test", {}, observes_workspace=True)
     assert guard.note_call("edit", {})
 
+    guard = StuckDetector(max_same_failure=1, max_no_progress=20)
+    failed = replace(_test_run("test_a.py"), status=ReceiptStatus.FAILED, error="1 failed")
+    assert guard.observe(failed) is None
+    assert guard.observe(replace(failed, effects=_test_run("test_b.py").effects)) is None
+    repair = replace(_read(), effects=(replace(write, changed=True, hashes={"calc.py": "new"}),))
+    guard.observe(repair)
+    assert guard.observe(failed) is None
+    guard.observe(repair)
+    assert guard.observe(failed).kind == "repeated_failure"
+
 
 def test_a_real_change_allows_the_same_test_again():
     from xenon.kernel.contracts import CallTool, Capability, Finish, ToolIntent

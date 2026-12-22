@@ -144,7 +144,7 @@ def test_test_passed_requires_real_tests_and_target() -> None:
     )
 
 
-def test_pytest_node_id_matches_the_test_file_target() -> None:
+def test_pytest_node_id_only_proves_that_node() -> None:
     ledger = _ledger()
     _append(
         ledger,
@@ -160,7 +160,14 @@ def test_pytest_node_id_matches_the_test_file_target() -> None:
     resolution = ClaimResolver().resolve(
         _claim(PropositionKind.TEST_PASSED, "tests/test_a.py"), ledger
     )
-    assert resolution.status.value == "bound"
+    assert resolution.status.value == "unresolved"
+    node = "tests/test_a.py::test_add"
+    assert ClaimResolver().resolve(
+        _claim(PropositionKind.TEST_PASSED, node), ledger
+    ).status.value == "bound"
+    assert ClaimResolver().resolve(
+        _claim(PropositionKind.TEST_PASSED, node + "_other"), ledger
+    ).status.value == "unresolved"
 
 
 def test_bash_pytest_command_can_bind_a_test_target() -> None:
@@ -480,6 +487,17 @@ def test_a_later_failing_test_overrides_an_earlier_pass():
     _append(ledger, (TestRun(target=target, failed=1),))
     _append(ledger, (TestRun(target=target + "::test_add", tests_run=1, passed=1),))
     assert resolver.resolve(claim, ledger).status.value == "unresolved"
+    _append(ledger, (ok,))
+    assert resolver.resolve(claim, ledger).status.value == "bound"
+
+    # A failing node invalidates a prior file pass. A filtered green run
+    # cannot repair the whole-file claim.
+    _append(ledger, (TestRun(target=target + "::test_bad", failed=1, exit_code=1),))
+    assert resolver.resolve(claim, ledger).status.value == "unresolved"
+    for flag in ("-k add", "-m fast", "--lf", "--deselect=tests/test_a.py::test_bad"):
+        _append(ledger, (TestRun(target=target, tests_run=1, passed=1,
+                                 command=f"pytest {target} {flag}"),))
+        assert resolver.resolve(claim, ledger).status.value == "unresolved"
     _append(ledger, (ok,))
     assert resolver.resolve(claim, ledger).status.value == "bound"
 

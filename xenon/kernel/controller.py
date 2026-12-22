@@ -10,6 +10,7 @@ opens debt and blocks delivery until a fact exists or the user accepts the gap.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
 
@@ -131,6 +132,28 @@ def _test_target_match(actual: str, target: str) -> bool:
         or actual.startswith(target + "::")
         or target.startswith(actual + "::")
     )
+
+
+def _limited_test_run(run: TestRun, target: str) -> bool:
+    """A subset can contradict a broader pass but cannot establish one."""
+    try:
+        tokens = shlex.split(run.command)
+    except ValueError:
+        return True
+    # Skip the interpreter's module selector, not pytest's marker filter.
+    if len(tokens) >= 3 and tokens[1] == "-m" and tokens[2] in ("pytest", "unittest"):
+        tokens = tokens[3:]
+    if any(
+        token.startswith(("-k", "-m")) or token.partition("=")[0] in {
+            "--lf", "--last-failed", "--deselect", "--ignore", "--ignore-glob",
+            "--stepwise", "--sw", "--failed", "--select", "--only",
+        }
+        for token in tokens
+    ):
+        return True
+    return bool(target and (run.target.startswith(target + "::") or any(
+        token.startswith(target + "::") for token in tokens
+    )))
 
 
 def _test_matches(effect: TestRun, target: str) -> bool:
@@ -286,10 +309,17 @@ class ClaimResolver:
                     continue
                 if not isinstance(run, TestRun) or not _test_matches(run, claim.target):
                     continue
+                if _limited_test_run(run, claim.target):
+                    if (
+                        fact.receipt_status is not ReceiptStatus.OK or run.failed
+                        or run.errors or run.exit_code or not run.tests_run
+                    ):
+                        latest.clear()
+                    if not latest:
+                        missing = "limited test selection does not establish the full target"
+                    continue
                 missing = "no passing test fact for target"
-                # A narrower rerun cannot erase a failure of the entire file.
-                # A subsequent full run supersedes its individual nodes.
-                if claim.target and not run.target.startswith(claim.target + "::"):
+                if claim.target:
                     latest.clear()
                 latest[run.target] = fact
             matches = [

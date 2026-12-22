@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 from pathlib import Path
 
+from xenon.utils.atomic_write import WriteConflictError
 from xenon.utils.atomic_write import atomic_write_text as _atomic_write_text
 
 
@@ -71,8 +72,12 @@ class CodeEditor:
         if not p.exists():
             return f"❌ 文件不存在: {p}"
 
-        content = p.read_text(encoding="utf-8")
+        baseline = p.read_bytes()
+        content = baseline.decode("utf-8")
 
+        if "\r\n" in content and content.count("\r\n") == content.count("\n"):
+            old_text = old_text.replace("\r\n", "\n").replace("\n", "\r\n")
+            new_text = new_text.replace("\r\n", "\n").replace("\n", "\r\n")
         # 检查 old_text 是否存在
         count = content.count(old_text)
         if count == 0:
@@ -110,7 +115,10 @@ class CodeEditor:
                 return "❌ 已取消修改。"
 
         # 应用修改（A9: 原子写入，防写入中途崩溃损坏文件）
-        _atomic_write_text(p, new_content)
+        try:
+            _atomic_write_text(p, new_content, expected=baseline)
+        except WriteConflictError as exc:
+            return f"❌ {exc}"
         return f"✅ 已修改 {p.name}（替换 1 处）"
 
     @staticmethod
@@ -158,7 +166,8 @@ class CodeEditor:
         if not p.exists():
             return f"❌ 文件不存在: {p}"
 
-        content = p.read_text(encoding="utf-8")
+        baseline = p.read_bytes()
+        content = baseline.decode("utf-8")
         ext = p.suffix.lstrip(".")
 
         # 构建 LLM 请求
@@ -240,7 +249,7 @@ class CodeEditor:
                     return "❌ 已取消修改。"
 
             # 应用（A6+A9: .bak 备份 + 原子写入）
-            _atomic_write_text(p, new_content, backup=True)
+            _atomic_write_text(p, new_content, backup=True, expected=baseline)
             return f"✅ 已修改 {p.name}"
 
         except Exception as e:

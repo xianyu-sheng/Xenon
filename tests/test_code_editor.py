@@ -29,7 +29,7 @@ class TestCodeEditor:
         content = CodeEditor.read_raw(f)
         assert content == "hello\nworld"
 
-    def test_apply_edit(self, tmp_path):
+    def test_apply_edit(self, tmp_path, monkeypatch):
         """精确替换文本。"""
         f = tmp_path / "test.py"
         f.write_text("def foo():\n    return 1\n")
@@ -37,6 +37,15 @@ class TestCodeEditor:
         result = CodeEditor.apply_edit(f, "return 1", "return 42", confirm=False)
         assert "✅" in result
         assert f.read_text() == "def foo():\n    return 42\n"
+
+        def concurrent_save(*args, **kwargs):
+            f.write_bytes(b"# user save\r\n")
+            return True
+
+        monkeypatch.setattr("rich.prompt.Confirm.ask", concurrent_save)
+        result = CodeEditor.apply_edit(f, "return 42", "return 0", confirm=True)
+        assert "冲突" in result
+        assert f.read_bytes() == b"# user save\r\n"
 
     def test_apply_edit_not_found(self, tmp_path):
         """old_text 不存在时返回错误。"""

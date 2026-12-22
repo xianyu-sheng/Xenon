@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from xenon.utils.ast_analyzer import ASTAnalyzer
-from xenon.utils.atomic_write import atomic_write_text
+from xenon.utils.atomic_write import WriteConflictError, atomic_write_text
 from xenon.utils.code_index import CodeIndex, Reference
 
 logger = logging.getLogger(__name__)
@@ -101,7 +101,9 @@ class RefactorEngine:
         # 逐文件替换（使用列位置精确定位）
         for file_path, positions in files_to_edit.items():
             try:
-                content = Path(file_path).read_text(encoding="utf-8")
+                baseline = Path(file_path).read_bytes()
+                content = baseline.decode("utf-8")
+                file_changes = []
                 lines = content.splitlines(keepends=True)
 
                 # 去重并按位置从后往前排序
@@ -128,7 +130,7 @@ class RefactorEngine:
                         new_line = prefix + new_suffix
                         lines[line_no - 1] = new_line
                         modified = True
-                        changes.append(
+                        file_changes.append(
                             {
                                 "file": file_path,
                                 "line": line_no,
@@ -147,7 +149,8 @@ class RefactorEngine:
                                 f"{file_path}: 重命名后语法错误 — {syntax_errors[0]}"
                             )
                             continue
-                    atomic_write_text(file_path, new_content)
+                    atomic_write_text(file_path, new_content, expected=baseline)
+                changes.extend(file_changes)
 
             except Exception as e:
                 errors.append(f"{file_path}: {e}")
@@ -156,7 +159,7 @@ class RefactorEngine:
             "changes": changes,
             "errors": errors,
             "success": len(errors) == 0,
-            "files_modified": len(changes),
+            "files_modified": 0 if dry_run else len({item["file"] for item in changes}),
         }
 
     def clean_unused_imports(
@@ -176,14 +179,18 @@ class RefactorEngine:
                 "error": "跳过 __init__.py：其导入通常为包公开 API 的重导出，自动清理会破坏对外接口",
             }
 
-        analysis = self.analyzer.analyze_file(path)
+        try:
+            baseline = path.read_bytes()
+            content = baseline.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return {"success": False, "error": str(exc), "removed": []}
+        analysis = self.analyzer.analyze_code(content, file_path=str(path))
         if not analysis.syntax_valid:
             return {"success": False, "error": f"语法错误: {analysis.syntax_errors}"}
 
         if not analysis.unused_imports:
             return {"success": True, "removed": [], "message": "没有未使用的导入"}
 
-        content = path.read_text(encoding="utf-8")
         lines = content.splitlines(keepends=True)
         removed = []
 
@@ -241,7 +248,10 @@ class RefactorEngine:
                     "error": f"清理后语法错误: {syntax_errors[0]}",
                     "removed": removed,
                 }
-            atomic_write_text(path, new_content)
+            try:
+                atomic_write_text(path, new_content, expected=baseline)
+            except WriteConflictError as exc:
+                return {"success": False, "error": str(exc), "removed": []}
 
         return {"success": True, "removed": removed, "dry_run": dry_run}
 

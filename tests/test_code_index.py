@@ -271,7 +271,7 @@ class TestRefactorEngine:
 
         result = engine.rename_symbol("old_func", "new_func")
         assert result["success"]
-        assert result["files_modified"] >= 2
+        assert result["files_modified"] == 2
 
         # 验证文件内容
         content_a = (tmp_path / "a.py").read_text()
@@ -291,13 +291,26 @@ class TestRefactorEngine:
         # 文件未被修改
         assert "old" in (tmp_path / "a.py").read_text()
 
-    def test_clean_unused_imports(self, tmp_path):
+    def test_clean_unused_imports(self, tmp_path, monkeypatch):
         """清理未使用导入。"""
         (tmp_path / "test.py").write_text("import os\nimport sys\nx = 1")
 
         engine = RefactorEngine(tmp_path)
         result = engine.clean_unused_imports(tmp_path / "test.py")
         assert result["success"]
+
+        target = tmp_path / "test.py"
+        assert target.read_text() == "x = 1"
+        target.write_text("import os\nx = 1")
+
+        def save_during_check(*args, **kwargs):
+            target.write_text("import os\nx = os.getcwd()")
+            return []
+
+        monkeypatch.setattr(engine.analyzer, "check_syntax", save_during_check)
+        result = engine.clean_unused_imports(target)
+        assert not result["success"] and "冲突" in result["error"]
+        assert target.read_text() == "import os\nx = os.getcwd()"
 
     def test_analyze_for_refactor(self, tmp_path):
         """分析重构建议。"""

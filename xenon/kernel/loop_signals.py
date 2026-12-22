@@ -37,6 +37,8 @@ from collections import Counter, deque
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
+from xenon.kernel.contracts import TestRun
+
 __all__ = [
     "DEFAULT_MAX_IDENTICAL",
     "DEFAULT_MAX_NO_PROGRESS",
@@ -122,6 +124,9 @@ def failure_key(receipt: Any) -> str:
     if not error:
         return ""
     tool = str(getattr(receipt, "tool", "") or "")
+    targets = [e.target for e in getattr(receipt, "effects", ()) if isinstance(e, TestRun)]
+    if targets:
+        tool += ":" + _canonical(targets)
     digest = hashlib.sha256(f"{tool}:{error[:400]}".encode("utf-8")).hexdigest()
     return digest[:16]
 
@@ -170,6 +175,7 @@ class StuckDetector:
         self._identical: Counter[str] = Counter()
         self._observations: set[str] = set()
         self._failures: Counter[str] = Counter()
+        self._test_failures: set[str] = set()
         self._tools: deque[str] = deque(maxlen=self._window)
         self._progress: deque[str] = deque(maxlen=self._window)
         self._seen_progress: set[str] = set()
@@ -237,6 +243,11 @@ class StuckDetector:
                 for effect in getattr(receipt, "effects", ()) or ()
             ):
                 self._tools.clear()
+                # Only new verified bytes refresh the test-failure budget.
+                # Repeating the same digest cannot keep a repair loop alive.
+                for prior in self._test_failures:
+                    self._failures.pop(prior, None)
+                self._test_failures.clear()
             self._seen_progress.add(key)
             self._no_progress = 0
             self._last_progress = key
@@ -249,6 +260,8 @@ class StuckDetector:
 
         if failure:
             self._failures[failure] += 1
+            if any(isinstance(e, TestRun) for e in getattr(receipt, "effects", ())):
+                self._test_failures.add(failure)
 
         # 1) same wall, not just "something failed"
         if failure and self._failures[failure] > self._max_same_failure:
@@ -312,6 +325,7 @@ class StuckDetector:
         self._identical.clear()
         self._observations.clear()
         self._failures.clear()
+        self._test_failures.clear()
         self._tools.clear()
         self._progress.clear()
         self._seen_progress.clear()
