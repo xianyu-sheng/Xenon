@@ -146,14 +146,23 @@ def test_a_neighbouring_path_is_not_a_verb() -> None:
 def test_a_source_file_told_to_pass_is_the_file_to_change() -> None:
     """"让 calc.py 通过测试" asks to change calc.py; no receipt names it.
 
-    ``test_passed(calc.py)`` is unsatisfiable, so the only verifiable binding
-    is ``file_changed(calc.py)`` — and Chinese has no word boundary after
-    "通过", which used to hide the outcome phrase entirely.
+    A source edit and an explicit suite request are separate obligations.
+    Neither one alone proves the requested outcome.
     """
 
     kinds = [(o.kind, o.target) for o in derive_obligations("让 calc.py 通过全部测试")]
 
-    assert kinds == [(PropositionKind.FILE_CHANGED, "calc.py")]
+    assert kinds == [(PropositionKind.FILE_CHANGED, "calc.py"), (PropositionKind.TEST_PASSED, "")]
+    for prompt in ("运行全部测试", "run all tests", "让 calc.py 通过全部测试"):
+        assert derive_obligations(prompt)[-1].expect == {"whole_suite": True}
+    for prompt in ("不要运行全部测试", "do not run all tests", "run all tests in tests/fast"):
+        assert not any(o.expect.get("whole_suite") for o in derive_obligations(prompt))
+    for prompt in ("如何运行全部测试", "explain how to run all tests",
+                   "do not run pytest", "不要运行 pytest test_a.py"):
+        assert not derive_obligations(prompt)
+    assert derive_obligations("别改测试，运行 pytest test_a.py")[0].target == "test_a.py"
+    task = "不要修改 test_a.py，运行 pytest test_b.py::TestFee::test_add[small]"
+    assert [o.target for o in derive_obligations(task)] == ["test_b.py::TestFee::test_add[small]"]
 
 
 def test_a_source_file_read_before_running_tests_gets_no_obligation() -> None:

@@ -396,13 +396,12 @@ def test_without_a_probe_there_is_no_workspace_evidence():
     assert runtime._has_workspace_evidence() is False
 
 
-# ── 整套测试通过 = 覆盖具体目标（真实运行发现）──────────────────────
+# ── 整套测试与指定文件的证据范围──────────────────────
 #
-# 现场：模型跑 `python -m pytest -q`（整仓），回执的 TestRun.target 却是
-# 命令串本身，于是「tests/test_calc.py 通过」这条义务永远绑不上。
+# 聚合计数无法证明某个指定文件确实被收集。
 
 
-def test_a_whole_suite_run_covers_a_specific_target():
+def test_a_whole_suite_summary_cannot_identify_a_specific_target():
     from xenon.kernel.contracts import TestRun
     from xenon.kernel.controller import _test_matches
 
@@ -415,7 +414,8 @@ def test_a_whole_suite_run_covers_a_specific_target():
         command="python -m pytest -q",
     )
 
-    assert _test_matches(whole, "tests/test_calc.py") is True
+    assert _test_matches(whole, "tests/test_calc.py") is False
+    assert _test_matches(whole, "") is True
 
 
 def test_a_specific_run_still_does_not_cover_a_different_target():

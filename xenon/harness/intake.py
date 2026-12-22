@@ -56,6 +56,14 @@ _FILE = re.compile(
 #: Test entry points.  A concrete file wins; otherwise the runner alone.
 _TEST_RUNNER = re.compile(r"\b(pytest|npm\s+test|yarn\s+test|go\s+test|ctest|tox)\b")
 
+# Only explicit requests for the entire suite, without a trailing scope.
+_WHOLE_SUITE = re.compile(
+    r"(?:运行|执行|跑完?|通过)(?:全部|所有|全量)测试(?:用例)?"
+    r"|\b(?:run|execute|pass)\s+(?:all\s+tests|the\s+(?:full|entire)\s+test\s+suite)\b",
+    re.IGNORECASE,
+)
+
+
 _NON_SOURCE = re.compile(r"^(?:README|LICENSE|CHANGELOG|TASK)\.", re.IGNORECASE)
 
 #: Words that ask for a change.  English verbs are matched on word boundaries
@@ -256,6 +264,23 @@ def _nearest_verb(segment: str, *, side: str) -> tuple[int, str] | None:
     return best
 
 
+def _test_request_context(text: str, start: int) -> bool:
+    """Keep a prohibition or a how-to question out of execution obligations."""
+    before = re.split(r"[,，。;；.!?！？\n]", text[:start])[-1]
+    return not (
+        _NEGATION_ZH.search(before) or _NEGATION_EN.search(before)
+        or re.search(r"怎么|如何|怎样|\b(?:how|explain|skip|without)\b", before, re.I)
+    )
+
+
+def _requests_suite(text: str) -> bool:
+    for match in _WHOLE_SUITE.finditer(text):
+        tail = text[match.end():].lstrip(" \t")
+        if (not tail or tail[0] in "。；，,;.!\n") and _test_request_context(text, match.start()):
+            return True
+    return False
+
+
 def _classify(text: str, start: int, end: int) -> str:
     """What does the task ask of the file at ``text[start:end]``?
 
@@ -285,6 +310,8 @@ def _classify(text: str, start: int, end: int) -> str:
             nearest = found
 
     kind = nearest[1] if nearest is not None else "read"
+    if kind == "verify" and not _test_request_context(text, start):
+        return "read"
     # A negated write is an instruction to leave the file alone: the turn
     # policy registers it as write-protected, and demanding ``file_changed``
     # would make compliance impossible.
@@ -306,7 +333,7 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
     seen: set[tuple[str, str]] = set()
     obligations: list[Obligation] = []
 
-    def add(kind: PropositionKind, target: str) -> None:
+    def add(kind: PropositionKind, target: str, *, whole_suite: bool = False) -> None:
         key = (kind.value, target)
         if key in seen or len(obligations) >= _MAX_OBLIGATIONS:
             return
@@ -316,12 +343,14 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
                 id=f"v2-{kind.value}-{len(obligations) + 1}",
                 kind=kind,
                 target=target,
+                expect={"whole_suite": True} if whole_suite else {},
                 since_seq=since_seq,
             )
         )
 
     raw_files: list[str] = []
     roles: dict[str, set[str]] = {}
+    test_targets: dict[str, list[str]] = {}
     #: Files the text says must "pass" / "通过" — the file itself is the thing
     #: that has to change, even when it is not a test.
     outcome_verified: set[str] = set()
@@ -332,6 +361,9 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
         raw_files.append(path)
         role = _classify(objective, match.start(1), match.end(1))
         roles.setdefault(path, set()).add(role)
+        if role == "verify" and _looks_like_test(path):
+            node = re.match(r"(?:::[\w-]+)+(?:\[[^\]\n]+\])?", objective[match.end(1):])
+            test_targets.setdefault(path, []).append(path + (node.group() if node else ""))
         if role == "verify" and _VERIFY_OUTCOME_RE.match(
             _clause_after(objective, match.end(1)).lstrip()
         ):
@@ -358,10 +390,10 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
         wanted = roles.get(path) or {"write"}
         if "write" in wanted:
             add(PropositionKind.FILE_CHANGED, path)
-        elif "verify" in wanted:
-            if _looks_like_test(path):
-                # Only a test entry point can carry a "tests pass" receipt.
-                add(PropositionKind.TEST_PASSED, path)
+        if "verify" in wanted:
+            if path in test_targets:
+                for target in test_targets[path]:
+                    add(PropositionKind.TEST_PASSED, target)
             elif path in outcome_verified:
                 # "让 calc.py 通过测试": the source file is what must change.
                 # No test receipt will ever be named ``calc.py``; demanding
@@ -370,11 +402,16 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
             # A source file merely named beside a verify verb ("读 calc.py 并
             # 跑测试") gets no obligation: the runner check below covers it.
 
-    runner = _TEST_RUNNER.search(objective)
-    if runner:
-        # Prefer a test file the task named; otherwise the runner itself.
+    runner = next(
+        (m for m in _TEST_RUNNER.finditer(objective) if _test_request_context(objective, m.start())),
+        None,
+    )
+    if _requests_suite(objective):
+        add(PropositionKind.TEST_PASSED, "", whole_suite=True)
+    elif runner and not test_targets:
+        # Only a test being edited can supply an implicit runner target.
         test_file = next(
-            (path for path in files if _looks_like_test(path)), ""
+            (path for path in files if _looks_like_test(path) and "write" in roles[path]), ""
         )
         add(PropositionKind.TEST_PASSED, test_file or runner.group(1))
 

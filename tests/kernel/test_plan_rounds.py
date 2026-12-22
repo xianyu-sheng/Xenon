@@ -397,8 +397,9 @@ def test_a_replan_with_new_ids_retires_stale_plan_debt(tmp_path: Path) -> None:
     assert closed and closed[0].get("reason") == "verified by a later fact"
 
 
+@pytest.mark.parametrize("reuse_id", [False, True])
 def test_a_replan_that_drops_an_unmet_obligation_still_discloses_it(
-    tmp_path: Path,
+    tmp_path: Path, reuse_id: bool,
 ) -> None:
     """#462: a re-plan must not erase an obligation it stops promising.
 
@@ -421,10 +422,10 @@ def test_a_replan_that_drops_an_unmet_obligation_still_discloses_it(
                 {"id": "e2", "kind": "file_changed", "target": "b.py"},
             ]
         else:
-            # The narrowed plan: only a.py, a fresh id, e2 dropped entirely.
+            # Reusing e2 for a different target must not retire the original debt.
             expects = [
                 {
-                    "id": f"e-new-{rounds['planner']}",
+                    "id": "e2" if reuse_id else f"e-new-{rounds['planner']}",
                     "kind": "file_changed",
                     "target": "a.py",
                 }
@@ -467,7 +468,7 @@ def test_a_replan_that_drops_an_unmet_obligation_still_discloses_it(
     )
     spec = TaskSpec(
         task_id="dropped-obligation",
-        objective="change a.py and b.py",
+        objective="repair both modules" if reuse_id else "change a.py and b.py",
         workspace=str(tmp_path),
         budget=Budget(max_plan_rounds=3, max_audit_rounds=1),
     )
@@ -479,7 +480,7 @@ def test_a_replan_that_drops_an_unmet_obligation_still_discloses_it(
     assert result.evidence_status.value == "partial", (
         "a dropped-but-unmet obligation must not deliver `verified`"
     )
-    assert any(item.obligation.id == "e2" for item in result.debt), (
+    assert any(item.obligation.id == "e2" and item.obligation.target == "b.py" for item in result.debt), (
         "e2 must survive the re-plan as disclosed debt"
     )
 

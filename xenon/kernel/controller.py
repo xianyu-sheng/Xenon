@@ -134,7 +134,7 @@ def _test_target_match(actual: str, target: str) -> bool:
     )
 
 
-def _limited_test_run(run: TestRun, target: str) -> bool:
+def _limited_test_run(run: TestRun, target: str, *, whole_suite: bool = False) -> bool:
     """A subset can contradict a broader pass but cannot establish one."""
     try:
         tokens = shlex.split(run.command)
@@ -143,6 +143,17 @@ def _limited_test_run(run: TestRun, target: str) -> bool:
     # Skip the interpreter's module selector, not pytest's marker filter.
     if len(tokens) >= 3 and tokens[1] == "-m" and tokens[2] in ("pytest", "unittest"):
         tokens = tokens[3:]
+    elif tokens and tokens[0].replace("\\", "/").rsplit("/", 1)[-1] in ("pytest", "py.test", "pytest.exe"):
+        tokens = tokens[1:]
+    if whole_suite:
+        # Empty target alone is insufficient: a command may name a directory
+        # or a selector not recovered by the gateway.
+        return bool(run.target) or not run.command or any(
+            t not in {"-q", "-qq", "-v", "-vv", "--quiet", "--verbose", "-s",
+                      "--disable-warnings", "--no-header", "--no-summary", "-x"}
+            and not t.startswith(("--tb=", "--color=", "--maxfail="))
+            for t in tokens
+        )
     if any(
         token.startswith(("-k", "-m")) or token.partition("=")[0] in {
             "--lf", "--last-failed", "--deselect", "--ignore", "--ignore-glob",
@@ -151,17 +162,19 @@ def _limited_test_run(run: TestRun, target: str) -> bool:
         for token in tokens
     ):
         return True
-    return bool(target and (run.target.startswith(target + "::") or any(
-        token.startswith(target + "::") for token in tokens
-    )))
+    # Aggregate counts do not identify a named node within a file either.
+    scopes = tokens if run.target == run.command else [run.target]
+    return bool(target and any(
+        scope != target and _test_target_match(scope, target) for scope in scopes
+    ))
 
 
 def _test_matches(effect: TestRun, target: str) -> bool:
     if not target:
         return True
     if not effect.target:
-        # The recorded run was the whole suite: it covers any specific target.
-        return True
+        # Aggregate counts do not identify which files were collected.
+        return target == effect.framework
     if _test_target_match(effect.target, target):
         return True
     # Older receipts sometimes recorded the command itself as the target.
@@ -292,6 +305,7 @@ class ClaimResolver:
 
         if kind is PropositionKind.TEST_PASSED:
             minimum = max(1, int(claim.expect.get("min_passed") or 1))
+            whole_suite = bool(claim.expect.get("whole_suite"))
             # Select attempts before checking success. Filtering first resurrects
             # an older pass after a failed, timed out or empty rerun.
             latest: dict[str, Fact] = {}
@@ -309,7 +323,7 @@ class ClaimResolver:
                     continue
                 if not isinstance(run, TestRun) or not _test_matches(run, claim.target):
                     continue
-                if _limited_test_run(run, claim.target):
+                if _limited_test_run(run, claim.target, whole_suite=whole_suite):
                     if (
                         fact.receipt_status is not ReceiptStatus.OK or run.failed
                         or run.errors or run.exit_code or not run.tests_run

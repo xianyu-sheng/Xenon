@@ -1247,6 +1247,33 @@ class LoopRuntime:
         )
         del self._loop_notes[:-5]
 
+    def _disambiguate_expectations(
+        self, steps: tuple[StepContract, ...]
+    ) -> tuple[StepContract, ...]:
+        """A planner may reuse a local ID for a different task in a later round."""
+        reserved = {d.obligation.id: d.obligation for d in self._debt}
+        if self._spec:
+            reserved.update((o.id, o) for o in self._spec.obligations)
+        if not reserved:
+            return steps
+        used = set(reserved) | {o.id for step in steps for o in step.expects}
+
+        def distinct(item: Obligation) -> Obligation:
+            prior = reserved.get(item.id)
+            if prior is None or replace(prior, since_seq=item.since_seq) == item:
+                return item
+            suffix = 2
+            while f"{item.id}#{suffix}" in used:
+                suffix += 1
+            name = f"{item.id}#{suffix}"
+            used.add(name)
+            return replace(item, id=name)
+
+        return tuple(
+            replace(step, expects=tuple(distinct(item) for item in step.expects))
+            for step in steps
+        )
+
     def _apply_plan(
         self, plan: Any, *, updated: bool, start_active: bool = True
     ) -> None:
@@ -1278,8 +1305,9 @@ class LoopRuntime:
         # A concrete test step still owes a passing receipt when the planner
         # omitted expects. A search/read cannot discharge it.
         raw_steps = tuple(_require_planned_tests(step) for step in raw_steps)
-        plan = replace(plan, steps=raw_steps)
         self._validate_steps(raw_steps)
+        raw_steps = self._disambiguate_expectations(raw_steps)
+        plan = replace(plan, steps=raw_steps)
         self._plan_since_seq = self._ledger.watermark()
         steps = tuple(self._baseline_step(step) for step in raw_steps)
         payload = {"plan": payloads.plan(plan, steps=steps)}

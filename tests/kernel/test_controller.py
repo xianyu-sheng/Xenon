@@ -194,6 +194,31 @@ def test_bash_pytest_command_can_bind_a_test_target() -> None:
         ).status.value == "unresolved"
 
 
+def test_full_suite_requires_an_unfiltered_run_and_is_invalidated_by_a_failure():
+    ledger = _ledger()
+    resolver = ClaimResolver()
+    claim = _claim(PropositionKind.TEST_PASSED, whole_suite=True)
+    for target, command in (
+        ("test_a.py", "pytest test_a.py"), ("", "pytest tests/fast"),
+        ("", "pytest -k fast"), ("", "pytest --lf"), ("", "pytest --deselect=x"),
+    ):
+        _append(ledger, (TestRun(target=target, command=command, tests_run=1, passed=1),))
+        assert resolver.resolve(claim, ledger).status.value == "unresolved"
+    full = TestRun(target="", command="python -m pytest -q", tests_run=2, passed=2)
+    _append(ledger, (full,))
+    assert resolver.resolve(claim, ledger).status.value == "bound"
+    missing = _claim(PropositionKind.TEST_PASSED, "absent.py")
+    assert resolver.resolve(missing, ledger).status.value == "unresolved"
+    _append(ledger, (TestRun(target="test_a.py", tests_run=1, passed=1),))
+    node = _claim(PropositionKind.TEST_PASSED, "test_a.py::test_absent")
+    assert resolver.resolve(node, ledger).status.value == "unresolved"
+    _append(ledger, (TestRun(target="test_a.py", failed=1, exit_code=1),))
+    _append(ledger, (TestRun(target="test_a.py", tests_run=1, passed=1),))
+    assert resolver.resolve(claim, ledger).status.value == "unresolved"
+    _append(ledger, (full,))
+    assert resolver.resolve(claim, ledger).status.value == "bound"
+
+
 def test_zero_tests_is_not_a_passing_test() -> None:
     ledger = _ledger()
     _append(
