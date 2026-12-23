@@ -9,7 +9,9 @@ therefore auto-save/resume) as plain JSON.
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
+import shlex
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -178,10 +180,15 @@ def _text(value: Any) -> str:
 def _tool_command(tool: str, params: dict[str, Any]) -> str:
     if tool == "run_tests":
         framework = _text(params.get("test_framework") or "auto")
+        parts = ["run_tests", framework]
         paths = params.get("test_paths")
-        if isinstance(paths, (list, tuple)):
-            paths = " ".join(str(item) for item in paths)
-        return ("run_tests " + framework + " " + _text(paths)).strip()
+        if paths:
+            parts.extend(map(str, paths) if isinstance(paths, (list, tuple)) else [str(paths)])
+        # Keep selectors distinct without copying raw custom arguments into prompts.
+        options = (params.get("test_args"), params.get("test_command"))
+        if any(options):
+            parts.append("#" + hashlib.sha256(repr(options).encode()).hexdigest()[:16])
+        return shlex.join(parts)
     for key in ("action", "command", "code", "script", "cmd"):
         value = params.get(key)
         if isinstance(value, str) and value.strip():
@@ -392,7 +399,7 @@ class TaskState:
             "artifacts_revision": self.artifacts_revision,
             "verified_revision": self.verified_revision,
             "tests": self.tests[-20:],
-            "failed_tests": self.failed_tests[-10:],
+            "failed_tests": list(self.failed_tests),
             "test_artifacts": self.test_artifacts[-20:],
             "invalid_test_artifacts": self.invalid_test_artifacts[-20:],
             "verification_failures": self.verification_failures[-3:],
@@ -495,7 +502,7 @@ class TaskState:
                 satisfied = True
                 reason = "later real commit exists"
             elif kind == "command_passed" and (
-                self.tests and self.verified_revision >= self.artifacts_revision
+                self.tests and not self.failed_tests and self.verified_revision >= self.artifacts_revision
             ):
                 satisfied = True
                 reason = "later verification passed on the current revision"
@@ -700,7 +707,7 @@ class TaskState:
         if self.requires_new_test() and not self.test_artifacts:
             missing.append("test")
         if "verify" in self.required and (
-            not self.tests or self.verified_revision < self.artifacts_revision
+            not self.tests or self.failed_tests or self.verified_revision < self.artifacts_revision
         ):
             # Tests must be newer than the last write.  A passing test before
             # a post-test edit is stale evidence, not verification.
@@ -913,7 +920,10 @@ class TaskState:
             # task as tested.
             return
         if is_test_run:
-            label = command.strip().replace(chr(10), " ")[:240]
+            label = command.strip().replace(chr(10), " ")
+            if len(label) > 240 or "\n" in command:
+                # Truncating the selector must not merge different retries.
+                label = label[:220] + " #" + hashlib.sha256(command.encode()).hexdigest()[:16]
             exit_code = _metadata_exit_code(metadata)
             counts = runner_metadata(result_text)
             counts.update(metadata)
@@ -940,12 +950,13 @@ class TaskState:
                 if label and label not in self.tests:
                     self.tests.append(label)
                 self.verified_revision = self.artifacts_revision
-                # A later successful verification supersedes earlier failed
-                # attempts.  Keeping a failure from another equivalent command
-                # made the criterion audit reject a task whose current tests
-                # actually passed (observed in the real ReAct smoke).
-                self.failed_tests = []
-                self.verification_failures = []
+                self.failed_tests = [
+                    item for item in self.failed_tests
+                    if item not in (label, label + " (no test execution evidence)")
+                ]
+                self.verification_failures = [
+                    item for item in self.verification_failures if item.get("command") != label
+                ]
             else:
                 self.tests = []
                 self.verified_revision = 0
@@ -956,7 +967,6 @@ class TaskState:
                     )
                 if failure_label and failure_label not in self.failed_tests:
                     self.failed_tests.append(failure_label)
-                    self.failed_tests = self.failed_tests[-10:]
                 self.verification_failures.append(
                     {
                         "command": label,

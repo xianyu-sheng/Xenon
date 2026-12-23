@@ -308,7 +308,10 @@ class ClaimResolver:
             whole_suite = bool(claim.expect.get("whole_suite"))
             # Select attempts before checking success. Filtering first resurrects
             # an older pass after a failed, timed out or empty rerun.
-            latest: dict[str, Fact] = {}
+            latest: dict[tuple[str, str], Fact] = {}
+            # A workspace change expires passes, but cannot prove a failed
+            # target was repaired. Only a matching retry can do that.
+            pending: set[tuple[str, str]] = set()
             missing = "no passing test fact for target"
             for fact in facts:
                 run = fact.effect
@@ -323,35 +326,45 @@ class ClaimResolver:
                     continue
                 if not isinstance(run, TestRun) or not _test_matches(run, claim.target):
                     continue
-                if run.skipped or run.deselected or run.xfailed or run.xpassed:
-                    latest.clear()
-                    missing = "test selection incomplete: skipped, deselected or expected outcomes"
-                    continue
-                if _limited_test_run(run, claim.target, whole_suite=whole_suite):
-                    if (
-                        fact.receipt_status is not ReceiptStatus.OK or run.failed
-                        or run.errors or run.exit_code or not run.tests_run
-                    ):
+                incomplete = run.skipped or run.deselected or run.xfailed or run.xpassed
+                limited = _limited_test_run(run, claim.target, whole_suite=whole_suite)
+                passed = (
+                    fact.receipt_status is ReceiptStatus.OK and run.tests_run > 0
+                    and run.passed > 0 and not (run.failed or run.errors or run.exit_code)
+                    and not incomplete
+                )
+                scope = (run.framework, run.target)
+                if not claim.target and not whole_suite:
+                    # A directory selector may have no structured file target.
+                    if not run.target and _limited_test_run(run, "", whole_suite=True):
+                        scope = (run.framework, run.command)
+                    if not passed:
+                        pending.add(scope)
+                    elif not limited:
+                        pending.discard(scope)
+                if incomplete or limited:
+                    if not passed:
                         latest.clear()
                     if not latest:
-                        missing = "limited test selection does not establish the full target"
+                        missing = (
+                            "test selection incomplete: skipped, deselected or expected outcomes"
+                            if incomplete else "limited test selection does not establish the full target"
+                        )
                     continue
                 missing = "no passing test fact for target"
                 if claim.target:
                     latest.clear()
-                latest[run.target] = fact
+                if passed:
+                    latest[scope] = fact
+                else:
+                    latest.pop(scope, None)
+            if pending:
+                return self._latest(claim, [], "unresolved test attempt; rerun the affected target")
             matches = [
                 fact for fact in latest.values()
-                if fact.receipt_status is ReceiptStatus.OK
-                and (not claim.expect.get("explicit_target") or fact.effect.target)
-                and fact.effect.tests_run > 0
+                if (not claim.expect.get("explicit_target") or fact.effect.target)
                 and fact.effect.passed >= minimum
-                and fact.effect.failed == 0
-                and fact.effect.errors == 0
-                and fact.effect.exit_code == 0
             ]
-            if claim.target and len(matches) != len(latest):
-                matches = []
             return self._latest(claim, matches, missing)
 
         if kind is PropositionKind.COMMIT_CREATED:

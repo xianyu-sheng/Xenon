@@ -180,6 +180,18 @@ def test_task_state_records_run_tests_as_verification() -> None:
     assert state.failed_tests == []
     assert "run_tests" in state.tests[0]
 
+    params = {"test_framework": "pytest", "test_paths": ["tests/test_x.py"]}
+    state.record_tool("run_tests", params, success=False, result="1 failed")
+    state.record_tool(
+        "run_tests", {**params, "test_args": ["-k", "fast"]},
+        success=True, result="1 passed", metadata={"returncode": 0},
+    )
+    assert "verify" in state.missing_delivery()
+    state.record_tool(
+        "run_tests", params, success=True, result="2 passed", metadata={"returncode": 0},
+    )
+    assert not state.failed_tests and "verify" not in state.missing_delivery()
+
 
 def test_run_tests_feeds_real_test_artifact_and_commit_into_task_state(
     tmp_path: Path,

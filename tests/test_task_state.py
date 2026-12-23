@@ -750,7 +750,7 @@ def test_skipped_inspection_step_does_not_mask_verified_delivery() -> None:
     assert state.maybe_complete() is True
 
 
-def test_later_success_clears_stale_failed_test_labels() -> None:
+def test_only_a_matching_retry_clears_failed_test_labels() -> None:
     state = TaskState(objective="x", execution_level=3, required=["verify"])
     state.record_tool(
         "command",
@@ -768,6 +768,15 @@ def test_later_success_clears_stale_failed_test_labels() -> None:
         result="1 passed",
         metadata={"exit_code": 0},
     )
+    state = TaskState.from_dict(state.to_dict())
+    assert state.failed_tests == ["pytest old.py -q"]
+    assert state.verification_failures[0]["command"] == "pytest old.py -q"
+    assert "verify" in state.missing_delivery()
+    state.record_tool(
+        "command", {"command": "pytest old.py -q"}, success=True,
+        result="1 passed", metadata={"exit_code": 0},
+    )
+    assert "verify" not in state.missing_delivery()
     assert state.failed_tests == []
     assert state.verification_failures == []
 

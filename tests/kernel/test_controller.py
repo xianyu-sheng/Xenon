@@ -284,6 +284,31 @@ def test_exact_test_file_beats_a_node_specific_fact() -> None:
     assert len(resolution.fact_ids) == 1
 
 
+def test_unscoped_pass_cannot_hide_another_failed_target():
+    resolver = ClaimResolver()
+    generic = _claim(PropositionKind.TEST_PASSED)
+    other = TestRun(target="b.py", tests_run=1, passed=1)
+    for failed in (
+        TestRun(target="a.py", tests_run=1, failed=1, exit_code=1),
+        TestRun(target="a.py", skipped=1),
+        TestRun(target="a.py", command="pytest a.py -k bad", failed=1),
+        TestRun(target="a.py"),
+    ):
+        for attempts in ((failed, other), (other, failed)):
+            ledger = _ledger()
+            for attempt in attempts:
+                _append(ledger, (attempt,))
+            assert resolver.resolve(generic, ledger).status.value == "unresolved"
+            named = _claim(PropositionKind.TEST_PASSED, "b.py")
+            assert resolver.resolve(named, ledger).status.value == "bound"
+            _append(ledger, (FsWrite(paths=("source.py",)),))
+            _append(ledger, (other,))
+            assert resolver.resolve(generic, ledger).status.value == "unresolved"
+            _append(ledger, (FsWrite(paths=("source.py",)),))
+            _append(ledger, (TestRun(target="a.py", tests_run=1, passed=1),))
+            assert resolver.resolve(generic, ledger).status.value == "bound"
+
+
 def test_ambiguous_without_target_is_explicit() -> None:
     ledger = _ledger()
     _append(ledger, (FsWrite(paths=("a.py",)),))
