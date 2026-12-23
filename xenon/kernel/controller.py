@@ -323,6 +323,10 @@ class ClaimResolver:
                     continue
                 if not isinstance(run, TestRun) or not _test_matches(run, claim.target):
                     continue
+                if run.skipped or run.deselected or run.xfailed or run.xpassed:
+                    latest.clear()
+                    missing = "test selection incomplete: skipped, deselected or expected outcomes"
+                    continue
                 if _limited_test_run(run, claim.target, whole_suite=whole_suite):
                     if (
                         fact.receipt_status is not ReceiptStatus.OK or run.failed

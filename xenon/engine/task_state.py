@@ -22,6 +22,7 @@ from xenon.nodes.evidence_contracts import (
     is_test_path,
     path_key,
     paths_match,
+    runner_metadata,
     tests_run_from_metadata,
 )
 
@@ -914,7 +915,14 @@ class TaskState:
         if is_test_run:
             label = command.strip().replace(chr(10), " ")[:240]
             exit_code = _metadata_exit_code(metadata)
-            tests_run = tests_run_from_metadata(metadata, result_text)
+            counts = runner_metadata(result_text)
+            counts.update(metadata)
+            tests_run = (tests_run_from_metadata(metadata, result_text)
+                         if "tests_run" in metadata or "test_count" in metadata
+                         else counts["tests_run"])
+            incomplete = any(counts.get(f"tests_{key}") for key in (
+                "skipped", "deselected", "xfailed", "xpassed", "failed", "errors"
+            ))
             if exit_code is not None:
                 passed = (
                     success
@@ -928,7 +936,7 @@ class TaskState:
                     and _verification_passed(result_text)
                     and tests_run > 0
                 )
-            if passed:
+            if passed and not incomplete:
                 if label and label not in self.tests:
                     self.tests.append(label)
                 self.verified_revision = self.artifacts_revision

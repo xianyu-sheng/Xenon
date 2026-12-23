@@ -101,6 +101,9 @@ class TestRun:
     skipped: int = 0
     exit_code: int = 0
     command: str = ""
+    deselected: int = 0
+    xfailed: int = 0
+    xpassed: int = 0
 
     @property
     def kind(self) -> EffectKind:

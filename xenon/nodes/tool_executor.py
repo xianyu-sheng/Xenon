@@ -29,7 +29,7 @@ from xenon.engine.circuit_breaker import BreakerRegistry
 from xenon.engine.context import AgentContext
 from xenon.engine.evidence_gate import GateVerdict
 from xenon.engine.tool_tracker import ToolExecutionTracker
-from xenon.nodes.evidence_contracts import parse_test_counts
+from xenon.nodes.evidence_contracts import runner_metadata
 from xenon.nodes.param_validation import (  # noqa: E402,F401 - 兼容导出
     _chinese_ratio,
     validate_tool_params,
@@ -786,6 +786,10 @@ class ToolExecutor:
                     "tests_passed",
                     "tests_failed",
                     "tests_errors",
+                    "tests_skipped",
+                    "tests_deselected",
+                    "tests_xfailed",
+                    "tests_xpassed",
                 ):
                     if key in raw:
                         tracker_metadata[key] = raw[key]
@@ -794,14 +798,11 @@ class ToolExecutor:
                     if isinstance(value, str) and value.strip():
                         tracker_metadata[f"{key}_tail"] = value[-1200:]
                 if "tests_run" not in tracker_metadata:
-                    counts = parse_test_counts(
+                    counts = runner_metadata(
                         (raw.get("stdout") or "") + (raw.get("stderr") or "")
                     )
-                    if counts["tests_run"] > 0:
-                        tracker_metadata["tests_run"] = counts["tests_run"]
-                        tracker_metadata["tests_passed"] = counts["passed"]
-                        tracker_metadata["tests_failed"] = counts["failed"]
-                        tracker_metadata["tests_errors"] = counts["errors"]
+                    if any(counts.values()):
+                        tracker_metadata.update(counts)
             if tool_name in {"write_file", "append_file"}:
                 content = params.get("content")
                 if isinstance(content, str):

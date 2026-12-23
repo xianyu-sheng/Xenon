@@ -276,6 +276,11 @@ def test_structured_exit_code_with_test_count_verifies_without_passed_text() -> 
     )
     assert state.tests
     assert state.missing_delivery() == []
+    state.record_tool(
+        "command", {"command": "python -m pytest tests -q"}, success=True,
+        result="", metadata={"exit_code": 0, "tests_run": 1, "tests_deselected": 1},
+    )
+    assert not state.tests and "verify" in state.missing_delivery()
 
 
 def test_exit_zero_without_test_execution_is_not_verification() -> None:

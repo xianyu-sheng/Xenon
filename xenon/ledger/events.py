@@ -250,6 +250,9 @@ def effect_to_payload(effect: Effect) -> dict[str, Any]:
             "failed": effect.failed,
             "errors": effect.errors,
             "skipped": effect.skipped,
+            **({"deselected": effect.deselected} if effect.deselected else {}),
+            **({"xfailed": effect.xfailed} if effect.xfailed else {}),
+            **({"xpassed": effect.xpassed} if effect.xpassed else {}),
             "exit_code": effect.exit_code,
             "command": effect.command,
         }
@@ -341,6 +344,9 @@ def effect_from_payload(data: Mapping[str, Any]) -> Effect:
             failed=int(data.get("failed") or 0),
             errors=int(data.get("errors") or 0),
             skipped=int(data.get("skipped") or 0),
+            deselected=int(data.get("deselected") or 0),
+            xfailed=int(data.get("xfailed") or 0),
+            xpassed=int(data.get("xpassed") or 0),
             exit_code=int(data.get("exit_code") or 0),
             command=str(data.get("command") or ""),
         )

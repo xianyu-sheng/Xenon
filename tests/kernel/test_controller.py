@@ -207,6 +207,12 @@ def test_full_suite_requires_an_unfiltered_run_and_is_invalidated_by_a_failure()
     full = TestRun(target="", command="python -m pytest -q", tests_run=2, passed=2)
     _append(ledger, (full,))
     assert resolver.resolve(claim, ledger).status.value == "bound"
+    for outcome in ("skipped", "deselected", "xfailed", "xpassed"):
+        incomplete = TestRun(target="", command="pytest", tests_run=1, passed=1, **{outcome: 1})
+        _append(ledger, (incomplete,))
+        assert resolver.resolve(claim, ledger).status.value == "unresolved"
+        _append(ledger, (full,))
+        assert resolver.resolve(claim, ledger).status.value == "bound"
     missing = _claim(PropositionKind.TEST_PASSED, "absent.py")
     assert resolver.resolve(missing, ledger).status.value == "unresolved"
     _append(ledger, (TestRun(target="test_a.py", tests_run=1, passed=1),))

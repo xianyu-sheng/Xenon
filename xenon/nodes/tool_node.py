@@ -1412,9 +1412,9 @@ class ToolNode(
         if output:
             self._write_output(context, output)
         logger.info("[%s] pytest 完成，返回码: %s", self.id, returncode)
-        from xenon.nodes.evidence_contracts import parse_test_counts
+        from xenon.nodes.evidence_contracts import runner_metadata
 
-        counts = parse_test_counts(output)
+        counts = runner_metadata(output)
         return {
             "action_type": "command",
             "command": command,
@@ -1422,10 +1422,7 @@ class ToolNode(
             "stdout": "".join(stdout_parts),
             "stderr": "".join(stderr_parts),
             "success": returncode == 0,
-            "tests_run": counts["tests_run"],
-            "tests_passed": counts["passed"],
-            "tests_failed": counts["failed"],
-            "tests_errors": counts["errors"],
+            **counts,
         }
 
     # Web/document retrieval is implemented by WebToolsMixin.

@@ -90,11 +90,10 @@ _NO_TEST_FLAGS = re.compile(
     re.IGNORECASE,
 )
 
-_TEST_COUNT_PATTERNS = (
-    re.compile(r"(?P<count>\d+)\s+passed\b", re.IGNORECASE),
-    re.compile(r"(?P<count>\d+)\s+failed\b", re.IGNORECASE),
-    re.compile(r"(?P<count>\d+)\s+error(?:s)?\b", re.IGNORECASE),
+_OUTCOME = re.compile(
+    r"\b(\d{1,12})\s+(passed|failed|errors?|skipped|deselected|xfailed|xpassed)\b", re.I
 )
+_PYTEST_END = re.compile(r"\bin [\d.]+s(?: \([\d:]+\))?\s*=*\s*$")
 
 
 def command_is_test_like(command: Any) -> bool:
@@ -114,33 +113,46 @@ def parse_test_counts(text: Any) -> dict[str, int]:
     Returns ``tests_run`` as passed + failed + errors.  ``collected`` alone is
     deliberately not enough: collection proves discovery, not execution.
     """
-    value = str(text or "")
-    counts = {"passed": 0, "failed": 0, "errors": 0, "tests_run": 0}
-    for pattern in _TEST_COUNT_PATTERNS:
-        for match in pattern.finditer(value):
-            key = (
-                "passed"
-                if "passed" in match.group(0).lower()
-                else "failed"
-                if "failed" in match.group(0).lower()
-                else "errors"
-            )
-            try:
-                counts[key] = max(counts[key], int(match.group("count")))
-            except (TypeError, ValueError):
-                continue
-    # unittest prints ``Ran 3 tests`` rather than an N-passed summary.
-    ran = re.search(r"\bRan\s+(\d+)\s+tests?\b", value, re.IGNORECASE)
-    if ran:
-        try:
-            counts["tests_run"] = max(counts["tests_run"], int(ran.group(1)))
-        except (TypeError, ValueError):
-            pass
-    counts["tests_run"] = max(
-        counts["tests_run"],
-        counts["passed"] + counts["failed"] + counts["errors"],
+    value = re.sub(r"\x1b\[[\d;]*m", "", str(text or ""))
+    counts = dict.fromkeys(
+        ("passed", "failed", "errors", "skipped", "deselected", "xfailed", "xpassed"), 0
     )
+    # A test may print counts of its own. Prefer the final runner summary.
+    for line in reversed(value.splitlines()):
+        if _PYTEST_END.search(line) and (_OUTCOME.search(line) or "no tests ran" in line):
+            value = line
+            break
+    ran = re.search(r"(?m)^Ran (\d{1,12}) tests? in [\d.]+s\s*$", value)
+    if ran:
+        total = int(ran[1])
+        result = value[ran.end():].strip()
+        for name, number in re.findall(
+            r"(skipped|expected failures|unexpected successes|failures|errors)=(\d{1,12})", result
+        ):
+            key = {"expected failures": "xfailed", "unexpected successes": "xpassed",
+                   "failures": "failed"}.get(name, name)
+            counts[key] = int(number)
+        if re.fullmatch(r"OK(?: \([^\n]*\))?", result):
+            counts["passed"] = max(0, total - sum(counts.values()))
+        return {**counts, "tests_run": total}
+    # Without a timed summary accept only a standalone count line. A runner
+    # with suppressed reporting may leave only progress or arbitrary output.
+    if not _PYTEST_END.search(value) and not re.fullmatch(
+        r"\d{1,12} [a-z]+(?:, \d{1,12} [a-z]+)*", value.strip(), re.I
+    ):
+        return {**counts, "tests_run": 0}
+    for number, outcome in _OUTCOME.findall(value.lower()):
+        key = "errors" if outcome == "error" else outcome
+        counts[key] = max(counts[key], int(number))
+    counts["tests_run"] = counts["passed"] + counts["failed"] + counts["errors"]
     return counts
+
+
+def runner_metadata(output: str) -> dict[str, int]:
+    """Use the same receipt keys for test, command and shell entry points."""
+    counts = parse_test_counts(output)
+    total = counts.pop("tests_run")
+    return {"tests_run": total, **{f"tests_{k}": v for k, v in counts.items()}}
 
 
 def tests_run_from_metadata(

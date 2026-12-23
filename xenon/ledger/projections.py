@@ -137,6 +137,9 @@ def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
                             "failed": effect.failed,
                             "errors": effect.errors,
                             "skipped": effect.skipped,
+                            **({"deselected": effect.deselected} if effect.deselected else {}),
+                            **({"xfailed": effect.xfailed} if effect.xfailed else {}),
+                            **({"xpassed": effect.xpassed} if effect.xpassed else {}),
                             "exit_code": effect.exit_code,
                         }
                     )

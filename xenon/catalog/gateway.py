@@ -848,6 +848,9 @@ class LegacyToolGateway:
                     failed=int(_as_int(meta.get("tests_failed")) or 0),
                     errors=int(_as_int(meta.get("tests_errors")) or 0),
                     skipped=int(_as_int(meta.get("tests_skipped")) or 0),
+                    deselected=int(_as_int(meta.get("tests_deselected")) or 0),
+                    xfailed=int(_as_int(meta.get("tests_xfailed")) or 0),
+                    xpassed=int(_as_int(meta.get("tests_xpassed")) or 0),
                     exit_code=exit_code if exit_code is not None else 0,
                     command=command,
                 )
