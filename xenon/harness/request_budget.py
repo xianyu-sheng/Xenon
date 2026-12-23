@@ -119,7 +119,11 @@ class RequestBudget:
     def remaining(self) -> float | None:
         if self.deadline_at is None:
             return None
-        return max(0.0, self.deadline_at - time.monotonic())
+        remaining = self.deadline_at - time.monotonic()
+        # Adding the timeout may round the absolute deadline up by one ULP.
+        if self.timeout_seconds is not None:
+            remaining = min(remaining, self.timeout_seconds)
+        return max(0.0, remaining)
 
     def check(self, phase: str = "run") -> None:
         remaining = self.remaining()
@@ -134,8 +138,8 @@ class RequestBudget:
         if remaining <= 0:
             self.emit("deadline_exceeded", phase=phase)
             raise DeadlineExceeded(f"run deadline exceeded before {phase}")
-        # Never hand httpx a zero timeout because of clock granularity.
-        return max(0.001, min(self.request_timeout, remaining))
+        # Both values are positive. A floor could extend a sub-millisecond budget.
+        return min(self.request_timeout, remaining)
 
     def wait_for_request_slot(self, phase: str = "provider_request") -> None:
         """Reserve the next request start slot, optionally paced.

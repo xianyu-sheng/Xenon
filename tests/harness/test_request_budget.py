@@ -19,12 +19,22 @@ from xenon.harness.request_budget import (
 )
 
 
-def test_from_timeout_sets_an_absolute_deadline():
+def test_from_timeout_sets_an_absolute_deadline(pacing_clock):
+    # Same clock tick across the 256s binary precision boundary.
+    pacing_clock.now = 226.004
     budget = RequestBudget.from_timeout(30)
 
     assert budget.timeout_seconds == 30
     remaining = budget.remaining()
-    assert remaining is not None and 0 < remaining <= 30
+    assert remaining == 30
+    pacing_clock.now += 10
+    assert budget.remaining() == pytest.approx(20)
+    pacing_clock.now = budget.deadline_at - 0.0005
+    assert 0 < budget.request_budget() <= budget.remaining()
+    pacing_clock.now = budget.deadline_at
+    assert budget.remaining() == 0
+    with pytest.raises(DeadlineExceeded):
+        budget.request_budget()
 
 
 def test_from_timeout_rejects_a_non_positive_timeout():
