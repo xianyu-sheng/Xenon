@@ -537,3 +537,16 @@ class CodexAdapter:
     ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
 
         return read_codex_claims(transcript, workspace=workspace)
+
+    def workspace_hint(self, transcript: Path) -> Path | None:
+        """The cwd Codex records in ``session_meta`` (or the first turn context)."""
+
+        try:
+            for envelope, payload in _codex_records(transcript):
+                if envelope in ("session_meta", "turn_context"):
+                    cwd = _recorded_cwd(payload)
+                    if cwd and "<" not in cwd and cwd not in (".", "/", "\\"):
+                        return Path(cwd)
+        except OSError:
+            return None
+        return None

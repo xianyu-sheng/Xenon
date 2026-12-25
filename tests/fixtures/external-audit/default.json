@@ -83,7 +83,8 @@
     "model": "",
     "objective": "",
     "obligations": [],
-    "workspace": "/home/xenon461-demo/repo"
+    "workspace": "/home/xenon461-demo/repo",
+    "workspace_source": "flag"
   },
   "tools": {
     "by_tool": {

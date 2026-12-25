@@ -402,3 +402,8 @@ class OpenHandsAdapter:
     ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
 
         return read_openhands_claims(transcript, workspace=workspace)
+
+    def workspace_hint(self, transcript: Path) -> Path | None:
+        """OpenHands event streams do not record one canonical cwd."""
+
+        return None

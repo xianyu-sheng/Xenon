@@ -243,6 +243,10 @@ class SweAgentAdapter:
     ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
         return read_swe_agent_claims(transcript, workspace=workspace)
 
+    def workspace_hint(self, transcript: Path) -> Path | None:
+        """SWE-agent trajectories do not record a single canonical cwd."""
+        return None
+
     def blind_spots(self, transcript: Path) -> dict[str, int]:
         count = _swe_agent_blind_edits(transcript)
         return {"edit_without_open": count} if count else {}

@@ -313,7 +313,8 @@ def cli() -> None:
         "--workspace",
         default=None,
         help="exec: workspace root (default: current directory); "
-        "audit-external: the repo being reviewed",
+        "audit-external: the repo being reviewed "
+        "(default: the cwd recorded in the session log, else the current directory)",
     )
     parser.add_argument(
         "--base",
@@ -870,19 +871,24 @@ def _cmd_audit_external(target: str, args: argparse.Namespace) -> int:
     if not transcript.is_file():
         console.print(f"[red]找不到会话日志: {transcript}[/red]")
         return 2
-    workspace = Path(getattr(args, "workspace", None) or ".").expanduser()
-    if not workspace.is_dir():
+    explicit_workspace = getattr(args, "workspace", None)
+    workspace = Path(explicit_workspace).expanduser() if explicit_workspace else None
+    if workspace is not None and not workspace.is_dir():
         console.print(f"[red]工作区不存在: {workspace}[/red]")
         return 2
 
     redact = getattr(args, "redact", False)
-    result = audit(
-        transcript,
-        workspace=workspace,
-        base=getattr(args, "base", None) or None,
-        agent=getattr(args, "agent", None) or "",
-        confirm_path_scope=redact,
-    )
+    try:
+        result = audit(
+            transcript,
+            workspace=workspace,
+            base=getattr(args, "base", None) or None,
+            agent=getattr(args, "agent", None) or "",
+            confirm_path_scope=redact,
+        )
+    except FileNotFoundError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 2
     if redact:
         home = Path.home()
         result = redact_paths(result, home=home, resolved_home=Path(os.path.realpath(home)))
