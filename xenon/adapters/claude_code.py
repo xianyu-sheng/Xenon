@@ -214,3 +214,8 @@ class ClaudeCodeAdapter:
     ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
 
         return read_claude_code_claims(transcript, workspace=workspace)
+
+    def workspace_hint(self, transcript: Path) -> Path | None:
+        """Claude Code records cwd per event, not as one session anchor."""
+
+        return None

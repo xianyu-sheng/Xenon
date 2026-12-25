@@ -1549,3 +1549,129 @@ def test_codex_sniffing_gives_up_on_a_file_that_is_not_a_rollout(
         encoding="utf-8",
     )
     assert CodexAdapter().sniff(partial) is True
+
+
+# ── Default workspace from the session log (#462) ─────────────────────
+
+
+def _dsh_transcript(path: Path, cwd: Path) -> Path:
+    return _write_transcript(
+        path,
+        [
+            {
+                "type": "session",
+                "agentPreset": "web",
+                "createdAt": "2026-12-25T00:00:00Z",
+                "cwd": str(cwd),
+            },
+            {
+                "type": "tool/call",
+                "data": {
+                    "callId": "call-1",
+                    "name": "edit",
+                    "arguments": json.dumps({"file_path": str(cwd / "calc.py")}),
+                },
+            },
+        ],
+    )
+
+
+def test_deepseek_harness_session_cwd_is_the_default_workspace(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    transcript = _dsh_transcript(tmp_path / "session.jsonl", repo)
+
+    result = audit(transcript, probe=FakeProbe(dirty=("calc.py",)))
+
+    assert result.workspace == str(repo.resolve())
+    assert result.workspace_source == "session"
+    assert result.verified_paths == ("calc.py",)
+    assert to_report(result)["task"]["workspace_source"] == "session"
+
+
+def test_codex_session_meta_cwd_is_the_default_workspace(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    transcript = _write_transcript(
+        tmp_path / "rollout.jsonl",
+        [
+            {"type": "session_meta", "payload": {"session_id": "s1", "cwd": str(repo)}},
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "custom_tool_call",
+                    "name": "apply_patch",
+                    "input": "*** Begin Patch\n*** Add File: calc.py\n*** End Patch",
+                    "call_id": "call-1",
+                },
+            },
+        ],
+    )
+
+    result = audit(transcript, probe=FakeProbe(dirty=("calc.py",)))
+
+    assert result.workspace == str(repo.resolve())
+    assert result.workspace_source == "session"
+    assert result.verified_paths == ("calc.py",)
+
+
+def test_codex_workspace_hint_ignores_a_sanitised_placeholder(tmp_path: Path) -> None:
+    from xenon.external import CodexAdapter
+
+    transcript = _write_transcript(
+        tmp_path / "rollout.jsonl",
+        [
+            {
+                "type": "session_meta",
+                "payload": {"session_id": "s1", "cwd": "<WORKSPACE>"},
+            }
+        ],
+    )
+
+    assert CodexAdapter().workspace_hint(transcript) is None
+
+
+def test_claude_code_keeps_the_cwd_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from xenon.external import ClaudeCodeAdapter
+
+    monkeypatch.chdir(tmp_path)
+    transcript = _write_transcript(
+        tmp_path / "session.jsonl",
+        [_tool_use("Edit", {"file_path": "calc.py"})],
+    )
+
+    assert ClaudeCodeAdapter().workspace_hint(transcript) is None
+    result = audit(transcript, probe=FakeProbe(dirty=("calc.py",)))
+
+    assert result.workspace == str(tmp_path.resolve())
+    assert result.workspace_source == "cwd"
+
+
+def test_explicit_workspace_is_recorded_as_flag(tmp_path: Path) -> None:
+    transcript = _write_transcript(
+        tmp_path / "session.jsonl",
+        [_tool_use("Edit", {"file_path": "calc.py"})],
+    )
+
+    result = audit(
+        transcript, workspace=tmp_path, probe=FakeProbe(dirty=("calc.py",))
+    )
+
+    assert result.workspace_source == "flag"
+
+
+def test_audit_cli_reports_a_stale_session_cwd(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from xenon.main import _cmd_audit_external
+
+    missing = tmp_path / "gone"
+    transcript = _dsh_transcript(tmp_path / "session.jsonl", missing)
+
+    code = _cmd_audit_external(str(transcript), _cli_args(workspace=None))
+
+    captured = capsys.readouterr()
+    output = "".join((captured.out + captured.err).split())
+    assert code == 2
+    assert "日志里的cwd已不存在" in output
+    assert "--workspace" in output

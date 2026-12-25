@@ -141,6 +141,9 @@ class _ReportPathLinks:
 class ExternalAudit:
     agent: str
     workspace: str
+    #: Where ``workspace`` came from: the caller's ``--workspace`` ("flag"),
+    #: the session log's own recorded cwd ("session"), or the process cwd ("cwd").
+    workspace_source: str = field(default="flag", kw_only=True)
     session: str = ""
     claimed_changes: tuple[ClaimedChange, ...] = ()
     claimed_commands: tuple[ClaimedCommand, ...] = ()
@@ -576,6 +579,14 @@ class ClaimAdapter(Protocol):
     ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
         """(claimed changes, claimed commands, dropped-failed count) — claims only."""
 
+    def workspace_hint(self, transcript: Path) -> Path | None:
+        """The directory the transcript records for this session, if any.
+
+        Returning ``None`` is honest for formats that do not record a cwd (or
+        whose recorded path is not a workspace); ``audit()`` then falls back to
+        the process directory exactly as it did before.
+        """
+
 
 
 
@@ -641,16 +652,42 @@ def _head_of(probe: Any) -> str:
     return ""
 
 
+def _resolve_workspace(
+    transcript: Path, *, workspace: Path | None, adapter: ClaimAdapter | None
+) -> tuple[Path, str]:
+    """Pick the directory to audit, and record where that choice came from.
+
+    An explicit ``--workspace`` always wins.  Otherwise the transcript's own
+    recorded cwd is the only honest default: auditing a session against the
+    process directory would report every relative claim as "unverifiable" for
+    no reason the user can see.  Formats that record no trustworthy cwd leave
+    the old process-directory behaviour unchanged.
+    """
+
+    if workspace is not None:
+        return Path(workspace).expanduser(), "flag"
+    hint = getattr(adapter, "workspace_hint", None)
+    if callable(hint):
+        suggested = hint(transcript)
+        if suggested is not None:
+            return Path(suggested).expanduser(), "session"
+    return Path.cwd(), "cwd"
+
+
 def audit(
     transcript: Path,
     *,
-    workspace: Path,
+    workspace: Path | None = None,
     probe: Any | None = None,
     base: str | None = None,
     agent: str = "",
     confirm_path_scope: bool = False,
 ) -> ExternalAudit:
     """Compare what the transcript claims against what the worktree shows.
+
+    ``workspace`` defaults to the cwd recorded in the transcript when its
+    adapter can supply one, then to the process directory.  The result records
+    which of the three sources was used in ``workspace_source``.
 
     ``base`` is the commit the session started from.  Reviewing a finished
     session against bare ``git status`` asks the wrong question: an agent that
@@ -670,12 +707,23 @@ def audit(
     reviewed agent, which is exactly the failure this module exists to prevent.
     """
 
-    workspace = workspace.resolve()
     # Adapters import this module's claim machinery, so they are loaded lazily
     # here rather than at module level (which would be circular).
     from xenon.adapters import resolve_adapter
 
     adapter = resolve_adapter(transcript, agent)
+    workspace, workspace_source = _resolve_workspace(
+        transcript, workspace=workspace, adapter=adapter
+    )
+    workspace = workspace.resolve()
+    # A session-recorded cwd that no longer exists must not silently fall back
+    # to somewhere else: every relative claim would be misjudged.  An explicit
+    # workspace is the caller's business (the CLI validates it separately), so
+    # programmatic callers keep the old behaviour there.
+    if workspace_source == "session" and not workspace.is_dir():
+        raise FileNotFoundError(
+            f"日志里的 cwd 已不存在：{workspace}，请用 --workspace 指定"
+        )
     claims: tuple[ClaimedChange, ...] = ()
     commands: tuple[ClaimedCommand, ...] = ()
     dropped_failed = 0
@@ -700,6 +748,7 @@ def audit(
         unrecognised=adapter is None,
         blind_calls=sum(blind.values()),
         declared_workspace=declared,
+        workspace_source=workspace_source,
         confirm_path_scope=confirm_path_scope,
     )
     if adapter is None:
@@ -836,6 +885,7 @@ def compare_claims(
     blind_calls: int = 0,
     dropped_failed: int = 0,
     declared_workspace: str = "",
+    workspace_source: str = "flag",
     confirm_path_scope: bool = False,
 ) -> ExternalAudit:
     """Compare claims against the worktree — the one implementation of it.
@@ -876,6 +926,7 @@ def compare_claims(
     result = ExternalAudit(
         agent=agent,
         workspace=str(workspace),
+        workspace_source=workspace_source,
         session=session,
         claimed_changes=tuple(claims),
         claimed_commands=tuple(commands),
@@ -1283,6 +1334,7 @@ def to_report(result: ExternalAudit) -> dict[str, Any]:
             "id": result.session,
             "objective": "",
             "workspace": result.workspace,
+            "workspace_source": result.workspace_source,
             "model": "",
             "mode": "external",
             "constraints": [],

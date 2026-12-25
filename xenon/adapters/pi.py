@@ -74,6 +74,10 @@ class PiAdapter:
             _pi_invocations(transcript), workspace=workspace, semantics=_PI_SEMANTICS
         )
 
+    def workspace_hint(self, transcript: Path) -> Path | None:
+        """Pi's log shape does not record one canonical session cwd."""
+        return None
+
     def blind_spots(self, transcript: Path) -> dict[str, int]:
         """Tools whose calls this adapter cannot look inside."""
         return _pi_blind_spots(transcript)

@@ -227,3 +227,16 @@ class DeepSeekHarnessAdapter:
     ) -> tuple[tuple[ClaimedChange, ...], tuple[ClaimedCommand, ...], int]:
 
         return read_deepseek_harness_claims(transcript, workspace=workspace)
+
+    def workspace_hint(self, transcript: Path) -> Path | None:
+        """The cwd recorded in the session header, when this log has one."""
+
+        try:
+            for record in _iter_records(transcript):
+                if record.get("type") == "session":
+                    cwd = _recorded_cwd(record)
+                    if cwd and "<" not in cwd and cwd not in (".", "/", "\\"):
+                        return Path(cwd)
+        except (OSError, TranscriptUnreadable):
+            return None
+        return None
