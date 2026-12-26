@@ -104,6 +104,9 @@ class TestRun:
     deselected: int = 0
     xfailed: int = 0
     xpassed: int = 0
+    cases: tuple[tuple[str, str], ...] = ()
+    case_coverage: str = "unavailable"
+    revision: str = ""
 
     @property
     def kind(self) -> EffectKind:

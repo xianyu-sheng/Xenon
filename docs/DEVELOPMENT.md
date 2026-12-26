@@ -175,3 +175,37 @@ The `evals/` directory contains benchmarking and task evaluation suites for eval
    Leave a comment on the issue stating you are working on it so duplicate efforts are avoided.
 3. **Mandatory CI Evidence:**
    In your Pull Request description, include the command output demonstrating that linting and offline tests pass, following the template in `.github/PULL_REQUEST_TEMPLATE.md`.
+
+### Inspect pytest cases from a past run (next release)
+
+The structured `run_tests` pytest runner records selected node IDs and
+outcomes alongside the existing counts. Replay reads the ledger offline.
+It does not import the tested project or rerun tests.
+
+```bash
+python -m xenon replay task.jsonl --test-cases
+python -m xenon replay task.jsonl --test-cases --node-id 'tests/test_cart.py::test_shipping[199]'
+python -m xenon replay task.jsonl --test-cases --receipt-id RECEIPT_ID
+```
+
+Use the first command to find a receipt ID. Combine both filters to inspect
+one exact node in one attempt. Each JSON row identifies the task, ledger
+sequence, call and receipt. A later pass does not replace an earlier failure.
+The revision is the Git HEAD observed before execution, with `-dirty` for
+local changes, or empty when unavailable. It cannot reconstruct uncommitted
+files. Parameter IDs are stored as part of node IDs, so keep secrets out of
+test names.
+
+- `passed`, `failed`, `skipped`, `xfailed`, `xpassed` and `error` distinguish
+  call results from setup and teardown errors. `not_run` means selected but
+  never executed, for example after a fail-fast stop.
+- With complete coverage, `not_recorded` means the exact node was absent.
+  A missing node with partial or unavailable coverage returns `unknown`.
+  Legacy summaries, shell commands and non-pytest runs cannot supply details.
+  A missing receipt returns an empty array.
+- Each receipt keeps up to 4,096 node IDs of up to 768 UTF-8 bytes each.
+  Incomplete collection, duplicates and overflow mark coverage partial.
+  A missing or unreadable report leaves the original counts intact.
+  Multiple results for one ID within a single invocation share one entry.
+  This diagnostic view does not change claim verification or infer a file
+  pass from one node.

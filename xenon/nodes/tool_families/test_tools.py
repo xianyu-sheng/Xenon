@@ -14,11 +14,49 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 from xenon.nodes.evidence_contracts import runner_metadata
+
+
+def _enable_case_report(env: dict[str, str], folder: Path) -> None:
+    # A project interpreter need not have Xenon installed. Expose only the
+    # standalone plugin, preserving the caller's argv and existing plugins.
+    name = "_xenon_pytest_cases"
+    (folder / f"{name}.py").write_bytes(Path(__file__).with_name("_pytest_cases.py").read_bytes())
+    env["XENON_CASE_REPORT"] = str(folder / "cases.json")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(folder), env.get("PYTHONPATH"))))
+    env["PYTEST_PLUGINS"] = ",".join(filter(None, (name, env.get("PYTEST_PLUGINS"))))
+
+
+def _read_case_report(path: Path) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        with path.open("rb") as stream:
+            limit = 4 * 1024 * 1024
+            data = stream.read(limit + 1)
+            if len(data) > limit:
+                return {"case_coverage": "partial"}
+            report = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(report, dict) or not isinstance(report.get("cases"), list):
+        return {}
+    if len(report["cases"]) > 4096:
+        return {"case_coverage": "partial"}
+    cases = []
+    for pair in report["cases"]:
+        if (not isinstance(pair, list) or len(pair) != 2
+                or not isinstance(pair[0], str) or not 0 < len(pair[0]) <= 1024
+                or pair[1] not in ("passed", "failed", "error", "skipped", "not_run", "xfailed", "xpassed")):
+            return {}
+        cases.append((pair[0], pair[1]))
+    return {"pytest_cases": cases, "case_coverage": "complete" if report.get("partial") is False else "partial"}
 
 
 def _as_list(value: Any) -> list[str]:
@@ -261,18 +299,24 @@ class TestToolsMixin:
         env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
         env.setdefault("PYTHONIOENCODING", "utf-8")
         try:
-            proc = subprocess.run(
-                argv,
-                cwd=str(workspace),
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout_value,
-                env=env,
-                shell=False,
-            )
+            evidence = {}
+            with (tempfile.TemporaryDirectory() if framework == "pytest" else nullcontext()) as folder:
+                if folder:
+                    _enable_case_report(env, Path(folder))
+                proc = subprocess.run(
+                    argv,
+                    cwd=str(workspace),
+                    capture_output=True,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout_value,
+                    env=env,
+                    shell=False,
+                )
+                if folder:
+                    evidence = _read_case_report(Path(folder) / "cases.json")
         except subprocess.TimeoutExpired as exc:
             duration = round(time.monotonic() - started, 3)
             stdout = exc.stdout or ""
@@ -337,6 +381,7 @@ class TestToolsMixin:
             "content": output.strip(),
             "success": proc.returncode == 0,
             **counts,
+            **evidence,
         }
         if proc.returncode != 0:
             result["error_kind"] = "test_failure"
