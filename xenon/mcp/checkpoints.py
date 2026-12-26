@@ -19,6 +19,8 @@ from xenon.mcp.checkpoint_history import (
 from xenon.mcp.symbols import sample_symbol, symbol_diff
 
 MAX_BYTES = 2 * 1024 * 1024
+# Upper bound on hit positions reported per file; beyond it, `truncated` is set.
+MATCH_LINE_CAP = 32
 MAX_PATHS = 16
 MAX_EVENTS = 64
 MAX_DURABLE_EVENTS = 512
@@ -83,7 +85,7 @@ def _observe(
     count = data.count(needle)
     lines = []
     offset, line = 0, 1
-    for _ in range(min(count, 32)):
+    for _ in range(min(count, MATCH_LINE_CAP)):
         pos = data.index(needle, offset)
         line += data.count(b"\n", offset, pos)
         lines.append(line)
@@ -163,7 +165,8 @@ def _changes(before: list[dict], after: list[dict]) -> list[dict]:
                     "claim_index": index,
                     "before": old.get("match_lines"),
                     "after": new["match_lines"],
-                    "truncated": max(old["occurrences"], new["occurrences"]) > 32,
+                    "truncated": max(old["occurrences"], new["occurrences"])
+                    > MATCH_LINE_CAP,
                 }
             )
         if delta:

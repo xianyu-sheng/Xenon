@@ -33,9 +33,95 @@ def test_interval_labels():
         ],
     }
     line = _checkpoint_line(payload, {})
-    assert "unattributed" in line and "add text#0 lines 3" in line
+    assert "unattributed" in line and "add text#0 hits before none -> after lines 3" in line
     payload.update(
         overlap=True,
         interval_operations=[{"reported_actor": "A"}, {"reported_actor": "B"}],
     )
     assert "overlap A + B" in _checkpoint_line(payload, {})
+
+
+def test_net_count_separate_from_hit_positions():
+    change = {
+        "target": "f.txt",
+        "file_change": "modified",
+        "text_changes": [{"claim_index": 0, "action": "add", "count": 1}],
+        "match_locations": [
+            {"claim_index": 0, "before": [1], "after": [1, 3], "truncated": False}
+        ],
+    }
+    payload = {"action": "after", "changes": [change], "interval_operations": []}
+    line = _checkpoint_line(payload, {})
+    assert "add text#0 net +1 hits before lines 1 -> after lines 1,3" in line
+    change["match_locations"][0].update(after=list(range(1, 33)), truncated=True)
+    change["text_changes"][0]["count"] = 35
+    line = _checkpoint_line(payload, {})
+    assert "net +35" in line and "(truncated at 32)" in line
+
+
+def test_deletion_reports_before_positions():
+    change = {
+        "target": "f.txt",
+        "file_change": "modified",
+        "text_changes": [{"claim_index": 0, "action": "delete", "count": 1}],
+        "match_locations": [
+            {"claim_index": 0, "before": [1, 3], "after": [1], "truncated": False}
+        ],
+    }
+    payload = {"action": "after", "changes": [change], "interval_operations": []}
+    line = _checkpoint_line(payload, {})
+    assert "delete text#0 net -1 hits before lines 1,3 -> after lines 1" in line
+    assert "truncated" not in line
+
+
+def test_exactly_32_hits_not_truncated_and_33_truncated():
+    change = {
+        "target": "f.txt",
+        "file_change": "modified",
+        "text_changes": [{"claim_index": 0, "action": "add", "count": 32}],
+        "match_locations": [
+            {"claim_index": 0, "before": [], "after": list(range(1, 33)), "truncated": False}
+        ],
+    }
+    payload = {"action": "after", "changes": [change], "interval_operations": []}
+    line = _checkpoint_line(payload, {})
+    assert "net +32" in line and "truncated" not in line
+    change["match_locations"][0]["truncated"] = True
+    change["text_changes"][0]["count"] = 33
+    line = _checkpoint_line(payload, {})
+    assert "net +33" in line and "(truncated at 32)" in line
+
+
+def test_count_without_positions_still_shows_net():
+    change = {
+        "target": "f.txt",
+        "file_change": "modified",
+        "text_changes": [{"claim_index": 0, "action": "add", "count": 2}],
+    }
+    payload = {"action": "after", "changes": [change], "interval_operations": []}
+    line = _checkpoint_line(payload, {})
+    assert "add text#0 net +2" in line and "hits" not in line
+
+
+def test_legacy_records_keep_per_side_spans():
+    legacy = {
+        "target": "f.txt",
+        "file_change": "modified",
+        "text_changes": [
+            {
+                "claim_index": 0,
+                "action": "delete",
+                "before": [{"start": 2, "end": 4}],
+            },
+            {
+                "claim_index": 1,
+                "action": "add",
+                "after": [{"start": 7, "end": 7}],
+            },
+        ],
+    }
+    payload = {"action": "after", "changes": [legacy], "interval_operations": []}
+    line = _checkpoint_line(payload, {})
+    assert "delete text#0 lines 2-4" in line
+    assert "add text#1 lines 7-7" in line
+    assert "net" not in line and "hits" not in line
