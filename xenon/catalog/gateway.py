@@ -449,6 +449,13 @@ class LegacyToolGateway:
             return self._receipt(call, result, services, started=started, ended=time.time(), workspace=workspace, before={})
 
         execution_call = self._execution_call(call)
+        revision = ""
+        if execution_call.spec_name == "run_tests":
+            from xenon.catalog.worktree import GitWorktreeProbe
+
+            probe = GitWorktreeProbe(workspace, timeout=3).probe()
+            if probe and probe.head:
+                revision = probe.head + ("-dirty" if probe.dirty_paths else "")
         before: dict[str, bool] = {}
         if call.spec_name in _WRITE_TOOLS:
             for path in _targets(call.params):
@@ -483,6 +490,7 @@ class LegacyToolGateway:
             ended=time.time(),
             workspace=workspace,
             before=before,
+            revision=revision,
         )
 
     def _mark_kernel_ruling(self, ruled: bool) -> None:
@@ -702,8 +710,10 @@ class LegacyToolGateway:
         ended: float,
         workspace: Path,
         before: Mapping[str, bool],
+        revision: str = "",
     ) -> ToolReceipt:
         meta = self._metadata(result)
+        meta["revision"] = revision
         exit_code = _as_int(meta.get("exit_code"))
         if exit_code is None:
             exit_code = _as_int(meta.get("returncode"))
@@ -851,6 +861,9 @@ class LegacyToolGateway:
                     deselected=int(_as_int(meta.get("tests_deselected")) or 0),
                     xfailed=int(_as_int(meta.get("tests_xfailed")) or 0),
                     xpassed=int(_as_int(meta.get("tests_xpassed")) or 0),
+                    revision=meta.get("revision", ""),
+                    cases=tuple(meta.get("pytest_cases", ())),
+                    case_coverage=meta.get("case_coverage", "unavailable"),
                     exit_code=exit_code if exit_code is not None else 0,
                     command=command,
                 )

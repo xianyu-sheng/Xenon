@@ -244,6 +244,9 @@ def cli() -> None:
         default=None,
         help="stats：账本目录（默认 ~/.xenon/ledger）",
     )
+    parser.add_argument("--test-cases", action="store_true", help="replay：以 JSON 列出每次测试的摘要与用例")
+    parser.add_argument("--receipt-id", help="replay --test-cases：仅查看指定回执")
+    parser.add_argument("--node-id", help="replay --test-cases：按完整 pytest node id 查询")
     parser.add_argument(
         "--chain",
         action="store_true",
@@ -958,6 +961,20 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
         if not check.valid:
             print(f"Invalid checkpoint ledger: {check.reason}")
             return 2
+    if getattr(args, "test_cases", False):
+        from xenon.ledger.case_history import case_history
+
+        if command != "replay" or getattr(args, "chain", False):
+            print("--test-cases requires replay without --chain")
+            return 2
+        ledger.task_id = events[0].task_id
+        check = ledger.verify()
+        if not check.valid:
+            print(f"Invalid test ledger: {check.reason}")
+            return 2
+        rows = case_history(events, receipt_id=args.receipt_id or "", node_id=args.node_id or "")
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
     if command == "metrics":
         data = metrics(events)
         if getattr(args, "json", False):

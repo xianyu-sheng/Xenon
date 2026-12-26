@@ -245,6 +245,9 @@ def effect_to_payload(effect: Effect) -> dict[str, Any]:
     if isinstance(effect, TestRun):
         return {
             "type": "test_run",
+            **({"revision": effect.revision} if effect.revision else {}),
+            **({"cases": [list(pair) for pair in effect.cases],
+                "case_coverage": effect.case_coverage} if effect.case_coverage != "unavailable" else {}),
             "target": effect.target,
             "framework": effect.framework,
             "tests_run": effect.tests_run,
@@ -351,6 +354,9 @@ def effect_from_payload(data: Mapping[str, Any]) -> Effect:
             deselected=int(data.get("deselected") or 0),
             xfailed=int(data.get("xfailed") or 0),
             xpassed=int(data.get("xpassed") or 0),
+            revision=str(data.get("revision") or ""),
+            cases=tuple((node, outcome) for node, outcome in data.get("cases", ())),
+            case_coverage=str(data.get("case_coverage") or "unavailable") if "cases" in data else "unavailable",
             exit_code=int(data.get("exit_code") or 0),
             command=str(data.get("command") or ""),
         )
