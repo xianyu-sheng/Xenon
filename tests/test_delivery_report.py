@@ -625,3 +625,44 @@ def test_new_run_can_verify_its_own_claim_with_full_chain_integrity(tmp_path):
     assert not broken["integrity"]["valid"]
     assert not broken["status"]["answer_verified"]
     assert main([str(path), "--strict"]) == 1
+
+
+def test_build_report_loads_and_verifies_the_parent_once(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The branch section must reuse the parent snapshot, not reopen it."""
+
+    from xenon.ledger import store
+
+    path = _ledger(tmp_path)
+    counts = {"load": 0, "verify": 0}
+    real_load = store.Ledger._load
+    real_verify = store.Ledger.verify
+
+    def counting_load(self: Ledger) -> None:
+        counts["load"] += 1
+        real_load(self)
+
+    def counting_verify(self: Ledger, hmac_key: bytes | None = None):
+        counts["verify"] += 1
+        return real_verify(self, hmac_key=hmac_key)
+
+    monkeypatch.setattr(store.Ledger, "_load", counting_load)
+    monkeypatch.setattr(store.Ledger, "verify", counting_verify)
+    build_report(path)
+    assert counts == {"load": 1, "verify": 1}
+
+
+def test_second_report_sees_events_appended_after_the_first(tmp_path: Path) -> None:
+    """Independent reports must not share a cached parent snapshot."""
+
+    path = _ledger(tmp_path)
+    first = build_report(path)
+    Ledger.open(path).append(
+        EventKind.CLAIM_PROPOSED,
+        EventSource.LLM,
+        {"claim_id": "late-claim", "kind": "file_changed", "source": "llm"},
+    )
+    second = build_report(path)
+    assert second["integrity"]["events"] == first["integrity"]["events"] + 1
+    assert second["integrity"]["valid"]

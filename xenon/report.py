@@ -593,7 +593,7 @@ def build_report(
     # Child branches are separate chains; verify them by the seals this ledger
     # recorded.  A branch problem is reported beside the parent verdict, never
     # folded into it: the parent's own chain is still the parent's.
-    report["branches"] = _branch_section(ledger_path)
+    report["branches"] = _branch_section(ledger_path, history, ledger.task_id)
     report["gate"] = gate_verdict(
         evidence_status=report["status"]["evidence_status"],
         answer_verified=report["status"]["answer_verified"],
@@ -606,13 +606,19 @@ def build_report(
     return redact(report)
 
 
-def _branch_section(ledger_path: Path) -> list[dict[str, Any]]:
-    """Verify the child branches this ledger sealed, for the report body."""
+def _branch_section(
+    ledger_path: Path, history: tuple[Any, ...], task_id: str
+) -> list[dict[str, Any]]:
+    """Verify the child branches this ledger sealed, for the report body.
+
+    ``history`` is the parent snapshot the report already verified, so the
+    branch decision and the report body read the same parent events.
+    """
 
     try:
-        from xenon.ledger.tree import verify_tree
+        from xenon.ledger.tree import verify_branches
 
-        _integrity, reports = verify_tree(ledger_path)
+        reports = verify_branches(ledger_path, history, task_id)
     except Exception:  # noqa: BLE001 — a branch section never breaks the report
         return []
     return [
