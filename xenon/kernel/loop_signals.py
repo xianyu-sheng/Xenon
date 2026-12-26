@@ -13,7 +13,7 @@ model's prose, so nothing depends on wording:
 
 1. ``identical_call`` — same tool, same arguments, again and again.
 2. ``repeated_failure`` — the same failure text, again and again.
-3. ``capability_cycle`` — the last calls form a repeating short cycle.
+3. ``capability_cycle`` — a short cycle repeats twice without new facts.
 4. ``no_progress`` — N consecutive receipts that taught us nothing new.  This
    one is **reported, not enforced**: a real run had five such receipts and then
    succeeded four calls later, so treating it as a stop would destroy work.
@@ -177,7 +177,6 @@ class StuckDetector:
         self._failures: Counter[str] = Counter()
         self._test_failures: set[str] = set()
         self._tools: deque[str] = deque(maxlen=self._window)
-        self._progress: deque[str] = deque(maxlen=self._window)
         self._seen_progress: set[str] = set()
         self._no_progress = 0
         self._last_progress = ""
@@ -251,12 +250,10 @@ class StuckDetector:
             self._seen_progress.add(key)
             self._no_progress = 0
             self._last_progress = key
-            self._progress.append(key)
         else:
             # Either a failure, or a result we have already seen.  Both mean the
             # loop learned nothing this turn.
             self._no_progress += 1
-            self._progress.append("")
 
         if failure:
             self._failures[failure] += 1
@@ -327,7 +324,6 @@ class StuckDetector:
         self._failures.clear()
         self._test_failures.clear()
         self._tools.clear()
-        self._progress.clear()
         self._seen_progress.clear()
         self._no_progress = 0
         self._last_progress = ""
@@ -383,7 +379,10 @@ class StuckDetector:
                 start -= length
             # Three contiguous repeats of the same two-step shape is a loop.
             # Two is not: retry-then-succeed looks exactly like that.
-            if cycles >= 3:
+            # The first pass can teach us something. Both subsequent
+            # passes must be fruitless: alternating read/test over new
+            # modules is normal even though the tool names repeat.
+            if cycles >= 3 and self._no_progress >= 2 * length:
                 return tail
         return None
 

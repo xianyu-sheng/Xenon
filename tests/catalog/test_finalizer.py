@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from tests.platform_utils import git as _git
 from tests.platform_utils import init_git as _repo
 from xenon.catalog.finalizer import GitFinalizer
@@ -225,7 +227,8 @@ def test_finalizer_rolls_back_a_commit_when_hook_dirts_worktree(
     ).returncode != 0
 
 
-def test_finalizer_rolls_back_to_the_previous_commit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("index_only", [False, True])
+def test_finalizer_rolls_back_to_the_previous_commit(tmp_path: Path, index_only: bool) -> None:
     _repo(tmp_path)
     (tmp_path / "a.py").write_text("base" + chr(10), encoding="utf-8")
     _git(tmp_path, "add", "a.py")
@@ -234,6 +237,12 @@ def test_finalizer_rolls_back_to_the_previous_commit(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("changed" + chr(10), encoding="utf-8")
 
     def runner(args, **kwargs):
+        if index_only and args[:2] == ["git", "commit"]:
+            path = tmp_path / "a.py"
+            path.write_text("hook\n", encoding="utf-8")
+            _git(tmp_path, "add", "a.py")
+            path.write_text("changed\n", encoding="utf-8")
+            return subprocess.run(args, **kwargs)
         result = subprocess.run(args, **kwargs)
         if args[:2] == ["git", "commit"] and result.returncode == 0:
             (tmp_path / "a.py").write_text("hook" + chr(10), encoding="utf-8")
@@ -244,11 +253,15 @@ def test_finalizer_rolls_back_to_the_previous_commit(tmp_path: Path) -> None:
         objective="change a.py",
         task_id="t1",
         existing_commit_sha=base,
+        attributed_paths=("a.py",) if index_only else (),
     )
 
     assert outcome.accepted is False
     assert outcome.rolled_back is True
     assert _head(tmp_path) == base
+    if index_only:
+        assert (tmp_path / "a.py").read_text(encoding="utf-8") == "changed\n"
+        assert _git(tmp_path, "show", ":a.py").stdout.strip() == "hook"
 
 
 def test_public_rollback_undoes_a_finalizer_commit(tmp_path: Path) -> None:

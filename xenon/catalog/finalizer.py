@@ -140,6 +140,11 @@ class GitFinalizer:
                 return self._existing(existing_commit_sha, verified)
             return FinalizeOutcome(accepted=True)
 
+        # A hook can change only the index, leaving the verified worktree
+        # bytes intact. Compare Git trees so filters and CRLF stay Git's job.
+        staged_tree = self._run("write-tree")
+        if staged_tree.returncode != 0 or not staged_tree.stdout.strip():
+            return FinalizeOutcome(accepted=False, reason="cannot snapshot staged tree")
         before_hashes = {
             path: self._hash(path) for path in sorted(verified)
         }
@@ -162,6 +167,13 @@ class GitFinalizer:
                 sha,
                 "new commit contains unverified paths: "
                 + ", ".join(unverified_files),
+            )
+        committed_tree = self._run("rev-parse", "--verify", f"{sha}^{{tree}}")
+        if committed_tree.returncode != 0 or (
+            committed_tree.stdout.strip() != staged_tree.stdout.strip()
+        ):
+            return self._reject_and_rollback(
+                sha, "cannot confirm committed tree matches staged snapshot"
             )
         post_changes = self._status_changes()
         if post_changes is None:

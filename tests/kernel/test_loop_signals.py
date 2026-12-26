@@ -123,12 +123,23 @@ def test_different_errors_are_not_one_wall() -> None:
 # ── capability cycle: a genuine A -> B -> A -> B ────────────────────
 
 
-def test_a_two_step_cycle_three_times_is_a_loop() -> None:
+def test_a_two_step_cycle_requires_two_repeats_without_progress() -> None:
+    detector = StuckDetector()
+    for i in range(6):
+        assert detector.observe(_read(f"m{i}.py")) is None
+        assert detector.observe(_test_run(f"test_m{i}.py")) is None
+
+    # A new target in just one half of the workflow also counts.
+    for i in range(6):
+        assert detector.observe(_read("shared.py")) is None
+        assert detector.observe(_test_run(f"test_extra{i}.py")) is None
+
     detector = StuckDetector()
     sequence = [_read("a.py"), _test_run("t.py")] * 3
 
     signals = [detector.observe(receipt) for receipt in sequence]
 
+    assert signals[:-1] == [None] * 5
     assert signals[-1] is not None
     assert signals[-1].kind == "capability_cycle"
 
