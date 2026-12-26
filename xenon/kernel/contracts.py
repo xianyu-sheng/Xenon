@@ -195,6 +195,9 @@ class WorkspaceProbe:
     #: FsWrite fact (the kernel never sees inside the subprocess); this is how
     #: "the script wrote the output" becomes provable.
     created_paths: tuple[str, ...] = ()
+    # Content comparisons are independent of whether git status was available.
+    file_states: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    vcs_available: bool = True
 
 
 @dataclass(frozen=True, slots=True)

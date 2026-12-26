@@ -160,6 +160,13 @@ def test_a_source_file_told_to_pass_is_the_file_to_change() -> None:
     for prompt in ("如何运行全部测试", "explain how to run all tests",
                    "do not run pytest", "不要运行 pytest test_a.py"):
         assert not derive_obligations(prompt)
+    for task in ("修改 shipping.py，将 FEE = 5 改为 FEE = 7，运行 test_shipping.py。",
+                 "Change FEE = 5 to FEE = 7 in shipping.py."):
+        assert derive_obligations(task)[0].expect == {"python_assignment": ["FEE", 5, 7]}
+    for task in ("修改 shipping.py，将 FEE = 5 改为 FEE = 7.5",
+                 "修改 shipping.py，不要将 FEE = 5 改为 FEE = 7",
+                 "修改 shipping.py 和 price.py，将 FEE = 5 改为 FEE = 7"):
+        assert not any(o.expect.get("python_assignment") for o in derive_obligations(task))
     assert derive_obligations("别改测试，运行 pytest test_a.py")[0].target == "test_a.py"
     task = "不要修改 test_a.py，运行 pytest test_b.py::TestFee::test_add[small]"
     assert [o.target for o in derive_obligations(task)] == ["test_b.py::TestFee::test_add[small]"]

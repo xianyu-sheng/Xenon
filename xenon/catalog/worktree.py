@@ -13,9 +13,11 @@ honest: a probe that cannot run must not look like a clean worktree.
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import subprocess
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 from xenon.kernel.contracts import WorkspaceProbe
 
@@ -33,6 +35,27 @@ def _filtered(paths: Sequence[str]) -> tuple[str, ...]:
         and not path.endswith((".pyc", ".pyo"))
         and not path.startswith(".xenon/")
     )
+
+
+def _integer_assignment(data: bytes, name: str) -> int | None:
+    """One literal module assignment only. Never import or execute the file."""
+    try:
+        tree = ast.parse(data.decode("utf-8-sig"))
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        return None
+    stores = [n for n in ast.walk(tree) if isinstance(n, ast.Name)
+              and n.id == name and isinstance(n.ctx, (ast.Store, ast.Del))]
+    if len(stores) != 1:
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and node.targets == stores:
+            literal = node.value
+            sign = 1
+            if isinstance(literal, ast.UnaryOp) and isinstance(literal.op, ast.USub):
+                sign, literal = -1, literal.operand
+            if isinstance(literal, ast.Constant) and type(literal.value) is int:
+                return sign * literal.value
+    return None
 
 
 class GitWorktreeProbe:
@@ -59,15 +82,58 @@ class GitWorktreeProbe:
         #: model to re-read and re-edit files it never touched.
         self._baseline: dict[str, tuple[int, int] | None] | None = None
 
+        self._watched: dict[str, tuple[str | None, list[Any]]] = {}
+
+    def _snapshot(self, target: str, name: str) -> tuple[str | None, int | None]:
+        path = self.workspace / target
+        try:
+            if path.resolve() != path or not path.is_relative_to(self.workspace):
+                return None, None
+            try:
+                path.stat()
+            except FileNotFoundError:
+                return "", None
+            if not path.is_file():
+                return None, None
+            with path.open("rb") as stream:
+                data = stream.read(1_048_577)
+            if len(data) > 1_048_576:
+                return None, None
+        except (OSError, ValueError, RuntimeError):
+            return None, None
+        return hashlib.sha256(data).hexdigest(), _integer_assignment(data, name) if name else None
+
+    def watch_changes(self, targets: Mapping[str, Mapping[str, Any]]) -> None:
+        """Keep baseline hashes local. Record only comparisons for declared paths."""
+        for path, expect in targets.items():
+            rule = expect.get("python_assignment")
+            if not isinstance(rule, (list, tuple)) or len(rule) != 3:
+                rule = []
+            digest, old = self._snapshot(path, str(rule[0]) if rule else "")
+            self._watched[path] = (digest, list(rule) if rule and old == rule[1] else [])
+
+    def _file_states(self) -> dict[str, dict[str, Any]]:
+        states = {}
+        for path, (before, rule) in self._watched.items():
+            after, value = self._snapshot(path, str(rule[0]) if rule else "")
+            state: dict[str, Any] = {"changed": bool(after and before is not None and after != before)}
+            if rule and value == rule[2]:
+                state["assignment"] = rule
+            states[path] = state
+        return states
+
     def begin_turn(self) -> None:
         """Forget the previous turn's baseline so the next probe records one."""
 
         self._baseline = None
+        self._watched.clear()
 
     def probe(self, *, verified_paths: tuple[str, ...] = ()) -> WorkspaceProbe | None:
         entries = self._status_entries()
         if entries is None:
-            return None
+            if not self._watched:
+                return None
+            return WorkspaceProbe(file_states=self._file_states(), vcs_available=False)
         changes = _filtered([path for _, path in entries])
         untracked = {path for code, path in entries if code == "??"}
         fingerprints = {path: self._fingerprint(path) for path in changes}
@@ -107,6 +173,7 @@ class GitWorktreeProbe:
             head=self._head(),
             baseline_paths=baseline,
             created_paths=created,
+            file_states=self._file_states(),
         )
 
     def _fingerprint(self, path: str) -> tuple[int, int] | None:

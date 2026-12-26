@@ -232,6 +232,8 @@ def effect_to_payload(effect: Effect) -> dict[str, Any]:
             "verified_paths": list(effect.verified_paths),
             "head": effect.head,
             "baseline_paths": list(effect.baseline_paths),
+            **({"file_states": dict(effect.file_states)} if effect.file_states else {}),
+            **({} if effect.vcs_available else {"vcs_available": False}),
             "created_paths": list(effect.created_paths),
         }
     if isinstance(effect, FsDelete):
@@ -328,6 +330,8 @@ def effect_from_payload(data: Mapping[str, Any]) -> Effect:
             verified_paths=tuple(data.get("verified_paths") or ()),
             head=str(data.get("head") or ""),
             baseline_paths=tuple(data.get("baseline_paths") or ()),
+            file_states=dict(data.get("file_states") or {}),
+            vcs_available=data.get("vcs_available", True) is True,
             created_paths=tuple(data.get("created_paths") or ()),
         )
     if kind == "fs_delete":

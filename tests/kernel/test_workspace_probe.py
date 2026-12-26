@@ -121,6 +121,7 @@ def test_the_probe_effect_round_trips_through_the_ledger():
         head="deadbeef",
         baseline_paths=("c.py",),
         created_paths=("d.py",),
+        file_states={"a.py": {"changed": True, "assignment": ["x", 1, 2]}},
     )
 
     assert effect_from_payload(effect_to_payload(probe)) == probe
@@ -444,3 +445,44 @@ def test_the_gateway_records_a_whole_suite_run_as_no_target():
         _test_target({"command": "python -m pytest tests/test_a.py -q"}, {})
         == "tests/test_a.py"
     )
+
+def test_declared_edit_must_survive_until_the_latest_probe(tmp_path, monkeypatch):
+    from xenon.catalog.worktree import GitWorktreeProbe
+    from xenon.harness.intake import derive_obligations
+    from xenon.kernel.controller import ClaimResolver, obligation_claim
+    from xenon.ledger.events import effect_to_payload
+
+    _git(tmp_path, "init", "-q")
+    path = tmp_path / "shipping.py"
+    path.write_text("FEE = 5")
+    probe = GitWorktreeProbe(tmp_path)
+    obligation = derive_obligations("修改 shipping.py，将 FEE = 5 改为 FEE = 7。")[0]
+    probe.watch_changes({obligation.target: obligation.expect})
+    ledger = Ledger.in_memory("fee")
+    for content, bound in (
+        ("FEE = 5", False), ("FEE = 8", False), ("FEE = 7", True),
+        ("FEE = 8  # FEE = 7", False), ("FEE = 7\nFEE = 8", False),
+        ("FEE = ", False), ("FEE = 7", True), ("FEE = 5", False),
+    ):
+        path.write_text(content)
+        event = probe.probe()
+        assert event is not None
+        ledger.append(EventKind.WORKSPACE_PROBED, EventSource.RUNTIME, effect_to_payload(event))
+        result = ClaimResolver().resolve(obligation_claim(obligation), ledger)
+        assert (result.status.value == "bound") is bound, content
+
+    # Without Git we can still compare bytes, but cannot assert a clean tree.
+    monkeypatch.setattr(probe, "_status_entries", lambda: None)
+    path.write_text("FEE = 7")
+    event = probe.probe()
+    assert event is not None
+    ledger.append(EventKind.WORKSPACE_PROBED, EventSource.RUNTIME, effect_to_payload(event))
+    assert ClaimResolver().resolve(obligation_claim(obligation), ledger).status is ResolutionStatus.BOUND
+    assert ClaimResolver().resolve(_claim(), ledger).status is ResolutionStatus.ABSTAINED
+
+    probe.begin_turn()
+    probe.watch_changes({obligation.target: obligation.expect})
+    path.write_text("FEE = 7  # pre-existing value")
+    event = probe.probe()
+    ledger.append(EventKind.WORKSPACE_PROBED, EventSource.RUNTIME, effect_to_payload(event))
+    assert ClaimResolver().resolve(obligation_claim(obligation), ledger).status is ResolutionStatus.UNRESOLVED

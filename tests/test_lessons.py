@@ -1209,9 +1209,10 @@ def test_a_family_of_failures_summarizes_into_a_rule_end_to_end(
     store = _store(tmp_path)
 
     class ClaimClient:
-        """Edits once, then claims a command that never ran."""
+        """Edits once, then makes an unsupported tool or requirement claim."""
 
-        def __init__(self, target: str) -> None:
+        def __init__(self, kind: str, target: str) -> None:
+            self.kind = kind
             self.target = target
             self.i = 0
 
@@ -1226,7 +1227,9 @@ def test_a_family_of_failures_summarizes_into_a_rule_end_to_end(
                             "files": [
                                 {
                                     "path": "calc/add.py",
-                                    "content": "def add(a, b):"
+                                    # Both tasks must really edit the file. Only
+                                    # the unsupported claim should create debt.
+                                    "content": f"# {self.target}\ndef add(a, b):"
                                     + chr(10)
                                     + "    return a + b"
                                     + chr(10),
@@ -1242,26 +1245,32 @@ def test_a_family_of_failures_summarizes_into_a_rule_end_to_end(
                     "claims": [
                         {
                             "id": "c1",
-                            "kind": "tool_succeeded",
+                            "kind": self.kind,
                             "target": self.target,
                         }
                     ],
                 }
             )
 
-    for task_id, target in (
-        ("family-a", "echo alpha"),
-        ("family-b", "echo beta"),
+    # Two command names produce the same fingerprint. Exercise two
+    # distinct reasons within the same family, without a no-op edit.
+    for task_id, kind, target in (
+        ("family-a", "tool_succeeded", "echo alpha"),
+        ("family-b", "requirement_met", "all edge cases covered"),
     ):
         run_task(
             f"edit calc/add.py then claim {target}",
-            strategy=_llm_strategy(ClaimClient(target)),
+            strategy=_llm_strategy(ClaimClient(kind, target)),
             workspace=tmp_path,
             ledger_dir=tmp_path / "ledger",
             task_id=task_id,
             max_steps=4,
             lesson_store=store,
         )
+        assert (tmp_path / "calc/add.py").read_text().startswith(f"# {target}\n")
+        events = Ledger(tmp_path / "ledger" / f"{task_id}.jsonl", task_id).read()
+        debts = [e.payload["obligation_id"] for e in events if e.kind is EventKind.DEBT_OPENED]
+        assert debts == ["c1"]
 
     rules = [lesson for lesson in store if lesson.is_rule]
     assert len(rules) == 1

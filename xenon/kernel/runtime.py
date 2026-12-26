@@ -673,6 +673,10 @@ class LoopRuntime:
             if derived:
                 spec = replace(spec, obligations=derived)
                 self._spec = spec
+        watch = getattr(self._worktree_probe, "watch_changes", None)
+        if callable(watch):
+            watch({o.target: o.expect for o in spec.obligations
+                   if o.kind is PropositionKind.FILE_CHANGED and o.target})
         self._transition(TaskPhase.INTAKE, "task accepted")
         self._record_workspace_layout(spec)
         self._append(
@@ -689,7 +693,8 @@ class LoopRuntime:
                     "protected_paths": list(spec.write_scope.protected_paths),
                 },
                 "obligations": [
-                    {"id": item.id, "kind": item.kind.value, "target": item.target}
+                    {"id": item.id, "kind": item.kind.value, "target": item.target,
+                     **({"expect": dict(item.expect)} if item.expect.get("python_assignment") else {})}
                     for item in spec.obligations
                 ],
             },
@@ -1740,6 +1745,10 @@ class LoopRuntime:
                 },
                 step_id=self._current_step_id(),
             )
+        if any(isinstance(effect, (FsWrite, FsDelete)) for effect in receipt.effects):
+            # A repeated edit can leave the same comparison result. Its final
+            # observation must still follow the last tool receipt.
+            self._probed_signature = ""
         self._tool_calls += 1
         self._transition(TaskPhase.RECONCILING, "receipt recorded")
 
@@ -2103,7 +2112,7 @@ class LoopRuntime:
             return
         signature = (
             f"{probe.head}:{probe.dirty_paths}:{probe.verified_paths}:"
-            f"{probe.baseline_paths}"
+            f"{probe.baseline_paths}:{probe.vcs_available}:{probe.file_states}"
         )
         if signature == self._probed_signature:
             return

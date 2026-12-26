@@ -279,6 +279,30 @@ class ClaimResolver:
     def _resolve(self, claim: Claim, facts: Sequence[Fact]) -> Resolution:
         kind = claim.kind
         if kind is PropositionKind.FILE_CHANGED:
+            # A historical write cannot override a later observation of a
+            # reverted file. Old ledgers without snapshots keep path evidence.
+            required = claim.expect.get("python_assignment")
+            for fact in reversed(facts):
+                effect = fact.effect
+                if isinstance(effect, FsDelete) and _path_match(effect.paths, claim.target, fact.workspace):
+                    return self._latest(claim, [], "target deleted after the last observation")
+                if isinstance(effect, FsWrite) and _path_match(effect.paths, claim.target, fact.workspace):
+                    break
+                if not isinstance(effect, WorkspaceProbe):
+                    continue
+                state = next((
+                    value for path, value in effect.file_states.items()
+                    if claim.target and _path_match((path,), claim.target, fact.workspace)
+                ), None)
+                if state is None:
+                    break
+                if state.get("changed") is not True:
+                    return self._latest(claim, [], "no confirmed net file change from the task baseline")
+                if required and state.get("assignment") != required:
+                    return self._latest(claim, [], "requested Python assignment change not established")
+                return self._latest(claim, [fact], "")
+            if required:
+                return self._latest(claim, [], "missing final assignment observation")
             matches = _unique_facts(
                 [
                     fact
@@ -436,7 +460,7 @@ class ClaimResolver:
         probes = [
             fact for fact in facts if isinstance(fact.effect, WorkspaceProbe)
         ]
-        if not probes:
+        if not probes or not probes[-1].effect.vcs_available:
             return Resolution(
                 claim_id=claim.id,
                 status=ResolutionStatus.ABSTAINED,

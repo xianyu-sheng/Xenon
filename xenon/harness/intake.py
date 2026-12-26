@@ -10,7 +10,8 @@ What is derived, and what is deliberately **not**:
   ``file_changed(calc.py)``; a test entry point ("跑 pytest test_calc.py") or a
   file the task asks to *pass* ("让 test_x.py 通过") becomes
   ``test_passed(target)``.  Both are checked by the existing resolver against
-  real facts — no model involvement, no judging whether the edit was *correct*.
+  real facts. Explicit Python integer replacements also require a matching
+  assignment at baseline and delivery. This does not verify runtime behavior.
 * **not derived**: prose requirements ("不要删测试", "三处都要改").  There is no
   deterministic way to bind those to a fact, and inventing a check would be
   worse than absence: it would report coverage that does not exist.
@@ -45,6 +46,12 @@ __all__ = ["derive_obligations", "filter_obligations_for_scope"]
 
 #: Cap so a long document cannot turn into hundreds of checks.
 _MAX_OBLIGATIONS = 12
+
+_ASSIGNMENT = re.compile(
+    r"(?<![\w.])([a-zA-Z_]\w*)\s*=\s*(-?[0-9]{1,18})\s*`?\s*"
+    r"(?:改为|改成|替换为|变为|(?i:to)\b|->|→)\s*`?\s*\1\s*=\s*(-?[0-9]{1,18})"
+    r"(?=\s*(?:$|[，,。;；`\n]|\.(?!\d)|\bin\b))"
+)
 
 #: A code/config file named in the task.  Deliberately narrow: an extension we
 #: can act on, no globs, no directories.
@@ -150,7 +157,10 @@ _AFTER_CONNECTOR = re.compile(
 
 
 def _normalise(path: str) -> str:
-    return path.replace("\\", "/").lstrip("./")
+    value = path.replace("\\", "/")
+    while value.startswith("./"):
+        value = value[2:]
+    return value
 
 
 def _looks_like_test(path: str) -> bool:
@@ -264,7 +274,7 @@ def _nearest_verb(segment: str, *, side: str) -> tuple[int, str] | None:
     return best
 
 
-def _test_request_context(text: str, start: int) -> bool:
+def _request_context(text: str, start: int) -> bool:
     """Keep a prohibition or a how-to question out of execution obligations."""
     before = re.split(r"[,，。;；.!?！？\n]", text[:start])[-1]
     return not (
@@ -276,7 +286,7 @@ def _test_request_context(text: str, start: int) -> bool:
 def _requests_suite(text: str) -> bool:
     for match in _WHOLE_SUITE.finditer(text):
         tail = text[match.end():].lstrip(" \t")
-        if (not tail or tail[0] in "。；，,;.!\n") and _test_request_context(text, match.start()):
+        if (not tail or tail[0] in "。；，,;.!\n") and _request_context(text, match.start()):
             return True
     return False
 
@@ -310,7 +320,7 @@ def _classify(text: str, start: int, end: int) -> str:
             nearest = found
 
     kind = nearest[1] if nearest is not None else "read"
-    if kind == "verify" and not _test_request_context(text, start):
+    if kind == "verify" and not _request_context(text, start):
         return "read"
     # A negated write is an instruction to leave the file alone: the turn
     # policy registers it as write-protected, and demanding ``file_changed``
@@ -333,6 +343,8 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
     seen: set[tuple[str, str]] = set()
     obligations: list[Obligation] = []
 
+    assignments: dict[str, list[Any]] = {}
+
     def add(kind: PropositionKind, target: str, *, whole_suite: bool = False) -> None:
         key = (kind.value, target)
         if key in seen or len(obligations) >= _MAX_OBLIGATIONS:
@@ -343,7 +355,11 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
                 id=f"v2-{kind.value}-{len(obligations) + 1}",
                 kind=kind,
                 target=target,
-                expect={"whole_suite": True} if whole_suite else {},
+                expect=(
+                    {"python_assignment": assignments[target]}
+                    if kind is PropositionKind.FILE_CHANGED and target in assignments
+                    else {"whole_suite": True} if whole_suite else {}
+                ),
                 since_seq=since_seq,
             )
         )
@@ -384,6 +400,14 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
             continue
         files.append(path)
 
+    # Only associate a literal replacement when its destination is unambiguous.
+    sources = {p for p in files if p.endswith(".py") and "write" in roles[p]}
+    replacements = list(_ASSIGNMENT.finditer(objective))
+    if len(sources) == len(replacements) == 1:
+        match = replacements[0]
+        if _request_context(objective, match.start()):
+            assignments[next(iter(sources))] = [match[1], int(match[2]), int(match[3])]
+
     # One role per file, strongest ask wins: a file mentioned twice, once to
     # read and once to change, still has to change.
     for path in files:
@@ -403,7 +427,7 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
             # 跑测试") gets no obligation: the runner check below covers it.
 
     runner = next(
-        (m for m in _TEST_RUNNER.finditer(objective) if _test_request_context(objective, m.start())),
+        (m for m in _TEST_RUNNER.finditer(objective) if _request_context(objective, m.start())),
         None,
     )
     if _requests_suite(objective):
