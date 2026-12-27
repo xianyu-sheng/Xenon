@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -1665,11 +1666,16 @@ class RaisingRollbackFinalizer(BadFinalizer):
         raise RuntimeError("rollback exploded")
 
 
-def _run_finish(finalizer):
-    ledger = Ledger.in_memory("task-1")
+def _run_finish(finalizer, *, workspace: Path | None = None):
+    spec = _calc_spec()
+    if workspace is None:
+        ledger = Ledger.in_memory(spec.task_id)
+    else:
+        spec = replace(spec, workspace=str(workspace))
+        ledger = Ledger(workspace / f"{spec.task_id}.jsonl", spec.task_id)
     runtime = _runtime(ledger, finalizer=finalizer)
     result = runtime.run(
-        _calc_spec(),
+        spec,
         ScriptedStrategy(
             [
                 CallTool(ToolIntent(capability=Capability.EDIT)),
@@ -1678,6 +1684,63 @@ def _run_finish(finalizer):
         ),
     )
     return ledger, result
+
+
+@pytest.mark.parametrize(
+    ("finalizer_cls", "attempts", "rolled_back"),
+    [
+        (BadRollbackFinalizer, ["intent", "rollback_failed"], False),
+        (RaisingRollbackFinalizer, ["intent"], False),
+        (NoRollbackFinalizer, ["intent"], False),
+        (BadFinalizer, ["intent", "rolled_back"], True),
+    ],
+)
+def test_rollback_gate_with_and_without_snapshot(
+    tmp_path: Path, capsys, finalizer_cls, attempts, rolled_back: bool
+) -> None:
+    from xenon.harness.runner import write_result
+    from xenon.mcp.server import McpServer
+    from xenon.report import main
+
+    ledger, result = _run_finish(finalizer_cls(), workspace=tmp_path)
+    # A missing rollback_failed event does not mean the rollback succeeded.
+    events = ledger.read(EventKind.DELIVERY_ATTEMPTED)
+    assert [event.payload["status"] for event in events] == attempts
+    debt = {item.obligation.id for item in result.debt}
+    assert debt == ({"finalize"} if rolled_back else {"finalize", "delivery-rollback"})
+
+    path = ledger.path
+    assert path is not None
+    original = path.read_bytes()
+    last_hash = ledger.verify().last_hash
+    server = McpServer(workspace=str(tmp_path))
+    for with_snapshot in (False, True):
+        if with_snapshot:
+            with path.with_suffix(".result.json").open("w", encoding="utf-8") as stream:
+                write_result(result, stream)
+
+        assert main([str(path), "--strict", "--json"]) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert path.read_bytes() == original
+        remote = json.loads(server.dispatch("xenon_evidence", {"ledger": str(path)}))
+        assert path.read_bytes() == original
+        assert remote["scope"]["kind"] == "task"
+        for key in ("status", "integrity", "gate", "gaps"):
+            assert remote[key] == report[key]
+
+        assert report["status"]["delivered"] is rolled_back
+        assert report["status"]["answer_verified"] is False
+        assert report["gate"]["decision"] == ("warn" if rolled_back else "block")
+        assert report["integrity"]["last_hash"] == last_hash
+        assert {gap["id"] for gap in report["gaps"]} == debt
+        snapshot = report["integrity"]["snapshot"]
+        if not with_snapshot:
+            assert snapshot["status"] == "absent"
+        elif rolled_back:
+            assert snapshot["status"] == "consistent"
+        else:
+            assert snapshot["status"] == "conflict"
+            assert set(snapshot["conflicts"]) == {"accepted", "evidence_status"}
 
 
 def test_finalizer_exception_opens_debt() -> None:
