@@ -322,37 +322,34 @@ class DashboardQueries:
 
     def _result(self) -> Any:
         run = self.last_run
+        run_path = getattr(run, "ledger_path", None)
+        if self.ledger_path is not None and (
+            not run_path or Path(run_path) != self.ledger_path
+        ):
+            return None
         return getattr(run, "result", None)
 
-    def _recorded_result(self) -> Mapping[str, Any]:
-        """Read ledger-backed evidence on resume when no live run exists."""
-
+    def _recorded_evidence(self, result: Any) -> Any:
+        """Load the selected ledger once for both status and pending work."""
         path = self.ledger_path
-        run = self.last_run
-        if path is None:
-            return {}
-        run_path = getattr(run, "ledger_path", None)
-        if run is not None and run_path and Path(str(run_path)) == path:
-            return {}
+        if path is None or result is not None:
+            return None
         try:
             from xenon.repl.kernel_evidence import load_kernel_evidence
 
-            evidence = load_kernel_evidence(path)
+            return load_kernel_evidence(path)
         except Exception:  # noqa: BLE001 — a panel fact, never a session failure
-            return {}
-        if evidence is None or not isinstance(evidence.result, Mapping):
-            return {}
-        return dict(evidence.result)
+            return None
 
-    def _evidence_view(self) -> dict[str, Any]:
+    @staticmethod
+    def _evidence_view(result: Any, evidence: Any) -> dict[str, Any]:
         """Keep receipt status and any cache warning separate on resume."""
 
-        result = self._result()
         status = getattr(result, "evidence_status", None)
         accepted = getattr(result, "accepted", None)
         warning = ""
         if status is None:
-            recorded = self._recorded_result()
+            recorded = getattr(evidence, "result", None)
             if recorded:
                 from xenon.report import snapshot_problem
 
@@ -443,10 +440,9 @@ class DashboardQueries:
         ledger = self._open_ledger()
         if ledger is not None:
             try:
-                for event in ledger.read():
-                    if str(getattr(event.kind, "value", event.kind)) == "delivered":
-                        raw = event.payload or {}
-                        payload = raw if isinstance(raw, Mapping) else None
+                from xenon.ledger.projections import delivery_record, latest_run_events
+
+                payload = delivery_record(latest_run_events(ledger.read()))
             except Exception:  # noqa: BLE001 — delivery is a panel fact
                 payload = None
         finalize: Mapping[str, Any] = {}
@@ -532,6 +528,17 @@ class DashboardQueries:
                     "user_accepted": bool(getattr(item, "user_accepted", False)),
                 }
             )
+        recorded = self._recorded_evidence(result)
+        if recorded is not None:
+            # Do not infer approval or a next action from historical audit gaps.
+            for row in recorded.evidence.get("debt", [])[:20]:
+                debt.append({
+                    "obligation_id": str(row.get("obligation_id") or ""),
+                    "kind": str(row.get("kind") or ""),
+                    "target": str(row.get("target") or ""),
+                    "reason": str(row.get("reason") or row.get("obligation_id") or "?"),
+                    "attempts": row.get("attempts"),
+                })
         return {
             "cwd": str(self.cwd),
             "models": models,
@@ -559,7 +566,7 @@ class DashboardQueries:
             },
             "status": _jsonable(facts),
             "ledger": str(ledger) if ledger else None,
-            "evidence": self._evidence_view(),
+            "evidence": self._evidence_view(result, recorded),
             "debt": debt,
             "delivery": self._delivery(),
             "approvals": [
@@ -820,6 +827,8 @@ class DashboardQueries:
     def evidence_chain(self) -> dict[str, Any]:
         """fact → verdict → claim → delivery, taken from the ledger alone."""
 
+        result = self._result()
+        view = self._evidence_view(result, self._recorded_evidence(result))
         ledger = self._open_ledger()
         if ledger is None:
             return {
@@ -827,16 +836,17 @@ class DashboardQueries:
                 "verdicts": [],
                 "claims": [],
                 "delivered": None,
-                "status": self._evidence_view()["status"],
+                "status": view["status"],
                 "projection": {},
                 "chain": None,
                 "error": "没有可读的账本",
             }
-        from xenon.ledger.projections import project
+        from xenon.ledger.projections import delivery_record, latest_run_events, project
 
+        events = latest_run_events(ledger.read())
         facts, verdicts, claims = [], [], []
         delivered = None
-        for event in ledger.read():
+        for event in events:
             kind = str(getattr(event.kind, "value", event.kind))
             payload = _jsonable(event.payload)
             # The kernel's vocabulary, not a guess: a receipt is the fact, a
@@ -850,15 +860,14 @@ class DashboardQueries:
             elif kind == "delivered":
                 delivered = {"seq": event.seq, "payload": payload}
         try:
-            evidence = project("evidence", ledger.read())
+            evidence = project("evidence", events)
         except Exception:  # noqa: BLE001
             evidence = {}
-        view = self._evidence_view()
         return {
             "facts": facts,
             "verdicts": verdicts,
             "claims": claims,
-            "delivered": delivered,
+            "delivered": delivered if delivery_record(events) else None,
             "status": view["status"],
             **({"error": view["error"]} if "error" in view else {}),
             "projection": _jsonable(evidence),
@@ -911,7 +920,14 @@ class DashboardQueries:
                 "error": "没有可读的账本",
             }
         try:
-            projection = ledger.project("plan")
+            from xenon.ledger.projections import (
+                delivery_record,
+                latest_run_events,
+                project_plan,
+            )
+
+            events = latest_run_events(ledger.read())
+            projection = project_plan(events)
         except Exception as exc:  # noqa: BLE001
             return {
                 "plan": None,
@@ -923,17 +939,8 @@ class DashboardQueries:
                 "ledger": str(self.ledger_path) if self.ledger_path else None,
                 "error": f"{type(exc).__name__}: {exc}",
             }
-        has_plan = False
-        delivered = False
-        try:
-            for event in ledger.read():
-                kind = str(getattr(event.kind, "value", event.kind))
-                if kind == "plan_proposed":
-                    has_plan = True
-                elif kind == "delivered":
-                    delivered = True
-        except Exception:  # noqa: BLE001 — status flags are optional
-            pass
+        has_plan = any(event.kind.value == "plan_proposed" for event in events)
+        delivered = bool(delivery_record(events))
 
         accepted = False
         proposed = False

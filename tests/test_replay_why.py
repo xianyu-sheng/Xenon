@@ -660,8 +660,12 @@ def test_proof_names_the_obligations_that_earned_the_label() -> None:
 
 def test_a_delivered_run_without_coverage_says_none() -> None:
     ledger = _ledger()
+    row = {"obligation_id": "old", "status": "bound"}
+    _append(ledger, EventKind.AUDIT_REPORTED, scope="preflight", coverage=[row])
+    _append(ledger, EventKind.AUDIT_REPORTED, scope="final", coverage=[])
     _append(ledger, EventKind.DELIVERED, answer="x", claims=[], verdicts=[])
-
+    assert why(ledger.read())["proof"]["obligations"] == []
+    _append(ledger, EventKind.AUDIT_REPORTED, scope="final", coverage=[row])
     assert why(ledger.read())["proof"]["obligations"] == []
 
 

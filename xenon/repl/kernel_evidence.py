@@ -186,7 +186,9 @@ def _current_approval_for_snapshot(
         }
     snapshot = getattr(repl, "_kernel_plan_approval", None)
     if isinstance(snapshot, Mapping) and str(snapshot.get("task_id") or "") == task_id:
-        return dict(snapshot)
+        evidence = load_kernel_evidence(repl._last_kernel_ledger)
+        if evidence and resolve_plan_approval(repl, evidence):
+            return dict(snapshot)
     return None
 
 
@@ -243,7 +245,7 @@ def _plan_decision_from_ledger(
     if ledger_path is None:
         return None
     try:
-        events = Ledger.open(ledger_path).read()
+        events = latest_run_events(Ledger.open(ledger_path).read())
     except Exception:  # noqa: BLE001 — an unreadable ledger means "no decision"
         return None
     latest: Mapping[str, Any] | None = None
@@ -417,6 +419,9 @@ def resolve_plan_approval(
     live = plan_approval(evidence.ledger_path, evidence.task_id)
     if live is not None:
         return live
+    # A legacy snapshot identifies a task and digest, not a particular run.
+    if len(latest_run_events(evidence.events)) != len(evidence.events):
+        return None
     snapshot = getattr(repl, "_kernel_plan_approval", None)
     if not isinstance(snapshot, Mapping):
         return None
@@ -558,14 +563,7 @@ def _human_view(evidence: KernelEvidence) -> str:
             lines.append(f"   {claim_id}: {status} {reason[:80]}")
     audits = list(evidence.evidence.get("audit") or ())
     if audits:
-        audit = next(
-            (
-                item
-                for item in reversed(audits)
-                if item.get("scope") == "final"
-            ),
-            audits[-1],
-        )
+        audit = audits[-1]
         coverage = list(audit.get("coverage") or ())
         if coverage:
             counts: dict[str, int] = {}
@@ -575,7 +573,7 @@ def _human_view(evidence: KernelEvidence) -> str:
             summary = " · ".join(
                 f"{name} {count}" for name, count in sorted(counts.items())
             )
-            lines.append(f"🧮 V2 覆盖：{len(coverage)} 项（{summary}）")
+            lines.append(f"🧮 最近审计 V2 覆盖：{len(coverage)} 项（{summary}）")
             for row in coverage:
                 if row.get("status") == "bound":
                     continue
@@ -587,7 +585,7 @@ def _human_view(evidence: KernelEvidence) -> str:
         gaps = list(audit.get("gaps") or ())
         for gap in gaps[:5]:
             lines.append(
-                f"   gap {gap.get('obligation_id') or '?'}: "
+                f"   审计时缺口 {gap.get('obligation_id') or '?'}: "
                 f"{str(gap.get('next_action') or gap.get('reason') or '')[:90]}"
             )
     debt = list(evidence.evidence.get("debt") or ())

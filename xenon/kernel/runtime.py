@@ -737,7 +737,7 @@ class LoopRuntime:
             raise ValueError(
                 f"ledger task_id {ledger_task_id!r} does not match {spec.task_id!r}"
             )
-        events = self._ledger.read()
+        events = latest_run_events(self._ledger.read())
         accepted = [
             event for event in events if event.kind is EventKind.PLAN_ACCEPTED
         ]
@@ -761,6 +761,20 @@ class LoopRuntime:
         if not plan.steps:
             raise ValueError("approved plan has no steps")
 
+        # The caller may pass the original proposal (zero baselines) or
+        # the deserialized plan. Apply the same task baseline as run() and
+        # bind the steps we will execute, before recording any approval.
+        baseline = max(
+            (
+                event.seq for event in events
+                if event.kind in (EventKind.TASK_STARTED, EventKind.INTENT_CLASSIFIED)
+            ),
+            default=0,
+        )
+        steps = tuple(self._baseline_step(step, baseline) for step in plan.steps)
+        if canonical_digest(payloads.plan(plan, steps=steps)) != stored_digest:
+            raise ValueError("execution plan digest does not match the accepted plan")
+
         self._spec = spec
         self._phase = TaskPhase.PLANNED
         self._steps = 0
@@ -775,9 +789,7 @@ class LoopRuntime:
         self._revoke_grants()
         self._plan = plan
         self._plan_since_seq = accepted_event.seq
-        self._plan_steps = tuple(
-            self._baseline_step(step) for step in plan.steps
-        )
+        self._plan_steps = steps
         self._closed_steps = set()
         self._last_closed_step = None
         self._last_closed_verdicts = ()
@@ -1314,7 +1326,7 @@ class LoopRuntime:
         raw_steps = self._disambiguate_expectations(raw_steps)
         plan = replace(plan, steps=raw_steps)
         self._plan_since_seq = self._ledger.watermark()
-        steps = tuple(self._baseline_step(step) for step in raw_steps)
+        steps = tuple(self._baseline_step(step, self._run_start_seq) for step in raw_steps)
         payload = {"plan": payloads.plan(plan, steps=steps)}
         if updated:
             self._append(EventKind.PLAN_UPDATED, EventSource.RUNTIME, payload)
@@ -1473,15 +1485,17 @@ class LoopRuntime:
         # The obligation set moved; force the index to re-derive it.
         self._obligation_signature = None
 
-    def _baseline_step(self, step: StepContract) -> StepContract:
+    def _baseline_step(self, step: StepContract, baseline: int) -> StepContract:
         expects = tuple(
-            self._baseline_obligation(item) for item in step.expects
+            self._baseline_obligation(item, baseline) for item in step.expects
         )
         if expects == step.expects:
             return step
         return replace(step, expects=expects)
 
-    def _baseline_obligation(self, obligation: Obligation) -> Obligation:
+    def _baseline_obligation(
+        self, obligation: Obligation, baseline: int | None = None
+    ) -> Obligation:
         if obligation.since_seq:
             return obligation
         # Task scope, not round scope.  A fact produced in an earlier plan
@@ -1490,7 +1504,9 @@ class LoopRuntime:
         # recorded, instead of reporting "no changed file fact" and pushing the
         # model to edit the same file again (observed on SmartBench #26 with
         # v4-pro: one bound V2 row and two unresolved V1 rows for one write).
-        return replace(obligation, since_seq=self._run_start_seq)
+        return replace(
+            obligation, since_seq=self._run_start_seq if baseline is None else baseline
+        )
 
     def _call_tool(self, action: CallTool) -> TaskResult | None:
         try:

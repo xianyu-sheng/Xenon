@@ -420,6 +420,25 @@ def test_a_resumed_ledger_supplies_evidence_without_a_live_run(
         "accepted": True,
     }
 
+    # Start another run under the same task ID. Neither the old delivery
+    # nor the in-memory result of another task can describe this prefix.
+    log = Ledger.open(ledger)
+    log.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "again"})
+    log.append(EventKind.DEBT_OPENED, EventSource.GATE,
+               {"obligation_id": "check", "reason": "rerun", "attempts": 2})
+    snap = queries.snapshot()
+    assert [row["reason"] for row in snap["debt"]] == ["rerun"]
+    assert snap["delivery"] is None
+    chain = queries.evidence_chain()
+    assert chain["delivered"] is None and not chain["facts"]
+    assert chain["chain"]["events"] == len(log.read())
+    queries.host.last_run = _Run(tmp_path / "other.jsonl", result=_Result())
+    snap = queries.snapshot()
+    assert snap["evidence"]["accepted"] is False
+    assert snap["debt"][0]["attempts"] == 2
+    log.append(EventKind.DEBT_CLOSED, EventSource.GATE, {"obligation_id": "check"})
+    assert queries.snapshot()["debt"] == []
+
 
 def test_plan_projection_is_read_from_the_ledger(tmp_path: Path) -> None:
     ledger = _ledger(tmp_path)
@@ -493,6 +512,21 @@ def test_the_operators_approval_is_the_authority(tmp_path: Path, monkeypatch) ->
     assert payload["accepted"] is True
     assert payload["proposed"] is False
     assert payload["rejected"] is False
+
+    # Neither an earlier delivery nor an approval for the same plan in a
+    # previous run can count as the operator's consent for a fresh start.
+    log = Ledger.open(ledger)
+    log.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "done"})
+    _plan_only_ledger(tmp_path)
+    evidence = kernel_evidence.load_kernel_evidence(ledger)
+    repl = _Repl()
+    repl._kernel_plan_approval = {
+        "task_id": "t-1", "status": "approved",
+        "plan_digest": kernel_evidence.accepted_plan_digest(evidence),
+    }
+    payload = DashboardQueries(_StubHost(tmp_path, ledger=ledger, repl=repl)).plan()
+    assert payload["proposed"] and not payload["accepted"]
+    assert payload["plan"]["versions"] == 2
 
 
 def test_a_rejected_plan_is_reported_as_rejected(tmp_path: Path, monkeypatch) -> None:

@@ -1326,20 +1326,22 @@ def why(events: Iterable[Any]) -> dict[str, Any]:
         str(item.get("reason") or item.get("obligation_id") or "") for item in map(_payload, pending)
     ]
     proof: dict[str, Any] = {}
-    obligations: list[dict[str, Any]] = []
-    for event in events:
-        kind = getattr(getattr(event, "kind", None), "value", "")
-        if kind == "audit_reported":
-            # The *coverage* is what the audit bound each declared obligation to.
-            # Without it, `evidence: verified` is a word with no denominator: a
-            # run whose only obligation was `no_stray_changes` (satisfied by a
-            # workspace probe) reads exactly like one whose edits were bound to
-            # file facts.  Last observation wins: that is the audit the delivery
-            # decision used.
-            items = _payload(event).get("coverage") or ()
-            if items:
-                obligations = [_obligation_row(item) for item in items]
     if delivered:
+        # Only the last audit before this delivery can explain it. Empty
+        # coverage supersedes an earlier preflight, and a previous delivery
+        # cannot lend its proof to a later one.
+        obligations: list[dict[str, Any]] = []
+        seen_delivery = False
+        for event in reversed(events):
+            kind = getattr(getattr(event, "kind", None), "value", "")
+            if kind == "delivered":
+                if seen_delivery:
+                    break
+                seen_delivery = True
+            elif seen_delivery and kind == "audit_reported":
+                items = _payload(event).get("coverage") or ()
+                obligations = [_obligation_row(item) for item in items]
+                break
         finalize = delivery.get("finalize") or {}
         verdicts = delivery.get("verdicts") or ()
         proof = {

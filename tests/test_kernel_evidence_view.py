@@ -418,3 +418,11 @@ def test_evidence_human_shows_v2_coverage(tmp_path: Path, monkeypatch) -> None:
     assert "V2 覆盖" in rendered
     assert "mul-created" in rendered
     assert "create calc/mul.py" in rendered
+    assert "审计时缺口" in rendered
+    assert "未满足证据" not in rendered
+    ledger.append(EventKind.AUDIT_REPORTED, EventSource.GATE,
+                  {"scope": "preflight", "coverage": []})
+    current = load_kernel_evidence(path)
+    assert current is not None
+    assert "mul-created" not in render_kernel_evidence(current)
+    assert len(current.evidence["audit"]) == 2

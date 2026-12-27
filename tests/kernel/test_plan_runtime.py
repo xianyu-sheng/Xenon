@@ -1158,6 +1158,24 @@ def test_resume_planned_rejects_wrong_digest_and_missing_approval() -> None:
             approval_id="approval-1",
         )
 
+    # The right digest must not authorize a different executable plan.
+    digest = _ledger_plan_digest(ledger)
+    before = ledger.read()
+    with pytest.raises(ValueError, match="digest"):
+        _runtime(ledger).resume_planned(
+            _calc_spec(), ScriptedStrategy([]), replace(plan, steps=plan.steps[:1]),
+            plan_digest=digest, approval_id="approval-1",
+        )
+    assert ledger.read() == before
+
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "again"})
+    with pytest.raises(ValueError, match="no accepted plan"):
+        _runtime(ledger).resume_planned(
+            _calc_spec(), ScriptedStrategy([]), plan,
+            plan_digest=digest, approval_id="approval-2",
+        )
+    assert not ledger.read(EventKind.PLAN_APPROVED)
+
 
 def test_resume_planned_rejects_plan_mode_and_missing_accepted_plan() -> None:
     fresh = Ledger.in_memory("task-1")
