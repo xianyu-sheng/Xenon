@@ -39,6 +39,7 @@ from xenon.kernel.contracts import (
     VcsCommit,
     VcsPush,
 )
+from xenon.kernel.paths import python_test_selectors
 from xenon.kernel.protocols import BoundToolPolicy
 from xenon.nodes.tool_executor import ToolExecuteResult, ToolExecutor
 
@@ -183,14 +184,7 @@ def _test_target(
     if explicit:
         return str(explicit)
     command = str(meta.get("command") or params.get("command") or "")
-    for token in command.replace("\\", "/").split():
-        candidate = token.strip("\"'")
-        if ".py::" in candidate or (candidate.endswith(".py") and "test" in candidate.lower()):
-            return candidate
-    # Nothing specific was named: this ran *the whole suite*.  Returning the
-    # command string here would produce a "target" that no obligation can ever
-    # match, so "the tests I care about passed" could never be proven.
-    return ""
+    return ",".join(python_test_selectors(command))
 
 
 def _commit_sha(*texts: Any) -> str:

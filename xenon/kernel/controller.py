@@ -38,7 +38,7 @@ from xenon.kernel.contracts import (
     VerificationStage,
     WorkspaceProbe,
 )
-from xenon.kernel.paths import path_key
+from xenon.kernel.paths import path_key, python_test_selectors
 from xenon.ledger.events import (
     EventKind,
     effect_from_payload,
@@ -162,26 +162,27 @@ def _limited_test_run(run: TestRun, target: str, *, whole_suite: bool = False) -
         for token in tokens
     ):
         return True
-    # Aggregate counts do not identify a named node within a file either.
-    scopes = tokens if run.target == run.command else [run.target]
-    return bool(target and any(
-        scope != target and _test_target_match(scope, target) for scope in scopes
-    ))
+    if not target or (not run.target and target == run.framework):
+        return False
+    return target not in _test_scopes(run)
+
+
+def _test_scopes(run: TestRun) -> tuple[str, ...]:
+    # Do not split a serialized target on commas: pytest parameter IDs may
+    # contain them. Older gateways also retained only the first selector.
+    files = python_test_selectors(run.command)
+    if files and run.target in ("", run.command, files[0], ",".join(files)):
+        return files
+    return (run.target,)
 
 
 def _test_matches(effect: TestRun, target: str) -> bool:
     if not target:
         return True
-    if not effect.target:
-        # Aggregate counts do not identify which files were collected.
-        return target == effect.framework
-    if _test_target_match(effect.target, target):
+    if not effect.target and target == effect.framework:
         return True
-    # Older receipts sometimes recorded the command itself as the target.
-    # Never match a basename, prefix or unrelated flag by substring.
-    return effect.target == effect.command and any(
-        _test_target_match(token.strip("\"'"), target)
-        for token in effect.command.split()
+    return any(_test_target_match(item, target) for item in _test_scopes(effect)) or any(
+        _test_target_match(node, target) for node, _ in effect.cases
     )
 
 
@@ -332,10 +333,10 @@ class ClaimResolver:
             whole_suite = bool(claim.expect.get("whole_suite"))
             # Select attempts before checking success. Filtering first resurrects
             # an older pass after a failed, timed out or empty rerun.
-            latest: dict[tuple[str, str], Fact] = {}
+            latest: dict[tuple[str, tuple[str, ...]], Fact] = {}
             # A workspace change expires passes, but cannot prove a failed
             # target was repaired. Only a matching retry can do that.
-            pending: set[tuple[str, str]] = set()
+            pending: set[tuple[str, tuple[str, ...]]] = set()
             missing = "no passing test fact for target"
             for fact in facts:
                 run = fact.effect
@@ -357,11 +358,18 @@ class ClaimResolver:
                     and run.passed > 0 and not (run.failed or run.errors or run.exit_code)
                     and not incomplete
                 )
-                scope = (run.framework, run.target)
+                selectors = _test_scopes(run)
+                if claim.target and len(selectors) > 1:
+                    # Totals across files cannot prove a per-file minimum.
+                    observed = [outcome for node, outcome in run.cases
+                                if node == claim.target or node.startswith(claim.target + "::")]
+                    limited |= (run.case_coverage != "complete" or len(observed) < minimum
+                                or any(outcome != "passed" for outcome in observed))
+                scope = (run.framework, selectors)
                 if not claim.target and not whole_suite:
                     # A directory selector may have no structured file target.
                     if not run.target and _limited_test_run(run, "", whole_suite=True):
-                        scope = (run.framework, run.command)
+                        scope = (run.framework, (run.command,))
                     if not passed:
                         pending.add(scope)
                     elif not limited:

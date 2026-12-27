@@ -308,6 +308,29 @@ def test_unscoped_pass_cannot_hide_another_failed_target():
             _append(ledger, (TestRun(target="a.py", tests_run=1, passed=1),))
             assert resolver.resolve(generic, ledger).status.value == "bound"
 
+    # Legacy commands only stored the first path. Structured calls store both.
+    command = "python -m pytest a.py b.py -q"
+    for recorded in ("a.py", "a.py,b.py", command):
+        ledger = _ledger()
+        _append(ledger, (other,))
+        _append(ledger, (TestRun(target=recorded, command=command, failed=1),),
+                status=ReceiptStatus.FAILED)
+        _append(ledger, (TestRun(target="a.py", tests_run=1, passed=1),))
+        assert resolver.resolve(generic, ledger).status.value == "unresolved"
+        assert resolver.resolve(named, ledger).status.value == "unresolved"
+        green = TestRun(target=recorded, command=command, tests_run=2, passed=2)
+        _append(ledger, (green,))
+        assert resolver.resolve(generic, ledger).status.value == "ambiguous"
+        assert resolver.resolve(named, ledger).status.value == "unresolved"
+        _append(ledger, (TestRun(
+            target=recorded, command=command, tests_run=2, passed=2,
+            cases=(("a.py::test_a", "passed"), ("b.py::test_b", "passed")),
+            case_coverage="complete",
+        ),))
+        assert resolver.resolve(named, ledger).status.value == "bound"
+        strict = _claim(PropositionKind.TEST_PASSED, "b.py", min_passed=2)
+        assert resolver.resolve(strict, ledger).status.value == "unresolved"
+
 
 def test_ambiguous_without_target_is_explicit() -> None:
     ledger = _ledger()
