@@ -16,10 +16,12 @@ OLD = {"shipping.py": b"def fee(n): return 0\n"}
 NEW = {"shipping.py": b"def fee(n): return 8 if n < 200 else 0\n"}
 
 
-def pair(tmp_path, old=OLD, new=NEW, materials=MATERIAL):
+def pair(tmp_path, old=OLD, new=NEW, materials=MATERIAL, ledger=None):
     return Regression(
         tmp_path / "runs",
-        Ledger.open(tmp_path / "task.jsonl", task_id="order"),
+        ledger
+        if ledger is not None
+        else Ledger.open(tmp_path / "task.jsonl", task_id="order"),
         materials,
         old,
         new,
@@ -164,6 +166,33 @@ def test_replaced_workspace_and_changed_ledger(tmp_path):
         trial.report()
 
 
+@pytest.mark.parametrize("mode", ["plain", "keyed", "memory"])
+def test_changed_ledger_after_clean_pair(tmp_path, mode):
+    from xenon.ledger import LedgerError
+
+    key = b"fixture" if mode == "keyed" else None
+    path = tmp_path / "trial.jsonl"
+    ledger = (
+        Ledger.in_memory("order")
+        if mode == "memory"
+        else Ledger.open(path, task_id="order", hmac_key=key)
+    )
+    trial = pair(tmp_path, ledger=ledger)
+    trial.run("baseline")
+    trial.run("candidate")
+    assert trial.report()["verdict"] == "fixed_for_scenario"
+    if mode == "memory":
+        ledger.read()[0].payload["requirement"] = "changed"
+    else:
+        raw = path.read_bytes()
+        path.write_bytes(raw.replace(b"Below 200 charge 8", b"Below 200 charge 9", 1))
+        disk = Ledger.open(path, hmac_key=key)
+        assert disk.last_hash() == ledger.last_hash()
+        assert not disk.verify().valid
+    with pytest.raises(LedgerError):
+        trial.report()
+
+
 def test_same_snapshot_not_proof(tmp_path):
     trial = pair(tmp_path, new=OLD)
     trial.run("baseline")
@@ -192,3 +221,19 @@ def test_same_line_different_assertion_is_not_a_pair(tmp_path):
     trial.run("baseline")
     trial.run("candidate")
     assert trial.report()["verdict"] == "unverified"
+
+
+def test_verified_disk_snapshot_must_match_the_trial(tmp_path):
+    from xenon.ledger import EventKind, EventSource, LedgerError
+
+    trial = pair(tmp_path)
+    snapshot = trial.ledger.verified_snapshot()
+    assert snapshot[0] is not trial.ledger.read()[0]
+    trial.ledger.read()[0].payload["requirement"] = "local change"
+    with pytest.raises(LedgerError, match="changed on disk"):
+        trial.report()
+    other = Ledger.open(trial.ledger.path)
+    other.append(EventKind.TRACE_GAP, EventSource.RUNTIME, {})
+    assert other.verify().valid
+    with pytest.raises(LedgerError, match="changed on disk"):
+        trial.report()

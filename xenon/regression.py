@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from xenon.catalog.gateway import LegacyToolGateway
 from xenon.catalog.specs import CORE_SPECS, LEGACY_SPECS
 from xenon.kernel.contracts import ToolCall
-from xenon.ledger import EventKind, EventSource, Ledger, LedgerError
+from xenon.ledger import EventKind, EventSource, Ledger
 from xenon.ledger.case_history import case_history
 from xenon.ledger.events import canonical_digest, receipt_event_payload
 
@@ -273,15 +273,7 @@ class Regression:
         )
 
     def report(self):
-        events = self.ledger.read()
-        if self.ledger.path:
-            disk = Ledger.open(self.ledger.path, task_id=self.ledger.task_id)
-            if (
-                disk.load_error
-                or disk.truncated_tail
-                or disk.last_hash() != self.ledger.last_hash()
-            ):
-                raise LedgerError("trial ledger changed on disk")
+        events = self.ledger.verified_snapshot()
         rows = []
         audit = []
         for event in events[1:]:
@@ -340,7 +332,7 @@ class Regression:
             or self.manifest != freeze["files"]
         ):
             return "needs_human_review"
-        if audit or len(events) != 1 + 2 * len(rows) or not self.ledger.verify().valid:
+        if audit or len(events) != 1 + 2 * len(rows):
             return "needs_human_review"
         if [r["role"] for r in rows] != ["baseline", "candidate"]:
             return "unverified"
