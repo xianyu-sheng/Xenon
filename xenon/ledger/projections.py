@@ -50,6 +50,36 @@ def latest_run_events(events: tuple[Event, ...]) -> tuple[Event, ...]:
     return events
 
 
+def open_debt_events(events: Iterable[Event]) -> list[Event]:
+    """Current obligations in opening order, retaining the actual source events.
+
+    Replacing a named record preserves its slot. A close followed by a
+    reopen creates a new slot. Anonymous entries cannot safely be matched.
+    """
+    pending: dict[str | int, Event] = {}
+    started = False
+    for index, event in enumerate(events):
+        kind = getattr(event, "kind", None)
+        kind = getattr(kind, "value", kind)
+        if kind == EventKind.TASK_STARTED:
+            # Match latest_run_events, including legacy pre-start metadata.
+            if started:
+                pending.clear()
+            started = True
+        elif kind in (EventKind.DEBT_OPENED, EventKind.DEBT_CLOSED):
+            payload = getattr(event, "payload", None)
+            key = str(payload.get("obligation_id") or "") if isinstance(payload, dict) else ""
+            if kind == EventKind.DEBT_OPENED:
+                pending[key or index] = event
+            elif key:
+                pending.pop(key, None)
+    return list(pending.values())
+
+
+def _current_debt(events: Sequence[Event]) -> list[dict[str, Any]]:
+    return [dict(event.payload or {}) for event in open_debt_events(events)]
+
+
 def delivery_record(events: Sequence[Event]) -> Mapping[str, Any]:
     """Read the last delivery in an already scoped run, independent of finalization."""
     for event in reversed(events):
@@ -76,7 +106,7 @@ def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
             "pushes": [],
             "claims": [],
             "resolutions": [],
-            "debt": [],
+            "debt": _current_debt(events),
             "delivered": None,
             "finalized": None,
             "resumable": False,
@@ -85,7 +115,6 @@ def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
     )
     artifacts: set[str] = set()
     created: set[str] = set()
-    debt: dict[str, Any] = {}
 
     for event in events:
         payload = event.payload or {}
@@ -163,13 +192,6 @@ def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
             state["claims"].append(dict(payload))
         elif event.kind is EventKind.CLAIM_RESOLVED:
             state["resolutions"].append(dict(payload))
-        elif event.kind is EventKind.DEBT_OPENED:
-            obligation_id = str(payload.get("obligation_id") or "")
-            if obligation_id:
-                debt[obligation_id] = dict(payload)
-        elif event.kind is EventKind.DEBT_CLOSED:
-            obligation_id = str(payload.get("obligation_id") or "")
-            debt.pop(obligation_id, None)
         elif event.kind is EventKind.DELIVERED:
             state["delivered"] = dict(payload)
         elif event.kind is EventKind.DELIVERY_ATTEMPTED:
@@ -186,7 +208,6 @@ def project_task_state(events: Sequence[Event]) -> dict[str, Any]:
 
     state["artifacts"] = sorted(artifacts)
     state["created_artifacts"] = sorted(created)
-    state["debt"] = [debt[key] for key in sorted(debt)]
     return state
 
 
@@ -226,7 +247,7 @@ def project_evidence(events: Sequence[Event]) -> dict[str, Any]:
             "claims": [],
             "resolutions": [],
             "verdicts": [],
-            "debt": [],
+            "debt": _current_debt(events),
             "audit": [],
             "deliveries": [],
             "finalized": None,
@@ -252,15 +273,6 @@ def project_evidence(events: Sequence[Event]) -> dict[str, Any]:
             state["resolutions"].append(dict(payload))
         elif event.kind is EventKind.STEP_VERDICT:
             state["verdicts"].append(dict(payload))
-        elif event.kind is EventKind.DEBT_OPENED:
-            state["debt"].append(dict(payload))
-        elif event.kind is EventKind.DEBT_CLOSED:
-            obligation_id = payload.get("obligation_id")
-            state["debt"] = [
-                item
-                for item in state["debt"]
-                if item.get("obligation_id") != obligation_id
-            ]
         elif event.kind is EventKind.AUDIT_REPORTED:
             state["audit"].append(dict(payload))
         elif event.kind in (EventKind.DELIVERY_ATTEMPTED, EventKind.DELIVERED):
@@ -279,7 +291,7 @@ def project_evidence(events: Sequence[Event]) -> dict[str, Any]:
 
 def project_audit(events: Sequence[Event]) -> dict[str, Any]:
     state = _base("audit", events)
-    state.update({"obligations": [], "debt": [], "coverage": [], "gaps": []})
+    state.update({"obligations": [], "debt": _current_debt(events), "coverage": [], "gaps": []})
     for event in events:
         payload = event.payload or {}
         if event.kind is EventKind.AUDIT_REPORTED:
@@ -288,15 +300,6 @@ def project_audit(events: Sequence[Event]) -> dict[str, Any]:
             state["obligations"].extend(
                 dict(item) for item in payload.get("obligations") or ()
             )
-        elif event.kind is EventKind.DEBT_OPENED:
-            state["debt"].append(dict(payload))
-        elif event.kind is EventKind.DEBT_CLOSED:
-            obligation_id = payload.get("obligation_id")
-            state["debt"] = [
-                item
-                for item in state["debt"]
-                if item.get("obligation_id") != obligation_id
-            ]
     return state
 
 

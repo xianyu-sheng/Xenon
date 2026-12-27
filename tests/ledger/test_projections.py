@@ -107,23 +107,39 @@ def test_evidence_projection_tracks_claims_and_receipts() -> None:
 
 
 def test_debt_open_and_close_updates_audit_and_evidence() -> None:
+    from xenon.replay import open_debt_events, why
+
     ledger = Ledger.in_memory("t1")
-    ledger.append(
-        EventKind.DEBT_OPENED,
-        EventSource.GATE,
-        {"obligation_id": "o1", "reason": "missing test"},
-        ts=TS,
-    )
-    ledger.append(
-        EventKind.DEBT_CLOSED,
-        EventSource.GATE,
-        {"obligation_id": "o1", "reason": "test passed"},
-        ts=TS,
-    )
-    audit = project_audit(ledger.read())
-    evidence = project_evidence(ledger.read())
-    assert audit["debt"] == []
-    assert evidence["debt"] == []
+    start, opened, closed = EventKind.TASK_STARTED, EventKind.DEBT_OPENED, EventKind.DEBT_CLOSED
+    for kind, key, reason, expected in (
+        (start, None, "", []),
+        (opened, "B", "first", [2]),
+        (opened, "A", "other", [2, 3]),
+        (opened, "B", "second", [4, 3]),
+        (opened, None, "anon", [4, 3, 5]),
+        (opened, "", "empty", [4, 3, 5, 6]),
+        (closed, None, "", [4, 3, 5, 6]),
+        (closed, "", "", [4, 3, 5, 6]),
+        (closed, "B", "test passed", [3, 5, 6]),
+        (opened, "B", "third", [3, 5, 6, 10]),
+        (start, None, "", []),
+        (opened, "A", "new run", [12]),
+        (closed, "A", "fixed", []),
+    ):
+        payload = {"reason": reason}
+        if key is not None:
+            payload["obligation_id"] = key
+        ledger.append(kind, EventSource.GATE, payload, ts=TS)
+        events = ledger.read()
+        rows = [events[seq - 1].payload for seq in expected]
+        assert [e.seq for e in open_debt_events(events)] == expected
+        assert why(events)["open_debt"] == [row["reason"] for row in rows]
+        for project in (project_task_state, project_evidence, project_audit):
+            assert project(events)["debt"] == rows
+
+    assert ledger.verify().valid
+    assert ledger.project("audit", up_to_seq=4)["debt"][0]["reason"] == "second"
+    assert len(ledger.read(kind=opened)) == 7
 
 
 def test_project_all_and_unknown_projection() -> None:

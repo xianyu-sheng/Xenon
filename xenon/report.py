@@ -27,9 +27,13 @@ from xenon.kernel.controller import ClaimResolver, facts_from_events
 from xenon.kernel.lookup import answer_fact
 from xenon.kernel.paths import path_key
 from xenon.kernel.view_consistency import check as check_view
-from xenon.ledger.projections import delivery_record, latest_run_events
+from xenon.ledger.projections import (
+    delivery_record,
+    latest_run_events,
+    open_debt_events,
+)
 from xenon.ledger.store import Ledger
-from xenon.replay import open_debt_events, resolve_ledger
+from xenon.replay import resolve_ledger
 from xenon.utils.redact import redact_text
 
 SCHEMA = "xenon.delivery_report/v1"

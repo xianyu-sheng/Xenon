@@ -23,7 +23,11 @@ from xenon.kernel.failure_advice import (
     advice_for_failure,
     advice_for_run_failure,
 )
-from xenon.ledger.projections import delivery_record, latest_run_events
+from xenon.ledger.projections import (
+    delivery_record,
+    latest_run_events,
+    open_debt_events,
+)
 from xenon.mcp.checkpoints import MATCH_LINE_CAP
 
 __all__ = [
@@ -424,23 +428,6 @@ def _observation_key(effect: dict[str, Any]) -> tuple | None:
         str(effect.get("passed")),
         str(effect.get("skipped")),
     )
-
-
-def open_debt_events(events: Iterable[Any]) -> list[Any]:
-    """Latest outstanding obligation records, in opening order."""
-    pending: dict[str | int, Any] = {}
-    for index, event in enumerate(events):
-        kind = _kind_of(event)
-        if kind not in ("debt_opened", "debt_closed"):
-            continue
-        item = _payload(event)
-        key = str(item.get("obligation_id") or "")
-        if kind == "debt_opened":
-            # Anonymous records cannot safely close or replace each other.
-            pending[key or index] = event
-        elif key:
-            pending.pop(key, None)
-    return list(pending.values())
 
 
 def metrics(events: Sequence[Any]) -> dict[str, Any]:
