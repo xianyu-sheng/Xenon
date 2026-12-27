@@ -24,6 +24,7 @@ from xenon.kernel.failure_advice import (
     advice_for_run_failure,
 )
 from xenon.ledger.projections import delivery_record, latest_run_events
+from xenon.mcp.checkpoints import MATCH_LINE_CAP
 
 __all__ = [
     "blocking_reason",
@@ -334,13 +335,34 @@ def _checkpoint_line(payload, previous):
             i = diff["claim_index"]
             label = diff.get("symbol", f"text#{i}")
             side = "before" if diff["action"] == "delete" else "after"
-            spans = [f"{d['start']}-{d['end']}" for d in diff.get(side) or []]
-            if i in locations:
-                spans = list(map(str, locations[i][side] or []))
-            where = " lines " + ",".join(spans) if spans else ""
+            detail = _hit_detail(diff, locations.get(i), side)
             prior = f" (previous change #{previous[i]})" if i in previous else ""
-            parts.append(f"{diff['action']} {label}{where}{prior}")
+            parts.append(f"{diff['action']} {label}{detail}{prior}")
     return " | ".join(parts)
+
+
+def _hit_detail(diff, location, side):
+    """Net count and hit positions. Two line lists never imply the edited line."""
+    detail = ""
+    if "count" in diff:
+        sign = "+" if diff["action"] == "add" else "-"
+        detail = f" net {sign}{diff['count']}"
+    if location is not None:
+        before = _line_list(location.get("before"))
+        after = _line_list(location.get("after"))
+        detail += f" hits before {before} -> after {after}"
+        if location.get("truncated"):
+            detail += f" (truncated at {MATCH_LINE_CAP})"
+        return detail
+    # Without positions, keep the per-side spans that older records carry.
+    spans = [f"{d['start']}-{d['end']}" for d in diff.get(side) or []]
+    if spans:
+        detail += " lines " + ",".join(spans)
+    return detail
+
+
+def _line_list(lines):
+    return "lines " + ",".join(map(str, lines)) if lines else "none"
 
 
 def timeline(
