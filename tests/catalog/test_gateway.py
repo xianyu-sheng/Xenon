@@ -148,8 +148,29 @@ def test_failed_edit_cannot_create_a_file_fact(tmp_path: Path):
         Services(str(tmp_path)),
     )
     assert receipt.status is ReceiptStatus.FAILED
+    assert "missing.py" in receipt.observation and "文件不存在" in receipt.observation
     assert not (tmp_path / "missing.py").exists()
     assert EffectKind.FS_WRITE in receipt.declared_effects
+    assert EffectKind.FS_WRITE not in receipt.observed_effects
+
+    # Real runtime without a result store: point to the bad edit even
+    # when the preceding valid edits were all cancelled.
+    target = tmp_path / "calc.py"
+    target.write_text("a = 1\nprivate_marker = 42\n")
+    valid = {"file_path": "calc.py", "old_text": "a = 1", "new_text": "a = 2"}
+    wrong = dict(valid, old_text="a = 3")
+    receipt = _local(tmp_path).execute(
+        ToolCall(spec_name="apply_patch", params={"edits": [valid, wrong]}),
+        Services(str(tmp_path)),
+    )
+    assert receipt.status is ReceiptStatus.FAILED
+    assert target.read_text() == "a = 1\nprivate_marker = 42\n"
+    assert "第 1 项" in receipt.observation and "calc.py" in receipt.observation
+    assert "未找到匹配文本" in receipt.observation
+    assert "第 0 项" not in receipt.observation
+    assert "tool_result_read" not in receipt.observation
+    assert "private_marker" not in receipt.observation
+    assert receipt.error == "批量编辑预检失败，未修改任何文件"
     assert EffectKind.FS_WRITE not in receipt.observed_effects
 
 

@@ -123,6 +123,28 @@ def _list_view(raw: dict[str, Any], evidence: str, result_id: str) -> str:
     )
 
 
+def _mutation_errors(raw: dict[str, Any], *, cached: bool) -> str:
+    results = raw.get("results")
+    if not isinstance(results, list):
+        return ""
+    detail = []
+    for row in results:
+        if not isinstance(row, dict) or not row.get("error"):
+            continue
+        reason = str(row["error"])
+        if reason == "事务包含无效操作，已整体取消":
+            continue
+        idx = row.get("index")
+        where = row.get("file") or row.get("path") or "?"
+        label = f"第 {idx} 项" if idx is not None else "项"
+        # Uncached receipts only need the reason. The following lines
+        # may contain a nearby source excerpt from a failed text match.
+        if not cached:
+            reason = reason.partition("\n")[0]
+        detail.append(f"- {label}（{where}）：{reason}")
+    return "逐项诊断:\n" + "\n".join(detail) if detail else ""
+
+
 def _mutation_view(
     raw: dict[str, Any], evidence: str, result_id: str, tool: str
 ) -> str:
@@ -159,18 +181,8 @@ def _mutation_view(
             err = f"{err}{hint}" if err else hint
         if err:
             parts.append("错误: " + err)
-        results = raw.get("results") or []
-        if isinstance(results, list):
-            detail = []
-            for r in results:
-                if isinstance(r, dict) and r.get("error"):
-                    idx = r.get("index")
-                    where = r.get("file") or r.get("path") or "?"
-                    label = f"第 {idx} 项" if idx is not None else "项"
-                    detail.append(f"- {label}（{where}）：{r['error']}")
-            if detail:
-                parts.append("逐项诊断:")
-                parts.extend(detail)
+        if detail := _mutation_errors(raw, cached=True):
+            parts.append(detail)
     return "\n".join(parts)
 
 
@@ -182,9 +194,12 @@ def build_model_observation(
 ) -> str | None:
     """Return a bounded structured view, or ``None`` to keep legacy text."""
 
-    if not result_id:
-        return None
     payload = raw if isinstance(raw, dict) else {}
+    if not result_id:
+        if tool in {"apply_patch", "batch_edit", "batch_write"} and payload.get("success") is False:
+            if detail := _mutation_errors(payload, cached=False):
+                return (evidence + "\n" + detail)[:MAX_MODEL_CHARS]
+        return None
     if tool in {"command", "run_script", "run_tests"}:
         view = _command_view(payload, evidence, result_id)
     elif tool == "read_file":

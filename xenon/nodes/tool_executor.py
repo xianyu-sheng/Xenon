@@ -748,7 +748,7 @@ class ToolExecutor:
                 )
             result_id = f"tr_{execution_id}"
             raw_sha256 = ""
-            model_observation: str | None = None
+            cached_id = ""
             store = self._ensure_result_store(context)
             if store is not None and tool_name != "tool_result_read":
                 meta = store.record(
@@ -769,9 +769,8 @@ class ToolExecutor:
                 if meta is not None:
                     result_id = meta.result_id
                     raw_sha256 = meta.raw_sha256
-                    model_observation = build_model_observation(
-                        tool_name, raw, observation, result_id
-                    )
+                    cached_id = result_id
+            model_observation = build_model_observation(tool_name, raw, observation, cached_id)
             tracker_metadata: dict[str, Any] = {}
             if isinstance(raw, dict):
                 for key in (
