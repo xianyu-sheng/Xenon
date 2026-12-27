@@ -441,6 +441,10 @@ def test_the_gateway_records_a_whole_suite_run_as_no_target():
     assert _test_target({"command": "python -m pytest -q"}, {}) == ""
     command = 'pytest "tests/with space/test_a.py" test_b.py::test_sum[1,2] -q'
     assert _test_target({"command": command}, {}) == "tests/with space/test_a.py,test_b.py::test_sum[1,2]"
+    for option in ("--junitxml", "--log-file", "-c", "--ignore"):
+        cmd = f'pytest {option} report.py test_a.py "other suite"'
+        assert _test_target({"command": cmd}, {}) == "test_a.py,other suite"
+    assert _test_target({"command": "pytest --plugin-option report.py"}, {}) == ""
     node = "tests/test_a.py::test_add"
     assert _test_target({"command": f"python -m pytest {node} -q"}, {}) == node
     assert (

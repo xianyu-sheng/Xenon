@@ -162,18 +162,21 @@ def _limited_test_run(run: TestRun, target: str, *, whole_suite: bool = False) -
         for token in tokens
     ):
         return True
+    scopes = _test_scopes(run)
+    if not scopes:
+        return True
     if not target or (not run.target and target == run.framework):
         return False
-    return target not in _test_scopes(run)
+    return target not in scopes
 
 
 def _test_scopes(run: TestRun) -> tuple[str, ...]:
     # Do not split a serialized target on commas: pytest parameter IDs may
     # contain them. Older gateways also retained only the first selector.
-    files = python_test_selectors(run.command)
-    if files and run.target in ("", run.command, files[0], ",".join(files)):
-        return files
-    return (run.target,)
+    selectors = python_test_selectors(run.command, run.target)
+    if selectors is None:
+        return ()
+    return selectors or ("",)
 
 
 def _test_matches(effect: TestRun, target: str) -> bool:
@@ -181,7 +184,12 @@ def _test_matches(effect: TestRun, target: str) -> bool:
         return True
     if not effect.target and target == effect.framework:
         return True
-    return any(_test_target_match(item, target) for item in _test_scopes(effect)) or any(
+    scopes = _test_scopes(effect)
+    # An ambiguous failed attempt may invalidate prior evidence, but cannot
+    # prove a target just because a legacy receipt named it.
+    if not scopes:
+        return True
+    return any(_test_target_match(item, target) for item in scopes) or any(
         _test_target_match(node, target) for node, _ in effect.cases
     )
 
@@ -368,7 +376,9 @@ class ClaimResolver:
                 scope = (run.framework, selectors)
                 if not claim.target and not whole_suite:
                     # A directory selector may have no structured file target.
-                    if not run.target and _limited_test_run(run, "", whole_suite=True):
+                    if not selectors or (
+                        selectors == ("",) and _limited_test_run(run, "", whole_suite=True)
+                    ):
                         scope = (run.framework, (run.command,))
                     if not passed:
                         pending.add(scope)

@@ -184,7 +184,7 @@ def _test_target(
     if explicit:
         return str(explicit)
     command = str(meta.get("command") or params.get("command") or "")
-    return ",".join(python_test_selectors(command))
+    return ",".join(python_test_selectors(command) or ())
 
 
 def _commit_sha(*texts: Any) -> str:

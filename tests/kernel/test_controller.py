@@ -308,6 +308,17 @@ def test_unscoped_pass_cannot_hide_another_failed_target():
             _append(ledger, (TestRun(target="a.py", tests_run=1, passed=1),))
             assert resolver.resolve(generic, ledger).status.value == "bound"
 
+    # The old gateway dropped directories and counted option values as paths.
+    ledger = _ledger()
+    _append(ledger, (TestRun(target="a.py", command="pytest a.py suite", failed=1),))
+    _append(ledger, (TestRun(target="a.py", command="pytest a.py", tests_run=1, passed=1),))
+    assert resolver.resolve(generic, ledger).status.value == "unresolved"
+    report = _claim(PropositionKind.TEST_PASSED, "report.py")
+    for option in ("--junitxml", "--plugin-option"):
+        _append(ledger, (TestRun(target="report.py", command=f"pytest {option} report.py",
+                                 tests_run=1, passed=1),))
+        assert resolver.resolve(report, ledger).status.value == "unresolved"
+
     # Legacy commands only stored the first path. Structured calls store both.
     command = "python -m pytest a.py b.py -q"
     for recorded in ("a.py", "a.py,b.py", command):
