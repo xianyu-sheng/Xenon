@@ -767,6 +767,13 @@ class LegacyToolGateway:
             started_at=started,
             ended_at=ended,
             observation=observation,
+            preflight_failures=tuple(
+                _normalize_repo_path(path, workspace)
+                for path in (result.raw or {}).get("preflight_failures", ())
+                if isinstance(path, str) and path
+            ) if status is ReceiptStatus.FAILED and call.spec_name in {
+                "apply_patch", "batch_edit", "batch_write"
+            } else (),
         )
 
     @staticmethod

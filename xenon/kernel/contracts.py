@@ -651,6 +651,8 @@ class ToolReceipt:
     #: no reason to fetch them.  Read effects keep their own content field;
     #: this is the generic channel for every other tool.
     observation: str = ""
+    #: Validated paths rejected during preflight. Diagnostic only, never writes.
+    preflight_failures: tuple[str, ...] = ()
 
 
 # ── obligations, claims, verdicts ──────────────────────────────────────────

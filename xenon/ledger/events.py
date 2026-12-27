@@ -432,6 +432,8 @@ def receipt_to_payload(receipt: ToolReceipt) -> dict[str, Any]:
         "started_at": receipt.started_at,
         "ended_at": receipt.ended_at,
         "observation": receipt.observation,
+        **({"preflight_failures": list(receipt.preflight_failures)}
+           if receipt.preflight_failures else {}),
     }
 
 
@@ -460,6 +462,9 @@ def receipt_from_payload(data: Mapping[str, Any]) -> ToolReceipt:
         started_at=float(data.get("started_at") or 0.0),
         ended_at=float(data.get("ended_at") or 0.0),
         observation=str(data.get("observation") or ""),
+        preflight_failures=tuple(
+            path for path in data["preflight_failures"] if isinstance(path, str) and path
+        ) if isinstance(data.get("preflight_failures"), list) else (),
     )
 
 

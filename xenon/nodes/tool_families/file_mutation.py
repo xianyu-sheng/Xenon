@@ -456,6 +456,7 @@ class FileMutationToolsMixin:
         prepared: list[tuple[int, Path, str, int]] = []
         results: list[dict[str, Any]] = []
         snapshots: dict[Path, tuple[bytes, int] | None] = {}
+        rejected_paths: set[str] = set()
         for i, file_spec in enumerate(self.files):
             error = ""
             path: Path | None = None
@@ -484,6 +485,8 @@ class FileMutationToolsMixin:
                                 error = _INCOMPLETE
                     except Exception as exc:  # noqa: BLE001 - aggregate validation
                         error = str(exc)
+            if error and path is not None:
+                rejected_paths.add(str(path))
             if error or path is None:
                 results.append(
                     {
@@ -513,6 +516,7 @@ class FileMutationToolsMixin:
                 "total": len(self.files),
                 "success_count": 0,
                 "success": False,
+                "preflight_failures": sorted(rejected_paths),
                 "rolled_back": False,
                 "error": (
                     _INCOMPLETE if any(row["error"] == _INCOMPLETE for row in results)
@@ -572,6 +576,7 @@ class FileMutationToolsMixin:
         staged_content: dict[Path, str] = {}
         snapshots: dict[Path, tuple[bytes, int] | None] = {}
         path_order: list[Path] = []
+        rejected_paths: set[str] = set()
         for i, edit_spec in enumerate(self.edits):
             error = ""
             path: Path | None = None
@@ -614,6 +619,8 @@ class FileMutationToolsMixin:
                             staged_content[path] = new_content
                 except Exception as exc:  # noqa: BLE001 - aggregate validation
                     error = f"编辑预检异常: {exc}"
+            if error and path is not None:
+                rejected_paths.add(str(path))
             results.append(
                 {
                     "index": i,
@@ -632,6 +639,7 @@ class FileMutationToolsMixin:
                 "total": len(self.edits),
                 "success_count": 0,
                 "success": False,
+                "preflight_failures": sorted(rejected_paths),
                 "rolled_back": False,
                 "error": "批量编辑预检失败，未修改任何文件",
                 "results": results,

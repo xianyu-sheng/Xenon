@@ -111,6 +111,13 @@ def test_missing_content_cancels_the_batch_but_empty_string_is_a_write(tmp_path:
     assert target.read_text() == "original" and not (tmp_path / "new.py").exists()
     assert EffectKind.FS_WRITE not in rejected.observed_effects
 
+    assert not rejected.preflight_failures  # missing content failed before path validation
+    duplicate = gateway.execute(
+        ToolCall(spec_name="apply_patch", params={"files": [files[0], files[0]]}), services
+    )
+    assert duplicate.preflight_failures == ("new.py",)
+    assert not (tmp_path / "new.py").exists()
+
     cleared = gateway.execute(
         ToolCall(
             spec_name="apply_patch",
@@ -142,6 +149,9 @@ def test_batch_edit_requires_an_explicit_replacement(tmp_path: Path):
 
 
 def test_failed_edit_cannot_create_a_file_fact(tmp_path: Path):
+    from xenon.kernel.loop_signals import StuckDetector
+    from xenon.ledger.events import receipt_from_payload, receipt_to_payload
+
     edit = {"file_path": "missing.py", "old_text": "x", "new_text": "y"}
     receipt = _local(tmp_path).execute(
         ToolCall(spec_name="apply_patch", params={"edits": [edit]}),
@@ -150,6 +160,9 @@ def test_failed_edit_cannot_create_a_file_fact(tmp_path: Path):
     assert receipt.status is ReceiptStatus.FAILED
     assert "missing.py" in receipt.observation and "文件不存在" in receipt.observation
     assert not (tmp_path / "missing.py").exists()
+    detector = StuckDetector(max_same_failure=1)
+    assert detector.observe(receipt) is None
+    saved = receipt_from_payload(receipt_to_payload(receipt))
     assert EffectKind.FS_WRITE in receipt.declared_effects
     assert EffectKind.FS_WRITE not in receipt.observed_effects
 
@@ -157,14 +170,30 @@ def test_failed_edit_cannot_create_a_file_fact(tmp_path: Path):
     # when the preceding valid edits were all cancelled.
     target = tmp_path / "calc.py"
     target.write_text("a = 1\nprivate_marker = 42\n")
-    valid = {"file_path": "calc.py", "old_text": "a = 1", "new_text": "a = 2"}
-    wrong = dict(valid, old_text="a = 3")
+    (tmp_path / "other.py").write_text("a = 1\n")
+    valid = {"file_path": "other.py", "old_text": "a = 1", "new_text": "a = 2"}
+    wrong = dict(valid, file_path="calc.py", old_text="a = 3")
     receipt = _local(tmp_path).execute(
         ToolCall(spec_name="apply_patch", params={"edits": [valid, wrong]}),
         Services(str(tmp_path)),
     )
     assert receipt.status is ReceiptStatus.FAILED
     assert target.read_text() == "a = 1\nprivate_marker = 42\n"
+    assert (tmp_path / "other.py").read_text() == "a = 1\n"
+    assert detector.observe(receipt) is None
+    assert detector.observe(saved).kind == "repeated_failure"
+    assert receipt.preflight_failures == ("calc.py",)
+    assert saved.preflight_failures == ("missing.py",)
+    legacy = receipt_to_payload(saved)
+    legacy.pop("preflight_failures")
+    assert receipt_from_payload(legacy).preflight_failures == ()
+    same_file = _local(tmp_path).execute(
+        ToolCall(spec_name="apply_patch", params={"edits": [dict(valid, file_path="calc.py"), wrong]}),
+        Services(str(tmp_path)),
+    )
+    assert same_file.status is ReceiptStatus.FAILED
+    assert target.read_text() == "a = 1\nprivate_marker = 42\n"
+    assert detector.observe(same_file).kind == "repeated_failure"
     assert "第 1 项" in receipt.observation and "calc.py" in receipt.observation
     assert "未找到匹配文本" in receipt.observation
     assert "第 0 项" not in receipt.observation

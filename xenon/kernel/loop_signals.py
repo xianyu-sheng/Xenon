@@ -127,6 +127,8 @@ def failure_key(receipt: Any) -> str:
     targets = [e.target for e in getattr(receipt, "effects", ()) if isinstance(e, TestRun)]
     if targets:
         tool += ":" + _canonical(targets)
+    elif rejected := getattr(receipt, "preflight_failures", ()):
+        tool += ":preflight:" + _canonical(sorted(set(rejected)))
     digest = hashlib.sha256(f"{tool}:{error[:400]}".encode("utf-8")).hexdigest()
     return digest[:16]
 
