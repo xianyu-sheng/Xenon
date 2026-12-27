@@ -61,7 +61,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="exit 1 unless the answer is verified (CI gate)",
+        help="exit 1 unless evidence_status is verified. "
+        "Use xenon report --strict to check answer_verified.",
     )
     parser.add_argument(
         "--permission",
@@ -196,8 +197,7 @@ def run_from_args(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     # Evidence is a label, not a gate: a completed run exits 0 even with gaps.
-    # `--strict` restores the gate for CI, where a non-verified answer should
-    # fail the job.
+    # Exec checks the evidence label. Report separately verifies the answer.
     if getattr(args, "strict", False) and result.evidence_status.value != "verified":
         return 1
     return 0

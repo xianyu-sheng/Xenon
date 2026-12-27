@@ -422,7 +422,9 @@ def cli() -> None:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="report: exit 1 unless the answer is verified (CI gate)",
+        help="exec checks evidence_status (must be verified), "
+        "report checks answer_verified (must be true), "
+        "audit-external rejects contradicted claims. Failed checks exit 1.",
     )
     parser.add_argument(
         "--resume",

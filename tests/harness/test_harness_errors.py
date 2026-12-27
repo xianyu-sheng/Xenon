@@ -250,11 +250,24 @@ def test_cli_plan_error_and_harness_error(tmp_path: Path) -> None:
     )
 
 
-def test_harness_module_entrypoint(monkeypatch) -> None:
+def test_harness_module_entrypoint(monkeypatch, capsys) -> None:
+    from xenon import main as xenon_main
+
     monkeypatch.setattr(sys, "argv", ["xenon-harness", "--help"])
     with pytest.raises(SystemExit) as exc:
         runpy.run_module("xenon.harness", run_name="__main__", alter_sys=True)
     assert exc.value.code == 0
+    harness = " ".join(capsys.readouterr().out.split())
+    assert "evidence_status" in harness and "report --strict" in harness
+
+    monkeypatch.setattr(sys, "argv", ["xenon", "exec", "--help"])
+    with pytest.raises(SystemExit) as exc:
+        xenon_main.cli()
+    assert exc.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "exec checks evidence_status" in help_text
+    assert "report checks answer_verified" in help_text
+    assert "audit-external" in help_text and "rejects contradicted" in help_text
 
 
 def test_xenon_main_exec_without_plan(monkeypatch) -> None:
