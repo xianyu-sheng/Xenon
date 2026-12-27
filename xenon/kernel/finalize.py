@@ -140,24 +140,19 @@ class FinalizeGuard:
                 reason="push is not allowed for this task",
             )
 
-        if not commits:
-            return FinalizeDecision(
-                accepted=True,
-                verified_paths=tuple(sorted(latest)),
-            )
-
-        commit = commits[-1]
-        if not commit.files:
+        commit = commits[-1] if commits else None
+        sha = commit.sha if commit else None
+        if commit and not commit.files:
             return FinalizeDecision(
                 accepted=False,
                 reason="commit has no file manifest; cannot verify staged source",
-                commit_sha=commit.sha or None,
+                commit_sha=sha or None,
             )
 
         verified = set(latest)
         commit_paths = {
             _normalize(path, root) for path in commit.files
-        }
+        } if commit else set()
         unverified = tuple(
             sorted(
                 path
@@ -169,13 +164,13 @@ class FinalizeGuard:
             return FinalizeDecision(
                 accepted=False,
                 reason="commit contains paths without verified write/delete facts",
-                commit_sha=commit.sha or None,
+                commit_sha=sha or None,
                 verified_paths=tuple(sorted(verified)),
                 unverified_paths=unverified,
             )
 
         mismatches: list[str] = []
-        for path in sorted(commit_paths):
+        for path in sorted(verified):
             expected = latest[path]
             if expected is None:
                 try:
@@ -198,15 +193,15 @@ class FinalizeGuard:
         if mismatches:
             return FinalizeDecision(
                 accepted=False,
-                reason="committed files changed after verification",
-                commit_sha=commit.sha or None,
+                reason="workspace files changed after verification",
+                commit_sha=sha or None,
                 verified_paths=tuple(sorted(verified)),
                 hash_mismatches=tuple(mismatches),
             )
 
         return FinalizeDecision(
             accepted=True,
-            commit_sha=commit.sha or None,
+            commit_sha=sha or None,
             verified_paths=tuple(sorted(verified)),
         )
 

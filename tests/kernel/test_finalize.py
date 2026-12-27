@@ -85,8 +85,12 @@ def test_file_changed_after_verification_is_rejected(tmp_path: Path) -> None:
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     ledger = Ledger.in_memory("t1")
     _append(ledger, FsWrite(paths=("a.py",), hashes={"a.py": digest}))
-    _append(ledger, VcsCommit(sha="abc1234", files=("a.py",)))
+    assert FinalizeGuard().check(ledger, workspace=tmp_path).accepted
     target.write_text("after\n", encoding="utf-8")
+    before_commit = FinalizeGuard().check(ledger, workspace=tmp_path)
+    assert not before_commit.accepted
+    assert before_commit.hash_mismatches == ("a.py",)
+    _append(ledger, VcsCommit(sha="abc1234", files=("a.py",)))
 
     decision = FinalizeGuard().check(ledger, workspace=tmp_path)
 

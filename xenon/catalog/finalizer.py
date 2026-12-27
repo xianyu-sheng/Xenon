@@ -83,6 +83,9 @@ class GitFinalizer:
             return FinalizeOutcome(
                 accepted=False, reason="verified path escapes workspace"
             )
+        before_hashes = {
+            path: self._hash(path) for path in sorted(verified)
+        }
         changes = self._status_changes()
         if changes is None:
             return FinalizeOutcome(
@@ -117,8 +120,10 @@ class GitFinalizer:
             )
 
         staged_paths = sorted(verified.intersection(changes))
+        if any(self._hash(path) != before_hashes[path] for path in staged_paths):
+            return FinalizeOutcome(accepted=False, reason="verified content changed before staging")
         if staged_paths:
-            added = self._run("add", "--all", "--", *staged_paths)
+            added = self._run("add", "--all", "--", *(f":(literal){p}" for p in staged_paths))
             if added.returncode != 0:
                 return FinalizeOutcome(
                     accepted=False,
@@ -145,9 +150,11 @@ class GitFinalizer:
         staged_tree = self._run("write-tree")
         if staged_tree.returncode != 0 or not staged_tree.stdout.strip():
             return FinalizeOutcome(accepted=False, reason="cannot snapshot staged tree")
-        before_hashes = {
-            path: self._hash(path) for path in sorted(verified)
-        }
+        tree = staged_tree.stdout.decode("ascii").strip()
+        if not self._matches_workspace(tree, staged) or any(
+            self._hash(path) != before_hashes[path] for path in staged
+        ):
+            return FinalizeOutcome(accepted=False, reason="staged content changed during delivery")
         message = self._message(objective, task_id)
         committed = self._run("commit", "-m", message)
         if committed.returncode != 0:
@@ -256,9 +263,23 @@ class GitFinalizer:
         except OSError:
             return ""
 
+    def _matches_workspace(self, tree: str, paths: Sequence[str]) -> bool:
+        # Compare the immutable snapshot, not a potentially newer index.
+        return self._run(
+            "diff", "--quiet", "--no-ext-diff", tree, "--",
+            *(f":(literal){path}" for path in paths),
+        ).returncode == 0
+
     def _existing(
         self, sha: str, verified: set[str]
     ) -> FinalizeOutcome:
+        head = self._head()
+        if not head or len(sha) < 4 or not head.startswith(sha):
+            return FinalizeOutcome(accepted=False, reason="existing commit is not HEAD")
+        resolved = self._run("rev-parse", "--verify", "--end-of-options", sha)
+        if resolved.returncode or resolved.stdout.decode("ascii").strip() != head:
+            return FinalizeOutcome(accepted=False, reason="cannot resolve existing commit")
+        sha = head
         files = self._files_at(sha)
         if not files:
             return FinalizeOutcome(
@@ -274,6 +295,8 @@ class GitFinalizer:
                 + ", ".join(unverified),
                 commit_sha=sha,
             )
+        if not self._matches_workspace(sha, files) or self._head() != sha:
+            return FinalizeOutcome(accepted=False, reason="existing commit no longer matches workspace")
         return FinalizeOutcome(
             accepted=True, commit_sha=sha, files=files
         )

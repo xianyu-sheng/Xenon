@@ -2466,6 +2466,16 @@ class LoopRuntime:
         attributed = self._attributed_paths()
         if not verified and not existing:
             return None
+        # Do not stage files whose last write/delete facts are already stale.
+        # The normal postflight check still owns the final verdict.
+        precheck = self._finalize.check(
+            self._readonly,
+            since_seq=self._run_start_seq,
+            workspace=self._spec.workspace,
+            allow_push=self._spec.allow_push,
+        )
+        if not precheck.accepted:
+            return None
         self._append(
             EventKind.DELIVERY_ATTEMPTED,
             EventSource.RUNTIME,

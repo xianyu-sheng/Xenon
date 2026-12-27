@@ -33,6 +33,41 @@ def test_finalizer_stages_verified_path_and_commits(tmp_path: Path) -> None:
     assert _git(tmp_path, "status", "--porcelain").stdout == ""
 
 
+@pytest.mark.parametrize("during_add", [False, True])
+def test_finalizer_checks_changes_before_and_during_staging(
+    tmp_path: Path, during_add: bool
+) -> None:
+    _repo(tmp_path)
+    path = tmp_path / "a.py"
+    path.write_bytes(b"VALUE = 2\n")
+
+    def runner(args, **kwargs):
+        if not during_add and args[:2] == ["git", "status"]:
+            result = subprocess.run(args, **kwargs)
+            path.write_bytes(b"VALUE = 3\n")
+            return result
+        if args[:2] == ["git", "add"]:
+            assert during_add
+            path.write_bytes(b"VALUE = 3\n")
+            result = subprocess.run(args, **kwargs)
+            path.write_bytes(b"VALUE = 2\n")
+            return result
+        assert args[:2] != ["git", "commit"]
+        return subprocess.run(args, **kwargs)
+
+    outcome = GitFinalizer(tmp_path, runner=runner).finalize(
+        verified_paths=("a.py",), objective="add", task_id="t1", attributed_paths=("a.py",)
+    )
+    assert not outcome.accepted
+    assert not outcome.created
+    if during_add:
+        assert path.read_bytes() == b"VALUE = 2\n"
+        assert _git(tmp_path, "show", ":a.py").stdout.strip() == "VALUE = 3"
+    else:
+        assert path.read_bytes() == b"VALUE = 3\n"
+        assert not _git(tmp_path, "ls-files").stdout
+
+
 def test_finalizer_rejects_unverified_worktree_path(tmp_path: Path) -> None:
     _repo(tmp_path)
     (tmp_path / "a.py").write_text("print('a')\n", encoding="utf-8")
@@ -139,6 +174,34 @@ def test_finalizer_accepts_existing_commit_without_new_commit(
     assert outcome.created is False
     assert outcome.commit_sha == sha
     assert outcome.files == ("a.py",)
+
+    short = GitFinalizer(tmp_path).finalize(
+        verified_paths=("a.py",), objective="no-op", task_id="t1", existing_commit_sha=sha[:10]
+    )
+    assert short.accepted and short.commit_sha == sha
+
+    (tmp_path / "a.py").write_text("newer\n", encoding="utf-8")
+    _git(tmp_path, "add", "a.py")
+    _git(tmp_path, "commit", "-m", "newer")
+    newer = _head(tmp_path)
+    stale = GitFinalizer(tmp_path).finalize(
+        verified_paths=("a.py",), objective="no-op", task_id="t1", existing_commit_sha=sha
+    )
+    assert not stale.accepted
+    assert _head(tmp_path) == newer
+
+    def change_after_status(args, **kwargs):
+        result = subprocess.run(args, **kwargs)
+        if args[:2] == ["git", "status"]:
+            (tmp_path / "a.py").write_bytes(b"concurrent\n")
+        return result
+
+    drift = GitFinalizer(tmp_path, runner=change_after_status).finalize(
+        verified_paths=("a.py",), objective="no-op", task_id="t1", existing_commit_sha=newer
+    )
+    assert not drift.accepted
+    assert _head(tmp_path) == newer
+    assert (tmp_path / "a.py").read_bytes() == b"concurrent\n"
 
 
 def test_finalizer_ignores_generated_cache_paths(tmp_path: Path) -> None:
