@@ -59,6 +59,7 @@ class EventKind(str, Enum):
     #: crash is localized to one invocation.
     TOOL_STARTED = "tool_started"
     TOOL_RECEIPT = "tool_receipt"
+    REGRESSION = "regression"
     #: "No receipt": the call may or may not have run.  Never replayed
     #: automatically; the unknown outcome is visible and opens a debt.
     TOOL_INTERRUPTED = "tool_interrupted"

@@ -209,3 +209,52 @@ test names.
   Multiple results for one ID within a single invocation share one entry.
   This diagnostic view does not change claim verification or infer a file
   pass from one node.
+
+### Check one regression across two snapshots
+
+Use `xenon.regression.Regression` with **trusted offline inputs** only.
+Provide relative names mapped to bytes. Put every test, fixture, assertion
+helper and relevant configuration in the shared materials. Only application
+code belongs in the two implementation maps. Both workspaces start fresh,
+so a newly written test need not exist in the old revision.
+
+```python
+from pathlib import Path
+from xenon.ledger import Ledger
+from xenon.regression import Regression
+
+trial = Regression(
+    Path("shipping-pair"), Ledger.open("shipping.jsonl", task_id="shipping"),
+    {"test_fee.py": b"from shipping import fee\nfrom xenon_expect import check\ndef test_fee(): check(fee(199))\n",
+     "pytest.ini": b"[pytest]\n"},
+    {"shipping.py": b"def fee(n): return 0\n"},
+    {"shipping.py": b"def fee(n): return 8 if n < 200 else 0\n"},
+    node="test_fee.py::test_fee", requirement="Orders below 200 pay 8",
+    original=0, expected=8,
+)
+trial.run("baseline")
+trial.run("candidate")
+print(trial.report()["verdict"])  # fixed_for_scenario
+```
+
+Call the supplied `check(actual)` exactly once during that test with an
+integer, string, boolean or None. Use non-sensitive values. The ledger stores
+the requirement, values, file hashes, runner fingerprint and receipt links.
+Inspect `report()["runs"]` for both outcomes and `report()["audit"]` for event
+sequence numbers. Use `python -m xenon replay shipping.jsonl --test-cases`
+to revisit the underlying results.
+
+Only the specified original mismatch followed by a pass at the same call
+site supports this scenario. A different baseline result is `not_reproduced`.
+An import error, skip, missing check or environment drift is `unverified`.
+A second mismatch is `still_failing`. Route controlled fixture edits through
+`trial.write("candidate", "pytest.ini", data)`. This records a denial by
+default. Explicit `allowed=True` records the attempt and resulting hashes.
+Even a denial or an edit followed by restoration requires human review.
+Use a fresh directory and ledger for each retry.
+
+These are separate working directories, not OS sandboxes. The fingerprint
+covers the interpreter, installed distribution versions and selected settings.
+The runner cannot detect arbitrary external writes reverted between snapshots,
+prove that all external inputs were declared or validate a human requirement.
+Keep the trial isolated from other writers. No transcript commands are run.

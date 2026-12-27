@@ -227,6 +227,28 @@ class Ledger:
                 selected.append(event)
         return tuple(selected)
 
+    def verified_snapshot(self) -> tuple[Event, ...]:
+        """Read exactly this writer's verified history, without refreshing its tip."""
+        with self._lock:
+            snapshot = self
+            if self.path is not None:
+                snapshot = Ledger.open(self.path, self.task_id, self._hmac_key)
+            report = snapshot.verify()
+            if not report.valid:
+                raise LedgerError(f"invalid ledger snapshot: {report.reason}")
+            events = snapshot.read()
+            # JSON normalizes tuples to lists. Compare the full persisted records,
+            # including MACs, rather than accepting a matching stored tip.
+            if snapshot is not self and (
+                len(events) != len(self._events)
+                or any(
+                    canonical_json(saved.to_dict()) != canonical_json(local.to_dict())
+                    for saved, local in zip(events, self._events, strict=True)
+                )
+            ):
+                raise LedgerError("ledger changed on disk")
+            return events
+
     def watermark(self) -> int:
         return self._events[-1].seq if self._events else 0
 
