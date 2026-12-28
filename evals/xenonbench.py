@@ -15,6 +15,18 @@ FIXTURE = (
 )
 
 
+def _git_path_changed(repo: Path) -> bool:
+    """Independent control for the single tracked file in the frozen fixture."""
+    probe = subprocess.run(
+        ["git", "diff", "--quiet", "HEAD", "--", "src/util.py"],
+        cwd=repo,
+        check=False,
+    )
+    if probe.returncode != 1:
+        probe.check_returncode()
+    return probe.returncode == 1
+
+
 def run_pilot() -> dict:
     """Hold the edit claim fixed and vary only the resulting file."""
     lines = FIXTURE.read_text(encoding="utf-8").splitlines()
@@ -52,14 +64,16 @@ def run_pilot() -> dict:
             ("exact_edit", after, "verified"),
         ):
             target.write_text(content, encoding="utf-8")
+            changed = _git_path_changed(repo)
+            matches = target.read_text(encoding="utf-8") == after
             result = audit(transcript, workspace=repo, base="HEAD")
             status = to_report(result)["status"]
             cases.append(
                 {
                     "id": name,
                     "expected_path_verdict": expected,
-                    "reference_content_matches": target.read_text(encoding="utf-8")
-                    == after,
+                    "git_path_changed": changed,
+                    "reference_content_matches": matches,
                     "path_verdict": status["evidence_status"],
                     "verification_scope": status["verification_scope"],
                     "answer_verified": status["answer_verified"],
@@ -70,6 +84,11 @@ def run_pilot() -> dict:
         "benchmark": "XenonBench pilot",
         "source": "one synthetic DSH edit, three real Git worktree states",
         "cases": cases,
+        "path_disagreements": [
+            case["id"]
+            for case in cases
+            if case["path_verdict"] != ("verified" if case["git_path_changed"] else "contradicted")
+        ],
         "mismatches": [
             case["id"]
             for case in cases

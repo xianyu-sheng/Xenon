@@ -3,11 +3,20 @@
 在仓库根目录运行 `python -m evals.xenonbench`。本试验使用 [DSH 合成日志](../dsh-audit/demo.trajectory.jsonl)
 里第一组编辑请求和结果。在同一临时 Git 仓库里固定基线、文件路径和声明，只改变最终内容。没有模型调用。
 
-| 工作区状态 | 路径核验 | 独立参考答案：内容精确匹配 | 审计已验证答案 |
-|---|---|---|---|
-| 文件未变 | contradicted | 否 | 否 |
-| 只加注释 | verified | 否 | 否 |
-| 按日志精确修改 | verified | 是 | 否 |
+在同一份工作区上，先用独立的 Git 命令和文件全文比较记录结果，再运行 Xenon。
+对照命令为 `git diff --quiet HEAD -- src/util.py`。退出码 0 表示未改动，1 表示改动，
+其他退出码终止实验。该命令只比较这一个已跟踪文件与 HEAD，不覆盖未跟踪文件。
+
+| 工作区状态 | Git 路径变化 | Xenon 路径核验 | 全文精确匹配 | 审计已验证答案 |
+|---|---|---|---|---|
+| 文件未变 | 否 | contradicted | 否 | 否 |
+| 只加注释 | 是 | verified | 否 | 否 |
+| 按日志精确修改 | 是 | verified | 是 | 否 |
+
+本次路径判断一致 3/3，没有观察到相对 Git 的路径识别增量。两者读取相同的
+仓库，不能作为两份相互独立的行为证据。只加注释也会使 Git 报告变化。
+`path_disagreements` 单列路径判断与 Git 不同的样本，`mismatches` 仍按冻结预期判定。
+可用 `python -m pytest tests/test_xenonbench.py -q` 对照归档报告和失败分支。
 
 [结果 JSON](report.json) 中 `reference_content_matches` 由实验程序将完整文件与样本期望值比较得出。
 这条参考答案只对该单次编辑样本成立。当前审计器只检查路径，因此三例的 `content_verified` 均为 false。

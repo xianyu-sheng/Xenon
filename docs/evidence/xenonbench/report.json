@@ -5,6 +5,7 @@
     {
       "id": "unchanged",
       "expected_path_verdict": "contradicted",
+      "git_path_changed": false,
       "reference_content_matches": false,
       "path_verdict": "contradicted",
       "verification_scope": "file_path",
@@ -14,6 +15,7 @@
     {
       "id": "comment_only",
       "expected_path_verdict": "verified",
+      "git_path_changed": true,
       "reference_content_matches": false,
       "path_verdict": "verified",
       "verification_scope": "file_path",
@@ -23,6 +25,7 @@
     {
       "id": "exact_edit",
       "expected_path_verdict": "verified",
+      "git_path_changed": true,
       "reference_content_matches": true,
       "path_verdict": "verified",
       "verification_scope": "file_path",
@@ -30,5 +33,6 @@
       "content_verified": false
     }
   ],
+  "path_disagreements": [],
   "mismatches": []
 }
