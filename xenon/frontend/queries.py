@@ -17,7 +17,7 @@ import json
 import os
 import subprocess
 import time
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -293,6 +293,31 @@ def _group_by_step(
         bucket["last_seq"] = raw_events[-1].get("seq")
     return steps, loose
 
+
+@dataclass(frozen=True)
+class _LedgerView:
+    """One read per panel. Never cache a view across requests."""
+
+    path: Path | None
+    events: tuple[Any, ...]
+    chain: dict[str, Any] | None
+    result: Mapping[str, Any]
+
+    def evidence(self) -> dict[str, Any]:
+        from xenon.report import snapshot_problem
+
+        warning = snapshot_problem(self.result.get("snapshot", {}))
+        if self.path and not self.chain:
+            warning = "没有可读的账本"
+        elif self.chain and not self.chain["valid"]:
+            warning = self.chain["reason"] or "账本校验失败"
+        return {
+            "status": self.result.get("evidence_status", "未报告"),
+            "accepted": self.result.get("accepted"),
+            **({"error": warning} if warning else {}),
+        }
+
+
 class DashboardQueries:
     """Answers for the dashboard's read-only query frames."""
 
@@ -320,50 +345,58 @@ class DashboardQueries:
             path = getattr(run, "ledger_path", None)
         return Path(path) if path is not None else None
 
-    def _result(self) -> Any:
+    def _ledger_view(self) -> _LedgerView:
+        from xenon.ledger.projections import latest_run_events
+        from xenon.repl.kernel_evidence import kernel_recorded_result
+
+        path = self.ledger_path
+        if path is None:
+            return _LedgerView(None, (), None, {})
+        ledger = self._open_ledger(path)
+        if ledger is None:
+            return _LedgerView(path, (), None, {})
+        chain = self._chain_report(ledger)
+        if not chain["valid"]:
+            return _LedgerView(path, (), chain, {})
+        events = latest_run_events(ledger.read())
+        result = kernel_recorded_result(path, ledger.task_id, events)
+        return _LedgerView(path, events, chain, result)
+
+    def _debt(self, view: _LedgerView) -> list[dict[str, Any]]:
+        from xenon.ledger.projections import open_debt_events
+
         run = self.last_run
-        run_path = getattr(run, "ledger_path", None)
-        if self.ledger_path is not None and (
-            not run_path or Path(run_path) != self.ledger_path
+        hints = {}
+        if (
+            view.chain and view.chain.get("valid") and view.chain.get("last_hash")
+            and getattr(run, "ledger_hash", None) == view.chain["last_hash"]
+            and getattr(run, "ledger_path", None) == view.path
         ):
-            return None
-        return getattr(run, "result", None)
+            hints = {
+                item.obligation.id: item
+                for item in getattr(getattr(run, "result", None), "debt", ()) or ()
+            }
+        rows = []
+        for event in open_debt_events(view.events)[:20]:
+            row = event.payload or {}
+            key = str(row.get("obligation_id") or "")
+            item = hints.get(key)
+            rows.append({
+                "obligation_id": key,
+                "kind": str(row.get("kind") or ""),
+                "target": str(row.get("target") or ""),
+                "reason": str(row.get("reason") or key or "?"),
+                "attempts": row.get("attempts"),
+                **({
+                    "next_action": str(item.next_action or ""),
+                    "acceptable": bool(item.acceptable),
+                    "user_accepted": bool(item.user_accepted),
+                } if item else {}),
+            })
+        return rows
 
-    def _recorded_evidence(self, result: Any) -> Any:
-        """Load the selected ledger once for both status and pending work."""
-        path = self.ledger_path
-        if path is None or result is not None:
-            return None
-        try:
-            from xenon.repl.kernel_evidence import load_kernel_evidence
-
-            return load_kernel_evidence(path)
-        except Exception:  # noqa: BLE001 — a panel fact, never a session failure
-            return None
-
-    @staticmethod
-    def _evidence_view(result: Any, evidence: Any) -> dict[str, Any]:
-        """Keep receipt status and any cache warning separate on resume."""
-
-        status = getattr(result, "evidence_status", None)
-        accepted = getattr(result, "accepted", None)
-        warning = ""
-        if status is None:
-            recorded = getattr(evidence, "result", None)
-            if recorded:
-                from xenon.report import snapshot_problem
-
-                warning = snapshot_problem(recorded.get("snapshot", {}))
-                status = recorded.get("evidence_status")
-                accepted = recorded.get("accepted")
-        return {
-            "status": str(getattr(status, "value", status) or "未报告"),
-            "accepted": accepted,
-            **({"error": warning} if warning else {}),
-        }
-
-    def _open_ledger(self) -> Any:
-        path = self.ledger_path
+    def _open_ledger(self, path: Path | None = None) -> Any:
+        path = path or self.ledger_path
         if path is None or not path.exists():
             return None
         from xenon.ledger.store import Ledger
@@ -428,30 +461,13 @@ class DashboardQueries:
             [str(item) for item in list(memory.get("session_modified_files") or [])],
         )
 
-    def _delivery(self) -> dict[str, Any] | None:
-        """The delivery record behind the last turn, from the ledger.
+    def _delivery(self, view: _LedgerView) -> dict[str, Any] | None:
+        """Only the selected run can supply a commit or delivered paths."""
+        from xenon.ledger.projections import delivery_record
 
-        ``finalize_sha`` on the result is the commit; when the run never
-        finalized this stays ``None`` and the panel says so rather than
-        guessing from a dirty worktree.
-        """
-
-        payload: Mapping[str, Any] | None = None
-        ledger = self._open_ledger()
-        if ledger is not None:
-            try:
-                from xenon.ledger.projections import delivery_record, latest_run_events
-
-                payload = delivery_record(latest_run_events(ledger.read()))
-            except Exception:  # noqa: BLE001 — delivery is a panel fact
-                payload = None
-        finalize: Mapping[str, Any] = {}
-        if isinstance(payload, Mapping):
-            raw_finalize = payload.get("finalize")
-            if isinstance(raw_finalize, Mapping):
-                finalize = raw_finalize
-        result = self._result()
-        commit = finalize.get("commit") or getattr(result, "finalize_sha", None)
+        raw = delivery_record(view.events).get("finalize")
+        finalize = raw if isinstance(raw, Mapping) else {}
+        commit = finalize.get("commit") or view.result.get("finalize_sha")
         verified = [str(item) for item in list(finalize.get("verified_paths") or [])]
         unverified = [str(item) for item in list(finalize.get("unverified_paths") or [])]
         attributed = [str(item) for item in list(finalize.get("attributed_paths") or [])]
@@ -492,7 +508,6 @@ class DashboardQueries:
         """Everything a first paint needs, in one round trip."""
 
         host = self.host
-        result = self._result()
         facts: dict[str, Any] = {}
         status_facts = getattr(host, "_status_facts", None)
         if callable(status_facts):
@@ -507,38 +522,8 @@ class DashboardQueries:
                 models = [str(m) for m in current()]
             except Exception:  # noqa: BLE001
                 models = []
-        ledger = self.ledger_path
-        debt = []
-        for item in list(getattr(result, "debt", None) or [])[:20]:
-            obligation = getattr(item, "obligation", None)
-            debt.append(
-                {
-                    "kind": str(
-                        getattr(getattr(obligation, "kind", ""), "value", "")
-                        or getattr(obligation, "kind", "")
-                    ),
-                    "reason": str(
-                        getattr(item, "reason", "") or getattr(obligation, "id", "")
-                    ),
-                    "obligation_id": str(getattr(obligation, "id", "") or ""),
-                    "target": str(getattr(obligation, "target", "") or ""),
-                    "next_action": str(getattr(item, "next_action", "") or ""),
-                    "attempts": int(getattr(item, "attempts", 0) or 0),
-                    "acceptable": bool(getattr(item, "acceptable", True)),
-                    "user_accepted": bool(getattr(item, "user_accepted", False)),
-                }
-            )
-        recorded = self._recorded_evidence(result)
-        if recorded is not None:
-            # Do not infer approval or a next action from historical audit gaps.
-            for row in recorded.evidence.get("debt", [])[:20]:
-                debt.append({
-                    "obligation_id": str(row.get("obligation_id") or ""),
-                    "kind": str(row.get("kind") or ""),
-                    "target": str(row.get("target") or ""),
-                    "reason": str(row.get("reason") or row.get("obligation_id") or "?"),
-                    "attempts": row.get("attempts"),
-                })
+        view = self._ledger_view()
+        ledger = view.path
         return {
             "cwd": str(self.cwd),
             "models": models,
@@ -566,9 +551,9 @@ class DashboardQueries:
             },
             "status": _jsonable(facts),
             "ledger": str(ledger) if ledger else None,
-            "evidence": self._evidence_view(result, recorded),
-            "debt": debt,
-            "delivery": self._delivery(),
+            "evidence": view.evidence(),
+            "debt": self._debt(view),
+            "delivery": self._delivery(view),
             "approvals": [
                 str(getattr(item, "message_id", ""))
                 for item in list(getattr(host, "_pending", {}).values())
@@ -601,6 +586,7 @@ class DashboardQueries:
         for item in dirty:
             item["origin"] = self._origin(item["path"], created, modified)
         baseline = [item for item in dirty if item["origin"] == "baseline"]
+        view = self._ledger_view()
         return {
             "cwd": str(self.cwd),
             "is_git": is_git,
@@ -612,8 +598,8 @@ class DashboardQueries:
             "baseline_count": len(baseline),
             "session_created": _jsonable(created),
             "session_modified": _jsonable(modified),
-            "delivery": self._delivery(),
-            "ledger": str(self.ledger_path) if self.ledger_path else None,
+            "delivery": self._delivery(view),
+            "ledger": str(view.path) if view.path else None,
         }
 
     def diff(self) -> dict[str, Any]:
@@ -668,7 +654,8 @@ class DashboardQueries:
                 patch += f"--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{len(lines)} @@\n"
                 patch += "".join(f"+{line}\n" for line in lines)
         created, modified = self._session_paths()
-        delivery = self._delivery() or {}
+        view = self._ledger_view()
+        delivery = self._delivery(view) or {}
         verified = list(delivery.get("verified_paths") or [])
         attributed = list(delivery.get("attributed_paths") or [])
         baseline: list[dict[str, str]] = []
@@ -755,7 +742,7 @@ class DashboardQueries:
             "baseline": baseline,
             "baseline_count": len(baseline),
             "delivery": delivery or None,
-            "ledger": str(self.ledger_path) if self.ledger_path else None,
+            "ledger": str(view.path) if view.path else None,
         }
 
     def ledger_events(
@@ -800,7 +787,7 @@ class DashboardQueries:
             "folded": sum(hidden.values()),
             "hidden_by_kind": hidden,
             "chain": self._chain_report(ledger),
-            "ledger": str(self.ledger_path),
+            "ledger": str(ledger.path),
         }
         if str(group or "") == "step":
             visible_seqs = {row["seq"] for row in shown} if fold else None
@@ -827,10 +814,9 @@ class DashboardQueries:
     def evidence_chain(self) -> dict[str, Any]:
         """fact → verdict → claim → delivery, taken from the ledger alone."""
 
-        result = self._result()
-        view = self._evidence_view(result, self._recorded_evidence(result))
-        ledger = self._open_ledger()
-        if ledger is None:
+        current = self._ledger_view()
+        view = current.evidence()
+        if current.chain is None:
             return {
                 "facts": [],
                 "verdicts": [],
@@ -841,9 +827,9 @@ class DashboardQueries:
                 "chain": None,
                 "error": "没有可读的账本",
             }
-        from xenon.ledger.projections import delivery_record, latest_run_events, project
+        from xenon.ledger.projections import delivery_record, project
 
-        events = latest_run_events(ledger.read())
+        events = current.events
         facts, verdicts, claims = [], [], []
         delivered = None
         for event in events:
@@ -871,64 +857,34 @@ class DashboardQueries:
             "status": view["status"],
             **({"error": view["error"]} if "error" in view else {}),
             "projection": _jsonable(evidence),
-            "chain": self._chain_report(ledger),
-            "ledger": str(self.ledger_path),
+            "chain": current.chain,
+            "ledger": str(current.path),
         }
 
-    def _plan_decision(self, ledger_path: Path) -> tuple[Mapping[str, Any] | None, str]:
-        """The user's plan decision, from the same source ``/plan`` reads.
-
-        The kernel writes ``plan_accepted`` whenever it *proposes* a plan — it
-        means "the runtime accepted its own plan and is parked at PLANNED", not
-        "the operator approved it".  Reading that event as consent made every
-        plan-only turn look approved before ``/plan approve`` was ever typed.
-        The approval fact lives in the kernel ledger (``PLAN_APPROVED`` /
-        ``PLAN_REJECTED``), so this delegates to the canonical resolver instead
-        of re-deriving consent from the ledger.  Returns ``(decision, phase)``;
-        both may be empty.
-        """
-
-        repl = self.repl
-        if repl is None:
-            return None, ""
-        try:
-            from xenon.repl.kernel_evidence import (
-                load_kernel_evidence,
-                resolve_plan_approval,
-            )
-
-            evidence = load_kernel_evidence(ledger_path)
-            if evidence is None:
-                return None, ""
-            phase = str(evidence.task_state.get("phase") or "")
-            decision = resolve_plan_approval(repl, evidence)
-            return decision, phase
-        except Exception:  # noqa: BLE001 — a panel state, not a session failure
-            return None, ""
-
     def plan(self) -> dict[str, Any]:
+        """Read plan, phase and operator decision from one verified prefix."""
         ledger = self._open_ledger()
-        if ledger is None:
-            return {
-                "plan": None,
-                "steps": {},
-                "accepted": False,
-                "proposed": False,
-                "rejected": False,
-                "current": None,
-                "ledger": str(self.ledger_path) if self.ledger_path else None,
-                "error": "没有可读的账本",
-            }
+        path = str(ledger.path) if ledger else None
         try:
             from xenon.ledger.projections import (
                 delivery_record,
                 latest_run_events,
                 project_plan,
+                project_task_state,
             )
+            from xenon.repl.kernel_evidence import decision_for_history
 
-            events = latest_run_events(ledger.read())
+            if ledger is None:
+                raise ValueError("没有可读的账本")
+            integrity = ledger.verify()
+            if not integrity.valid:
+                raise ValueError(integrity.reason or "账本校验失败")
+            history = ledger.read()
+            events = latest_run_events(history)
             projection = project_plan(events)
-        except Exception as exc:  # noqa: BLE001
+            decision = decision_for_history(self.repl, history, ledger.task_id)
+            phase = project_task_state(events)["phase"]
+        except Exception as exc:  # noqa: BLE001 — do not display consent on a broken chain
             return {
                 "plan": None,
                 "steps": {},
@@ -936,7 +892,7 @@ class DashboardQueries:
                 "proposed": False,
                 "rejected": False,
                 "current": None,
-                "ledger": str(self.ledger_path) if self.ledger_path else None,
+                "ledger": path,
                 "error": f"{type(exc).__name__}: {exc}",
             }
         has_plan = any(event.kind.value == "plan_proposed" for event in events)
@@ -945,18 +901,10 @@ class DashboardQueries:
         accepted = False
         proposed = False
         rejected = False
-        decision, phase = (
-            self._plan_decision(self.ledger_path)
-            if self.ledger_path is not None
-            else (None, "")
-        )
         status = str((decision or {}).get("status") or "")
         finished_phases = {
             "finalized",
             "delivered",
-            "failed",
-            "blocked",
-            "aborted",
         }
         if status == "approved":
             accepted = True
@@ -967,7 +915,7 @@ class DashboardQueries:
             # its own; anything else with a plan is still waiting for consent.
             if delivered or phase in finished_phases:
                 accepted = True
-            else:
+            elif phase not in {"failed", "blocked", "aborted"}:
                 proposed = True
 
         current = None
@@ -983,7 +931,7 @@ class DashboardQueries:
             "proposed": proposed,
             "rejected": rejected,
             "current": current,
-            "ledger": str(self.ledger_path),
+            "ledger": str(ledger.path),
         }
 
     def memory(self) -> dict[str, Any]:

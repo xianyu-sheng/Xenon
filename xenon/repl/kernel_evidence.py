@@ -24,6 +24,7 @@ from xenon.kernel.contracts import (
 )
 from xenon.ledger.events import Event, EventKind, canonical_digest
 from xenon.ledger.projections import (
+    current_plan_decision,
     latest_run_events,
     project_evidence,
     project_task_state,
@@ -77,6 +78,17 @@ class KernelEvidence:
         return self.ledger_path.with_suffix(".result.json")
 
 
+def kernel_recorded_result(
+    path: Path, task_id: str, events: tuple[Event, ...]
+) -> dict[str, Any]:
+    """Check an optional REPL cache only within the configured ledger root."""
+    safe = _safe_ledger_path(path)
+    snapshot = safe.with_suffix(".result.json") if safe else None
+    if snapshot and snapshot.is_symlink():
+        snapshot = None
+    return recorded_result(events, task_id, snapshot)
+
+
 def load_kernel_evidence(value: str | Path) -> KernelEvidence | None:
     path = _safe_ledger_path(value)
     if path is None:
@@ -85,7 +97,7 @@ def load_kernel_evidence(value: str | Path) -> KernelEvidence | None:
     ledger = Ledger(path, task_id)
     history = ledger.read()
     events = latest_run_events(history)
-    result = recorded_result(events, task_id, path.with_suffix(".result.json"))
+    result = kernel_recorded_result(path, task_id, events)
     try:
         task_state = project_task_state(events)
         evidence = project_evidence(events)
@@ -237,32 +249,13 @@ def _tool_summary(evidence: Mapping[str, Any]) -> str:
     return f"🔧 {len(receipts)} 次（{parts}）· 失败 {failed}"
 
 
-def _plan_decision_from_ledger(
-    ledger_path: Path | str | None, task_id: str
-) -> Mapping[str, Any] | None:
-    """Latest PLAN_APPROVED / PLAN_REJECTED decision in one ledger, or None."""
-
-    if ledger_path is None:
-        return None
-    try:
-        events = latest_run_events(Ledger.open(ledger_path).read())
-    except Exception:  # noqa: BLE001 — an unreadable ledger means "no decision"
-        return None
-    latest: Mapping[str, Any] | None = None
-    for event in events:
-        kind = getattr(event, "kind", None)
-        if kind not in (EventKind.PLAN_APPROVED, EventKind.PLAN_REJECTED):
-            continue
-        if str(getattr(event, "task_id", "") or "") != str(task_id):
-            continue
-        payload = getattr(event, "payload", None) or {}
-        latest = {
-            "status": "approved" if kind is EventKind.PLAN_APPROVED else "rejected",
-            "plan_digest": str(payload.get("plan_digest") or ""),
-            "at": str(getattr(event, "ts", "") or ""),
-            "event_id": str(payload.get("approval_id") or ""),
-        }
-    return latest
+def _decision_record(event: Event) -> dict[str, Any]:
+    return {
+        "status": "approved" if event.kind is EventKind.PLAN_APPROVED else "rejected",
+        "plan_digest": event.payload["plan_digest"],
+        "at": event.ts,
+        "event_id": str(event.payload.get("approval_id") or ""),
+    }
 
 
 def plan_approval(
@@ -277,7 +270,16 @@ def plan_approval(
     leaks across turns.
     """
 
-    return _plan_decision_from_ledger(ledger_path, task_id)
+    if ledger_path is None:
+        return None
+    try:
+        ledger = Ledger(ledger_path, task_id)
+        if not ledger.verify().valid:
+            return None
+        _, event = current_plan_decision(ledger.read())
+        return _decision_record(event) if event else None
+    except (OSError, ValueError):
+        return None
 
 
 def planned_plan(evidence: KernelEvidence) -> ExtractedPlan | None:
@@ -416,18 +418,30 @@ def resolve_plan_approval(
     never leaks into this view.
     """
 
-    live = plan_approval(evidence.ledger_path, evidence.task_id)
-    if live is not None:
-        return live
-    # A legacy snapshot identifies a task and digest, not a particular run.
-    if len(latest_run_events(evidence.events)) != len(evidence.events):
+    if not evidence.integrity.valid:
+        return None
+    return decision_for_history(repl, evidence.events, evidence.task_id)
+
+
+def decision_for_history(
+    repl: Any, history: tuple[Event, ...], task_id: str
+) -> Mapping[str, Any] | None:
+    """Resolve a decision against the same verified prefix as the plan."""
+    digest, event = current_plan_decision(history)
+    if event is not None:
+        return _decision_record(event)
+    # Legacy snapshots identify neither a run nor a repeated plan revision.
+    if not digest or sum(e.kind is EventKind.TASK_STARTED for e in history) > 1:
+        return None
+    if any(e.kind in (EventKind.PLAN_APPROVED, EventKind.PLAN_REJECTED) for e in history):
+        return None
+    if sum(e.kind is EventKind.PLAN_ACCEPTED for e in history) != 1:
         return None
     snapshot = getattr(repl, "_kernel_plan_approval", None)
     if not isinstance(snapshot, Mapping):
         return None
-    if str(snapshot.get("task_id") or "") != evidence.task_id:
+    if str(snapshot.get("task_id") or "") != task_id:
         return None
-    digest = accepted_plan_digest(evidence)
     if not digest or str(snapshot.get("plan_digest") or "") != digest:
         return None
     status = str(snapshot.get("status") or "")

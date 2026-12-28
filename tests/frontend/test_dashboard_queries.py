@@ -165,6 +165,9 @@ def repo(tmp_path: Path) -> Path:
 
 def test_snapshot_carries_the_last_run_and_price_of_truth(tmp_path: Path) -> None:
     ledger = _ledger(tmp_path)
+    Ledger.open(ledger).append(
+        EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "partial"}
+    )
     host = _StubHost(tmp_path, run=_Run(ledger, result=_Result()), ledger=ledger)
     snap = DashboardQueries(host).snapshot()
 
@@ -189,14 +192,22 @@ def test_snapshot_debt_carries_next_action_and_delivery(tmp_path: Path) -> None:
     ledger = _ledger(tmp_path)
     result = _Result()
     result.debt = (_Debt(),)
-    snap = DashboardQueries(
-        _StubHost(tmp_path, run=_Run(ledger, result=result), ledger=ledger)
-    ).snapshot()
+    log = Ledger.open(ledger)
+    log.append(EventKind.DEBT_OPENED, EventSource.GATE, {
+        "obligation_id": "ob-1", "kind": "file_write", "target": "a.txt",
+        "reason": "not verified", "attempts": 2,
+    })
+    run = _Run(ledger, result=result)
+    run.ledger_hash = log.last_hash()
+    queries = DashboardQueries(_StubHost(tmp_path, run=run, ledger=ledger))
+    snap = queries.snapshot()
 
     item = snap["debt"][0]
     assert item["obligation_id"] == "ob-1"
     assert item["next_action"] == "write a test for a.txt"
     assert item["attempts"] == 2
+    log.append(EventKind.DEBT_CLOSED, EventSource.GATE, {"obligation_id": "ob-1"})
+    assert queries.snapshot()["debt"] == []
     assert snap["delivery"] == {
         "commit": "abc123",
         "verified_paths": ["tracked.txt"],
@@ -376,7 +387,8 @@ def test_evidence_chain_links_receipt_verdict_claim_delivery(tmp_path: Path) -> 
     assert payload["verdicts"][0]["payload"]["status"] == "satisfied"
     assert payload["claims"][0]["payload"]["claim_id"] == "c-1"
     assert payload["delivered"]["payload"]["answer"] == "done"
-    assert payload["status"] == "partial"
+    # A delivery alone cannot prove the in-memory "partial" verdict.
+    assert payload["status"] == "unverified"
 
 
 def test_a_resumed_ledger_supplies_evidence_without_a_live_run(
@@ -423,11 +435,28 @@ def test_a_resumed_ledger_supplies_evidence_without_a_live_run(
     # Start another run under the same task ID. Neither the old delivery
     # nor the in-memory result of another task can describe this prefix.
     log = Ledger.open(ledger)
+    stale = _Result()
+    stale.finalize_sha = "abc123"
+    stale.debt = (_Debt(),)
+    run = _Run(ledger, result=stale)
+    run.ledger_hash = log.last_hash()
+    queries.host.last_run = run
+    assert queries.snapshot()["evidence"]["status"] == "verified"
+    before = ledger.read_bytes()
+    ledger.write_bytes(before + b'{')
+    broken = queries.snapshot()
+    assert broken["evidence"]["accepted"] is None
+    assert broken["evidence"]["error"] and broken["delivery"] is None
+    assert queries.evidence_chain()["chain"]["valid"] is False
+    ledger.write_bytes(before)
     log.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "again"})
     log.append(EventKind.DEBT_OPENED, EventSource.GATE,
                {"obligation_id": "check", "reason": "rerun", "attempts": 2})
     snap = queries.snapshot()
+    assert snap["evidence"]["accepted"] is False
+    assert "snapshot conflict" in snap["evidence"]["error"]
     assert [row["reason"] for row in snap["debt"]] == ["rerun"]
+    assert queries.evidence_chain()["status"] == snap["evidence"]["status"] == "unverified"
     assert snap["delivery"] is None
     chain = queries.evidence_chain()
     assert chain["delivered"] is None and not chain["facts"]
@@ -480,6 +509,12 @@ def _plan_only_ledger(tmp_path: Path) -> Path:
     return path
 
 
+def _plan_digest(path: Path) -> str:
+    from xenon.ledger.events import canonical_digest
+
+    return canonical_digest(Ledger.open(path).read(EventKind.PLAN_ACCEPTED)[-1].payload["plan"])
+
+
 def test_an_awaiting_plan_is_not_reported_as_accepted(tmp_path: Path) -> None:
     ledger = _plan_only_ledger(tmp_path)
     repl = _Repl()
@@ -502,7 +537,7 @@ def test_the_operators_approval_is_the_authority(tmp_path: Path, monkeypatch) ->
     Ledger.open(ledger, task_id="t-1").append(
         EventKind.PLAN_APPROVED,
         EventSource.USER,
-        {"approved": True, "approval_id": "e-1", "plan_digest": "d"},
+        {"approved": True, "approval_id": "e-1", "plan_digest": _plan_digest(ledger)},
     )
 
     payload = DashboardQueries(
@@ -527,6 +562,10 @@ def test_the_operators_approval_is_the_authority(tmp_path: Path, monkeypatch) ->
     payload = DashboardQueries(_StubHost(tmp_path, ledger=ledger, repl=repl)).plan()
     assert payload["proposed"] and not payload["accepted"]
     assert payload["plan"]["versions"] == 2
+    log = Ledger.open(ledger)
+    log.append(EventKind.STATE_TRANSITION, EventSource.RUNTIME, {"to": "blocked"})
+    blocked = DashboardQueries(_StubHost(tmp_path, ledger=ledger, repl=repl)).plan()
+    assert not blocked["accepted"] and not blocked["proposed"]
 
 
 def test_a_rejected_plan_is_reported_as_rejected(tmp_path: Path, monkeypatch) -> None:
@@ -537,7 +576,7 @@ def test_a_rejected_plan_is_reported_as_rejected(tmp_path: Path, monkeypatch) ->
     Ledger.open(ledger, task_id="t-1").append(
         EventKind.PLAN_REJECTED,
         EventSource.USER,
-        {"approved": False, "plan_digest": "d"},
+        {"approved": False, "plan_digest": _plan_digest(ledger)},
     )
 
     payload = DashboardQueries(
@@ -559,7 +598,7 @@ def test_a_decision_for_another_task_never_leaks(tmp_path: Path, monkeypatch) ->
     repl._kernel_plan_approval = {
         "task_id": "other-task",
         "status": "approved",
-        "plan_digest": "d",
+        "plan_digest": _plan_digest(ledger),
     }
 
     payload = DashboardQueries(

@@ -108,7 +108,7 @@ def _phase(events: Sequence[Any]) -> str:
 
 
 def recorded_result(
-    events: Sequence[Any], task_id: str, snapshot: Path
+    events: Sequence[Any], task_id: str, snapshot: Path | None
 ) -> dict[str, Any]:
     """Project delivery facts only from the chain, checking the optional cache."""
     delivered = delivery_record(events)
@@ -121,6 +121,8 @@ def recorded_result(
         "finalize_sha": final.get("commit") or None,
         "answer": str(delivered.get("answer") or ""),
     }
+    if snapshot is None:
+        return {**result, "snapshot": {"status": "unchecked"}}
     try:
         cached = json.loads(snapshot.read_text(encoding="utf-8"))
         if not isinstance(cached, dict):

@@ -19,6 +19,8 @@ from xenon.kernel.contracts import (
 from xenon.ledger.events import (
     Event,
     EventKind,
+    EventSource,
+    canonical_digest,
     receipt_from_payload,
 )
 
@@ -78,6 +80,31 @@ def open_debt_events(events: Iterable[Event]) -> list[Event]:
 
 def _current_debt(events: Sequence[Event]) -> list[dict[str, Any]]:
     return [dict(event.payload or {}) for event in open_debt_events(events)]
+
+
+def current_plan_decision(events: tuple[Event, ...]) -> tuple[str, Event | None]:
+    """A decision belongs to the latest accepted revision of this run only."""
+    current = latest_run_events(events)
+    for index in range(len(current) - 1, -1, -1):
+        event = current[index]
+        if event.kind in (EventKind.PLAN_UPDATED, EventKind.PLAN_PROPOSED):
+            return "", None
+        if event.kind is not EventKind.PLAN_ACCEPTED:
+            continue
+        plan = event.payload.get("plan")
+        if not isinstance(plan, Mapping):
+            return "", None
+        digest = canonical_digest(plan)
+        for item in reversed(current[index + 1:]):
+            if (
+                item.kind in (EventKind.PLAN_APPROVED, EventKind.PLAN_REJECTED)
+                and item.source is EventSource.USER
+                and item.task_id == event.task_id
+                and item.payload.get("plan_digest") == digest
+            ):
+                return digest, item
+        return digest, None
+    return "", None
 
 
 def delivery_record(events: Sequence[Event]) -> Mapping[str, Any]:

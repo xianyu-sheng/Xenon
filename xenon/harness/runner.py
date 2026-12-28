@@ -51,6 +51,7 @@ class HarnessRun:
     result: TaskResult
     task_id: str
     ledger_path: Path
+    ledger_hash: str = ""  # Only for matching live UI hints to this ledger prefix.
 
 
 def _repair_incomplete_tail(ledger: Ledger) -> None:
@@ -426,7 +427,9 @@ def run_task(
     if not report.valid:
         raise RuntimeError(f"ledger verification failed: {report.reason}")
     learning.commit(ledger)
-    return HarnessRun(result=result, task_id=identifier, ledger_path=ledger_path)
+    return HarnessRun(
+        result=result, task_id=identifier, ledger_path=ledger_path, ledger_hash=ledger.last_hash()
+    )
 
 
 def resume_task(
@@ -530,7 +533,9 @@ def resume_task(
     if not report.valid:
         raise RuntimeError(f"ledger verification failed: {report.reason}")
     learning.commit(ledger)
-    return HarnessRun(result=result, task_id=task_id, ledger_path=ledger_path)
+    return HarnessRun(
+        result=result, task_id=task_id, ledger_path=ledger_path, ledger_hash=ledger.last_hash()
+    )
 
 
 def run_plan(

@@ -103,7 +103,7 @@ from xenon.ledger.events import (
     receipt_from_payload,
 )
 from xenon.ledger.producer import producer_stamp
-from xenon.ledger.projections import latest_run_events
+from xenon.ledger.projections import current_plan_decision, latest_run_events
 from xenon.utils.errors import envelope
 from xenon.utils.redact import mask_sensitive_params, redact_text
 
@@ -747,7 +747,11 @@ class LoopRuntime:
         raw_plan = accepted_event.payload.get("plan")
         if not isinstance(raw_plan, Mapping):
             raise ValueError("accepted plan payload is not an object")
-        stored_digest = canonical_digest(raw_plan)
+        stored_digest, decision = current_plan_decision(events)
+        if decision is not None and decision.kind is EventKind.PLAN_REJECTED:
+            raise ValueError("the accepted plan was rejected")
+        if not stored_digest:
+            raise ValueError("no accepted plan for the current revision")
         if plan_digest != stored_digest:
             raise ValueError("approved plan digest does not match the ledger")
         if _ledger_phase(events) is not TaskPhase.PLANNED:

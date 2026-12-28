@@ -783,6 +783,7 @@ def test_resume_task_executes_an_approved_plan_in_the_same_ledger(
         mode=TaskMode.PLAN,
     )
     assert planned.result.phase.value == "planned"
+    assert planned.ledger_hash == Ledger.open(planned.ledger_path).last_hash()
     accepted = Ledger(planned.ledger_path, "resume-plan-1").read(
         EventKind.PLAN_ACCEPTED
     )[-1]
@@ -818,6 +819,8 @@ def test_resume_task_executes_an_approved_plan_in_the_same_ledger(
     )
 
     assert resumed.result.accepted is True, resumed.result.debt
+    assert resumed.ledger_hash == Ledger.open(resumed.ledger_path).last_hash()
+    assert resumed.ledger_hash != planned.ledger_hash
     events = Ledger(resumed.ledger_path, "resume-plan-1").read()
     assert len([e for e in events if e.kind is EventKind.TASK_STARTED]) == 1
     assert len([e for e in events if e.kind is EventKind.PLAN_ACCEPTED]) == 1

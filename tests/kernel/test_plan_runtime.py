@@ -1169,6 +1169,15 @@ def test_resume_planned_rejects_wrong_digest_and_missing_approval() -> None:
         )
     assert ledger.read() == before
 
+    ledger.append(EventKind.PLAN_REJECTED, EventSource.USER,
+                  {"approved": False, "plan_digest": digest})
+    before = ledger.read()
+    with pytest.raises(ValueError, match="rejected"):
+        _runtime(ledger).resume_planned(
+            _calc_spec(), ScriptedStrategy([]), plan,
+            plan_digest=digest, approval_id="approval-2",
+        )
+    assert ledger.read() == before
     ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "again"})
     with pytest.raises(ValueError, match="no accepted plan"):
         _runtime(ledger).resume_planned(

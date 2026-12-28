@@ -12,6 +12,7 @@ from xenon.kernel.contracts import FsWrite, ReceiptStatus, ToolReceipt
 from xenon.ledger.events import (
     EventKind,
     EventSource,
+    canonical_digest,
     receipt_event_payload,
 )
 from xenon.ledger.store import Ledger
@@ -105,6 +106,10 @@ def _make_kernel_ledger(directory: Path, task_id: str = "goal-kernel") -> Path:
     return path
 
 
+def _digest(path: Path) -> str:
+    return canonical_digest(Ledger.open(path).read(EventKind.PLAN_ACCEPTED)[-1].payload["plan"])
+
+
 def _repl(path: Path) -> SimpleNamespace:
     return SimpleNamespace(
         _last_kernel_ledger=path,
@@ -167,7 +172,7 @@ def test_plan_status_after_execution_shows_phase_and_commit(
     Ledger(path, "plan-executed").append(
         EventKind.PLAN_APPROVED,
         EventSource.USER,
-        {"approved": True, "approval_id": "e-1", "plan_digest": "digest"},
+        {"approved": True, "approval_id": "e-1", "plan_digest": _digest(path)},
     )
     repl = _repl(path)
 
@@ -202,7 +207,7 @@ def test_plan_status_reports_unfinished_or_blocked_execution(
     Ledger(path, f"plan-{phase}").append(
         EventKind.PLAN_APPROVED,
         EventSource.USER,
-        {"approved": True, "approval_id": "e-1", "plan_digest": "digest"},
+        {"approved": True, "approval_id": "e-1", "plan_digest": _digest(path)},
     )
     repl = _repl(path)
 
@@ -221,7 +226,7 @@ def test_plan_status_after_rejection_does_not_claim_execution(
     Ledger(path, "plan-rejected").append(
         EventKind.PLAN_REJECTED,
         EventSource.USER,
-        {"approved": False, "plan_digest": "digest"},
+        {"approved": False, "plan_digest": _digest(path)},
     )
     repl = _repl(path)
 

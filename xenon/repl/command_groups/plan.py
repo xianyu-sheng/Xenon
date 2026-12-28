@@ -106,50 +106,29 @@ def _plan_status(repl: Any) -> str:
     return "\n".join(lines)
 
 
-def _record_plan_rejection(ledger_path: Any, task_id: str, plan_digest: str) -> bool:
-    """Append the reject decision to the kernel ledger (symmetric with approve)."""
-
-    from xenon.ledger.events import EventKind, EventSource
-    from xenon.ledger.store import Ledger
-
-    try:
-        Ledger(ledger_path, task_id).append(
-            EventKind.PLAN_REJECTED,
-            EventSource.USER,
-            {"approved": False, "plan_digest": plan_digest},
-        )
-        return True
-    except Exception:  # noqa: BLE001 — a failed write is reported by the caller
-        return False
-
-
-def _record_plan_approval(
-    ledger_path: Any, task_id: str, plan_digest: str, approval_id: str
+def _record_plan_decision(
+    ledger_path: Any, task_id: str, plan_digest: str, approval_id: str = ""
 ) -> bool:
-    """Append the approve decision to the kernel ledger.
-
-    The decision is the authority: it must survive even when execution cannot
-    start (no callback/backend, or a resume that fails).  The write is
-    idempotent so a resume that already recorded the fact never doubles it.
-    """
-
+    """Record only a decision for the current revision. Never reverse a refusal."""
     from xenon.ledger.events import EventKind, EventSource
+    from xenon.ledger.projections import current_plan_decision
     from xenon.ledger.store import Ledger
 
     try:
         ledger = Ledger(ledger_path, task_id)
-        for event in ledger.read():
-            if event.kind in (EventKind.PLAN_APPROVED, EventKind.PLAN_REJECTED):
-                return True  # already decided; never re-write the fact
-        ledger.append(
-            EventKind.PLAN_APPROVED,
-            EventSource.USER,
-            {
-                "approved": True,
-                "approval_id": approval_id,
-                "plan_digest": plan_digest,
-            },
-        )
+        if not ledger.verify().valid:
+            return False
+        digest, existing = current_plan_decision(ledger.read())
+        if not digest or digest != plan_digest:
+            return False
+        kind = EventKind.PLAN_APPROVED if approval_id else EventKind.PLAN_REJECTED
+        if existing is not None:
+            return existing.kind is kind
+        ledger.append(kind, EventSource.USER, {
+            "approved": bool(approval_id),
+            "plan_digest": digest,
+            **({"approval_id": approval_id} if approval_id else {}),
+        })
         return True
     except Exception:  # noqa: BLE001 — a failed write is reported by the caller
         return False
@@ -182,7 +161,6 @@ def _decide_plan(repl: Any, *, approve: bool) -> str:
         return "❌ 该计划已驳回；如需重来请重新生成计划。"
 
     if approve:
-        repl._plan_mode_active = False
         approval_id = uuid.uuid4().hex[:12]
         approved_text = (
             "✅ 计划已批准并绑定（尚未执行）。" + chr(10) +
@@ -191,10 +169,11 @@ def _decide_plan(repl: Any, *, approve: bool) -> str:
         make_callback = getattr(repl, "_make_callback", None)
         registry = getattr(repl, "registry", None)
         if not callable(make_callback) or registry is None:
-            if not _record_plan_approval(
+            if not _record_plan_decision(
                 evidence.ledger_path, evidence.task_id, extracted.digest, approval_id
             ):
                 return "❌ 批准事实写入账本失败；审批被拒绝。"
+            repl._plan_mode_active = False
             return approved_text
         from xenon.repl.runtime_adapter import resume_kernel_plan
 
@@ -214,27 +193,25 @@ def _decide_plan(repl: Any, *, approve: bool) -> str:
                 user_objective=user_objective,
             )
         except Exception as exc:  # noqa: BLE001 — approval command must report
-            # The human decision must survive a start that never reached the
-            # kernel; a resume that already recorded it is left untouched.
-            _record_plan_approval(
-                evidence.ledger_path, evidence.task_id, extracted.digest, approval_id
-            )
-            return (
-                "✅ 审批已记录，但计划执行启动失败：" + chr(10) +
-                f"   {str(exc)[:300]}"
-            )
+            run = None
+            failure = f"计划执行启动失败：{str(exc)[:300]}"
+        else:
+            failure = "计划执行失败，未标记为已交付。"
         if run is None:
-            _record_plan_approval(
+            if not _record_plan_decision(
                 evidence.ledger_path, evidence.task_id, extracted.digest, approval_id
-            )
-            return "✅ 审批已记录，但计划执行失败；未标记为已交付。"
+            ):
+                return "❌ 执行失败，无法确认审批已记录。请重新检查当前计划。"
+            repl._plan_mode_active = False
+            return f"✅ 审批已记录，但{failure}"
+        repl._plan_mode_active = False
         return (
             "✅ 计划已批准并执行。" + chr(10) +
             f"   phase: {run.result.phase.value} · "
             f"accepted: {run.result.accepted} · "
             f"commit: {(run.result.finalize_sha or '-')[:12]}"
         )
-    if not _record_plan_rejection(
+    if not _record_plan_decision(
         evidence.ledger_path, evidence.task_id, extracted.digest
     ):
         return "❌ 驳回事实写入账本失败；审批被拒绝。"

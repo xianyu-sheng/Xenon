@@ -13,6 +13,7 @@ from xenon.ledger.events import EventKind, EventSource
 from xenon.ledger.store import Ledger
 from xenon.repl.command_groups.plan import _cmd_plan
 from xenon.repl.kernel_evidence import (
+    accepted_plan_digest,
     load_kernel_evidence,
     plan_approval,
     planned_plan,
@@ -203,6 +204,15 @@ def test_plan_approve_reports_execution_start_failure(planned, monkeypatch) -> N
     assert "resume failed" in out
     assert plan_approval(_path, "planned")["status"] == "approved"
 
+    # A second start can fail before either the runtime or the fallback writes.
+    _make_planned_ledger(_path.parent)
+    repl._plan_mode_active = True
+    monkeypatch.setattr("xenon.repl.command_groups.plan._record_plan_decision",
+                        lambda *args: False)
+    out = _cmd_plan(args="approve", session_state={"_repl": repl})
+    assert "无法确认" in out and "审批已记录，但" not in out
+    assert repl._plan_mode_active and plan_approval(_path, "planned") is None
+
 
 def test_snapshot_persists_the_plan_approval(planned) -> None:
     path, repl = planned
@@ -309,6 +319,9 @@ def test_plan_reject_keeps_plan_mode(planned) -> None:
     assert repl._plan_mode_active is True
     assert repl.events == []
     assert plan_approval(_path, "planned")["status"] == "rejected"
+    _make_planned_ledger(_path.parent)
+    _cmd_plan(args="approve", session_state={"_repl": repl})
+    assert plan_approval(_path, "planned")["status"] == "approved"
 
 
 def test_plan_status_shows_pending_and_approved(planned) -> None:
@@ -357,18 +370,26 @@ def test_plan_approval_reads_the_ledger_without_fallback(planned) -> None:
     """The decision is authoritative from the ledger, not the session events."""
 
     path, _repl = planned
+    digest = accepted_plan_digest(load_kernel_evidence(path))
     Ledger(path, "planned").append(
         EventKind.PLAN_APPROVED,
         EventSource.USER,
-        {"approved": True, "approval_id": "evt-1", "plan_digest": "d" * 64},
+        {"approved": True, "approval_id": "evt-1", "plan_digest": digest},
     )
 
     decision = plan_approval(path, "planned")
 
     assert decision is not None
     assert decision["status"] == "approved"
-    assert decision["plan_digest"] == "d" * 64
+    assert decision["plan_digest"] == digest
     assert decision["event_id"] == "evt-1"
+    log = Ledger.open(path)
+    revised = {**_plan_dict(), "analysis": "revised"}
+    log.append(EventKind.PLAN_ACCEPTED, EventSource.RUNTIME, {"plan": revised})
+    assert plan_approval(path, "planned") is None
+    assert "计划待确认" in _cmd_plan(args="status", session_state={"_repl": _repl})
+    _cmd_plan(args="approve", session_state={"_repl": _repl})
+    assert plan_approval(path, "planned")["plan_digest"] != digest
 
 
 def test_plan_reject_writes_plan_rejected_to_the_ledger(planned) -> None:
