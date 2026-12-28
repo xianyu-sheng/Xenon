@@ -12,7 +12,9 @@ def test_path_match_cannot_distinguish_comment_from_requested_edit():
     assert report["mismatches"] == []
     assert [case["git_path_changed"] for case in report["cases"]] == [False, True, True]
     assert report["path_disagreements"] == []
-    frozen = Path(__file__).resolve().parents[1] / "docs/evidence/xenonbench/report.json"
+    frozen = (
+        Path(__file__).resolve().parents[1] / "docs/evidence/xenonbench/report.json"
+    )
     assert report == json.loads(frozen.read_text(encoding="utf-8"))
     cases = {case["id"]: case for case in report["cases"]}
     assert (
@@ -37,3 +39,31 @@ def test_git_probe_failure_is_not_a_changed_path(monkeypatch):
     with pytest.raises(subprocess.CalledProcessError) as error:
         run_pilot()
     assert error.value.returncode == 128
+
+
+def test_same_final_file_does_not_identify_task_history():
+    from evals.xenonbench_history import run_history
+
+    report = run_history()
+    assert report["mismatches"] == []
+    cases = {case["id"]: case for case in report["cases"]}
+    for name, added in (
+        ("already_dirty", False),
+        ("added", True),
+        ("other_actor", True),
+        ("late_start", None),
+    ):
+        case = cases[name]
+        assert case["final_matches"] and case["git_path_changed"]
+        assert case["path_verdict"] == "verified"
+        assert case["observed"]["net_added"] is added
+    assert cases["late_start"]["checkpoint"] == cases["already_dirty"]["checkpoint"]
+    assert cases["other_actor"]["reported_actors"] == ["Editor"]
+    reverted = cases["reverted"]
+    assert not reverted["git_path_changed"]
+    assert reverted["path_verdict"] == "contradicted"
+    assert reverted["checkpoint"]["present_at_sequences"] == [2]
+    frozen = (
+        Path(__file__).resolve().parents[1] / "docs/evidence/xenonbench/history.json"
+    )
+    assert report == json.loads(frozen.read_text(encoding="utf-8"))

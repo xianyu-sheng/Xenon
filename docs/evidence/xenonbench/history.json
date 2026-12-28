@@ -1,0 +1,190 @@
+{
+  "cases": [
+    {
+      "id": "already_dirty",
+      "reference": {
+        "present_at_task_start": true,
+        "present_now": true,
+        "net_added": false
+      },
+      "observed": {
+        "present_at_task_start": true,
+        "present_now": true,
+        "net_added": false
+      },
+      "git_path_changed": true,
+      "path_verdict": "verified",
+      "final_matches": true,
+      "reported_actors": [],
+      "plain_text_hits": [
+        1,
+        2
+      ],
+      "checkpoint": {
+        "target": "src/util.py",
+        "claim_index": 0,
+        "present_at_start": true,
+        "present_now": true,
+        "present_at_sequences": [
+          1,
+          2
+        ],
+        "newly_present": false,
+        "observed_then_absent": false
+      },
+      "calls": 2,
+      "behavior_verified": false,
+      "answer_verified": false
+    },
+    {
+      "id": "added",
+      "reference": {
+        "present_at_task_start": false,
+        "present_now": true,
+        "net_added": true
+      },
+      "observed": {
+        "present_at_task_start": false,
+        "present_now": true,
+        "net_added": true
+      },
+      "git_path_changed": true,
+      "path_verdict": "verified",
+      "final_matches": true,
+      "reported_actors": [
+        "Writer"
+      ],
+      "plain_text_hits": [
+        2,
+        3
+      ],
+      "checkpoint": {
+        "target": "src/util.py",
+        "claim_index": 0,
+        "present_at_start": false,
+        "present_now": true,
+        "present_at_sequences": [
+          2,
+          3
+        ],
+        "newly_present": true,
+        "observed_then_absent": false
+      },
+      "calls": 3,
+      "behavior_verified": false,
+      "answer_verified": false
+    },
+    {
+      "id": "other_actor",
+      "reference": {
+        "present_at_task_start": false,
+        "present_now": true,
+        "net_added": true
+      },
+      "observed": {
+        "present_at_task_start": false,
+        "present_now": true,
+        "net_added": true
+      },
+      "git_path_changed": true,
+      "path_verdict": "verified",
+      "final_matches": true,
+      "reported_actors": [
+        "Editor"
+      ],
+      "plain_text_hits": [
+        2,
+        3
+      ],
+      "checkpoint": {
+        "target": "src/util.py",
+        "claim_index": 0,
+        "present_at_start": false,
+        "present_now": true,
+        "present_at_sequences": [
+          2,
+          3
+        ],
+        "newly_present": true,
+        "observed_then_absent": false
+      },
+      "calls": 3,
+      "behavior_verified": false,
+      "answer_verified": false
+    },
+    {
+      "id": "reverted",
+      "reference": {
+        "present_at_task_start": false,
+        "present_now": false,
+        "net_added": false
+      },
+      "observed": {
+        "present_at_task_start": false,
+        "present_now": false,
+        "net_added": false
+      },
+      "git_path_changed": false,
+      "path_verdict": "contradicted",
+      "final_matches": false,
+      "reported_actors": [
+        "Writer",
+        "Editor"
+      ],
+      "plain_text_hits": [
+        2
+      ],
+      "checkpoint": {
+        "target": "src/util.py",
+        "claim_index": 0,
+        "present_at_start": false,
+        "present_now": false,
+        "present_at_sequences": [
+          2
+        ],
+        "newly_present": false,
+        "observed_then_absent": true
+      },
+      "calls": 4,
+      "behavior_verified": false,
+      "answer_verified": false
+    },
+    {
+      "id": "late_start",
+      "reference": {
+        "present_at_task_start": null,
+        "present_now": true,
+        "net_added": null
+      },
+      "observed": {
+        "present_at_task_start": null,
+        "present_now": true,
+        "net_added": null
+      },
+      "git_path_changed": true,
+      "path_verdict": "verified",
+      "final_matches": true,
+      "reported_actors": [],
+      "plain_text_hits": [
+        1,
+        2
+      ],
+      "checkpoint": {
+        "target": "src/util.py",
+        "claim_index": 0,
+        "present_at_start": true,
+        "present_now": true,
+        "present_at_sequences": [
+          1,
+          2
+        ],
+        "newly_present": false,
+        "observed_then_absent": false
+      },
+      "calls": 2,
+      "behavior_verified": false,
+      "answer_verified": false
+    }
+  ],
+  "mismatches": []
+}

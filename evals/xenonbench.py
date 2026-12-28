@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from xenon.external import audit, to_report
@@ -27,8 +28,9 @@ def _git_path_changed(repo: Path) -> bool:
     return probe.returncode == 1
 
 
-def run_pilot() -> dict:
-    """Hold the edit claim fixed and vary only the resulting file."""
+@contextmanager
+def pilot_workspace():
+    """Share only the fixed transcript and initial Git repository."""
     lines = FIXTURE.read_text(encoding="utf-8").splitlines()
     records = [json.loads(line) for line in lines]
     end = next(i for i, event in enumerate(records) if event["type"] == "tool/result")
@@ -42,7 +44,6 @@ def run_pilot() -> dict:
     if before == after or "def multiply(" not in after:
         raise ValueError("The positive control must add multiply")
 
-    cases = []
     with tempfile.TemporaryDirectory(prefix="xenonbench-") as directory:
         root = Path(directory).resolve()
         transcript = root / "session.jsonl"
@@ -58,6 +59,14 @@ def run_pilot() -> dict:
             ["commit", "-qm", "baseline"],
         ):
             subprocess.run([*git, *args], cwd=repo, check=True)
+        yield transcript, target, before, after
+
+
+def run_pilot() -> dict:
+    """Hold the edit claim fixed and vary only the resulting file."""
+    cases = []
+    with pilot_workspace() as (transcript, target, before, after):
+        repo = target.parents[1]
         for name, content, expected in (
             ("unchanged", before, "contradicted"),
             ("comment_only", before + "# unrelated comment\n", "verified"),
