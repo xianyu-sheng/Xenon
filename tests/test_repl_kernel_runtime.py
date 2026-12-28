@@ -1001,6 +1001,12 @@ def test_result_summary_branches_and_blocked_rendering(tmp_path: Path) -> None:
     repl = FakeRepl(tmp_path, ModelRegistry())
     repl._show_thinking = True
     repl._captured_log = "captured kernel log"
+    from dataclasses import replace
+
+    blocked = replace(blocked, debt=tuple(
+        Debt(Obligation(f"o{i}", PropositionKind.FILE_CHANGED), f"missing-{i}")
+        for i in range(6)
+    ))
     adapter._render_kernel_result(
         repl,
         adapter.HarnessRun(
@@ -1011,6 +1017,13 @@ def test_result_summary_branches_and_blocked_rendering(tmp_path: Path) -> None:
         ConsoleCallback(verbose=False),
         model_id="test/fake",
     )
+    output = repl.rendered[-1][1] + repl.console.file.getvalue()
+    for i in range(5):
+        assert output.count(f"missing-{i}") == 1
+    assert "missing-5" not in output
+    assert "共 6 项" in output and "仅显示前 5 项" in output
+    assert "missing-0" in adapter._result_summary(blocked)
+    assert "missing-0" in repl.ctx_mgr.messages[-1][0]
     # A stopped run is an execution brake; a run with gaps is labelled.
     assert repl.rendered[-1][0] == "Kernel · 已停止"
     assert repl.finished == []

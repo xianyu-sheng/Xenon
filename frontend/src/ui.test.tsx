@@ -81,11 +81,11 @@ test('answers, warnings and unmet checks remain readable without repeating raw t
     lines: ['tool-summary', '覆盖范围有限'], details: ['tool-detail', '覆盖范围有限'],
     alerts: ['覆盖范围有限'], answer: '局部测试通过', ledger: 'run.jsonl',
     metrics: { steps: 5, tool_calls: 4 }, evidence: 'partial',
-    debt: [{ kind: 'test', reason: '尚未运行完整测试' }],
+    debt_total: 7, debt: [{ kind: 'test', reason: '尚未运行完整测试' }],
   };
   const view = render(<Transcript ready={ready} blocks={[block]} />, { stdout, patchConsole: false });
   view.unmount();
-  assert.match(read(), /覆盖范围有限.*局部测试通过.*部分核验.*尚未运行完整测试/s);
+  assert.match(read(), /覆盖范围有限.*局部测试通过.*部分核验.*共 7 项.*仅显示前 1 项.*尚未运行完整测试/s);
   assert.doesNotMatch(read(), /tool-summary|tool-detail|run\.jsonl/);
 
   const trace = terminal(100);

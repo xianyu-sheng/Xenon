@@ -495,13 +495,21 @@ class DashboardQueries:
         target = self.cwd / path
         return any(self.cwd / candidate == target for candidate in candidates)
 
-    def _dirty_files(self) -> list[dict[str, str]]:
+    def _in_worktree(self) -> bool:
+        return (self._git("rev-parse", "--is-inside-work-tree") or "").strip() == "true"
+
+    def _dirty_files(self) -> list[dict[str, str]] | None:
         # Porcelain -z preserves whitespace. Renames and copies have a second
         # NUL-terminated field containing the original path.
         # Porcelain paths are rooted at the repository, even if Xenon was
         # launched in a subdirectory. Only inspect the selected workspace.
-        prefix = (self._git("rev-parse", "--show-prefix") or "").removesuffix("\n")
-        raw = self._git("status", "--porcelain=v1", "-z", "--", ".") or ""
+        prefix = self._git("rev-parse", "--show-prefix")
+        if prefix is None:
+            return None
+        prefix = prefix.removesuffix("\n")
+        raw = self._git("status", "--porcelain=v1", "-z", "--", ".")
+        if raw is None:
+            return None
         entries = iter(raw.split("\0"))
         files = []
         for entry in entries:
@@ -617,10 +625,13 @@ class DashboardQueries:
     def workspace(self, *, git_only: bool = False) -> dict[str, Any]:
         """Branch, head and the files this session (or git) says changed."""
 
-        is_git = self._git("rev-parse", "--is-inside-work-tree") is not None
-        branch = (self._git("rev-parse", "--abbrev-ref", "HEAD") or "").strip() or None
-        head = (self._git("rev-parse", "--short", "HEAD") or "").strip() or None
-        dirty = self._dirty_files()
+        is_git = self._in_worktree()
+        branch = head = None
+        if is_git:
+            branch = (self._git("rev-parse", "--abbrev-ref", "HEAD") or "").strip() or None
+            head = (self._git("rev-parse", "--short", "HEAD") or "").strip() or None
+        entries = self._dirty_files() if is_git else None
+        dirty = entries or []
         created, modified = self._session_paths()
         for item in dirty:
             item["origin"] = self._origin(item["path"], created, modified)
@@ -632,9 +643,9 @@ class DashboardQueries:
             "branch": branch,
             "head": head,
             "dirty": dirty[:200],
-            "dirty_count": len(dirty),
+            "dirty_count": len(dirty) if entries is not None else None,
             "baseline": baseline[:200],
-            "baseline_count": len(baseline),
+            "baseline_count": len(baseline) if entries is not None else None,
             "session_created": _jsonable(created),
             "session_modified": _jsonable(modified),
             **({
@@ -646,16 +657,17 @@ class DashboardQueries:
     def diff(self, view: _LedgerView | None = None) -> dict[str, Any]:
         """The workspace diff behind the answer, bounded and read-only."""
 
-        if self._git("rev-parse", "--is-inside-work-tree") is None:
+        is_git = self._in_worktree()
+        dirty = self._dirty_files() if is_git else None
+        if dirty is None:
             return {
                 "files": [],
                 "diff": "",
                 "baseline": [],
                 "baseline_count": 0,
                 "delivery": None,
-                "error": "工作区不是 git 仓库",
+                "error": "无法读取 git 改动" if is_git else "未检测到可用的 git 工作区",
             }
-        dirty = self._dirty_files()
         files = dirty[:MAX_DIFF_FILES]
         paths = [item["path"] for item in files if item["status"] != "??"]
         paths.extend(item["previous_path"] for item in files if item.get("previous_path"))

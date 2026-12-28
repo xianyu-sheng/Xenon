@@ -219,12 +219,25 @@ def test_snapshot_debt_carries_next_action_and_delivery(tmp_path: Path) -> None:
 # ── workspace / diff ────────────────────────────────────────────────
 
 
-def test_workspace_reports_branch_and_dirty_files(repo: Path) -> None:
-    status = DashboardQueries(_StubHost(repo)).workspace()
+def test_workspace_reports_branch_and_dirty_files(repo: Path, monkeypatch) -> None:
+    queries = DashboardQueries(_StubHost(repo))
+    status = queries.workspace()
     assert status["is_git"] is True
     paths = {item["path"] for item in status["dirty"]}
     assert {"tracked.txt", "fresh.txt"} <= paths
     assert status["branch"]
+    real = queries._git
+    for failure in ("status", "--show-prefix"):
+        with monkeypatch.context() as patch:
+            patch.setattr(queries, "_git", lambda *args, fail=failure: None if fail in args else real(*args))
+            unavailable = queries.workspace()
+            assert unavailable["is_git"] and unavailable["dirty_count"] is None
+            assert unavailable["baseline_count"] is None
+            assert "无法读取" in queries.snapshot(grid=True)["grid"]["diff"]["error"]
+        assert queries.workspace()["dirty_count"] == 2
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "clean")
+    assert queries.workspace()["dirty_count"] == 0
 
 
 def test_diff_matches_git_including_untracked_content(repo: Path, monkeypatch) -> None:

@@ -191,6 +191,17 @@ def test_kernel_evidence_human_and_raw_views(
     assert "tool_receipt" in raw
     assert "h=" in raw
 
+    from dataclasses import replace
+
+    from xenon.repl.kernel_evidence import goal_lines
+
+    rows = [{"obligation_id": f"item-{n}", "reason": "x" * 91} for n in range(6)]
+    pending = replace(evidence, task_state={**evidence.task_state, "debt": rows},
+                      evidence={**evidence.evidence, "debt": rows})
+    for view in (render_kernel_evidence(pending), "\n".join(goal_lines(pending))):
+        assert "6（仅显示前 5 项）" in view
+        assert "item-4" in view and "item-5" not in view and "x" * 90 + "…" in view
+
 
 def test_kernel_evidence_rejects_tampering(
     tmp_path: Path, monkeypatch

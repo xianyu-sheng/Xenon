@@ -1514,12 +1514,16 @@ def _clear_legacy_task_state(repl: Any) -> None:
         setter("_task_state", None)
 
 
-def _result_summary(result: TaskResult, *, ledger_path: Any = None) -> str:
+def _result_summary(
+    result: TaskResult, *, ledger_path: Any = None, separate_debt: bool = False
+) -> str:
     if result.answer.strip():
         return result.answer
     if result.accepted:
         return "任务已完成并交付。"
     if result.debt:
+        if separate_debt:
+            return "任务未交付，仍有待核对的证据。"
         reasons = "; ".join(item.reason for item in result.debt[:3])
         return f"任务被阻断，仍有未满足的证据：{reasons}"
     detail = (
@@ -1624,33 +1628,32 @@ def _render_kernel_result(
         # with how much of it the ledger can stand behind; only an execution
         # brake (loop, timeout, cancel) still reads as "stopped".
         title = f"Kernel · {_evidence_label(result.evidence_status.value, accepted)}"
-    render(answer, title=title)
+    # Keep the standalone summary in model history. The visible checklist
+    # already contains the reasons for a blocked turn with no answer.
+    if not planned and not accepted and not result.answer.strip() and result.debt:
+        render(_result_summary(result, separate_debt=True), title=title)
+    else:
+        render(answer, title=title)
     if planned:
         console.print(
             "[dim]· 计划已接受，执行等待确认；本轮未写盘。[/dim]"
         )
         console.print(f"[dim]ledger: {run.ledger_path}[/dim]")
-    elif result.debt:
-        for item in result.debt[:5]:
-            console.print(
-                f"[yellow]· 未完成 {item.obligation.kind.value}: "
-                f"{item.reason or item.obligation.id}[/yellow]"
-            )
-        console.print(f"[dim]ledger: {run.ledger_path}[/dim]")
-
-    # Disclosure, not a gate: gaps are shown so a reader knows what was not
-    # proven.  The answer is still delivered — the ledger labels it, the human
-    # decides what to trust.
-    if not planned and result.evidence_status.value in {"partial", "unverified"}:
+    elif result.debt or result.evidence_status.value in {"partial", "unverified"}:
+        from xenon.repl.kernel_evidence import DEBT_PREVIEW_LIMIT
         from xenon.repl.render import render_verification_reminders
 
-        disclose = [
-            f"{item.obligation.kind.value}: {item.reason or item.obligation.id}"
-            for item in result.debt[:5]
-        ] or [f"证据状态：{result.evidence_status.value}"]
         render_verification_reminders(
-            disclose, degraded=result.evidence_status.value == "unverified"
+            [
+                f"{item.obligation.kind.value}: {item.reason or item.obligation.id}"
+                for item in result.debt[:DEBT_PREVIEW_LIMIT]
+            ],
+            total=len(result.debt),
+            status=result.evidence_status.value,
+            console=console,
         )
+        if result.debt:
+            console.print(f"[dim]ledger: {run.ledger_path}[/dim]")
 
     add_message = getattr(repl.ctx_mgr, "add_assistant_message", None)
     if callable(add_message):

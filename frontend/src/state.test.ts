@@ -352,6 +352,7 @@ test('a turn end carries the run counters and undischarged obligations', () => {
       evidence: { status: 'partial' },
       ledger: 'C:\\ledger\\task.jsonl',
       metrics: { steps: 3, tool_calls: 2 },
+      debt_total: 7,
       debt: [{ kind: 'test_passed', reason: '测试未运行' }],
       planned: false,
     },
@@ -359,6 +360,7 @@ test('a turn end carries the run counters and undischarged obligations', () => {
 
   const block = state.transcript[0];
   assert.deepEqual(block?.metrics, { steps: 3, tool_calls: 2 });
+  assert.equal(block?.debt_total, 7);
   assert.equal(block?.debt?.[0]?.reason, '测试未运行');
   assert.equal(block?.evidence, 'partial');
   assert.equal(block?.ledger, 'C:\\ledger\\task.jsonl');

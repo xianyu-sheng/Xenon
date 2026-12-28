@@ -346,8 +346,10 @@ function renderTurn(block) {
   (block.alerts || []).forEach(function (message) {
     if (message !== block.answer) html += '<div class="alert-line">' + esc(message) + '</div>';
   });
-  if (block.debt && block.debt.length) {
-    html += '<div class="debt"><strong>待人工核对</strong><ul>';
+  if (!block.cancelled && block.debt && block.debt.length) {
+    var total = debtTotal(block);
+    var hint = total > block.debt.length ? ' · 共 ' + total + ' 项，仅显示前 ' + block.debt.length + ' 项' : '';
+    html += '<div class="debt"><strong>待人工核对' + hint + '</strong><ul>';
     for (var d = 0; d < block.debt.length; d += 1) {
       var item = block.debt[d];
       html += '<li>' + (item.kind ? '<code>' + esc(item.kind) + '</code> ' : '') + esc(item.reason) + '</li>';
@@ -858,7 +860,7 @@ function loadOverview(panel) {
       var git = ws.is_git && !ws.error;
       var count = git && typeof ws.dirty_count === 'number' ? ws.dirty_count : null;
       var branch = ws.branch && ws.branch !== 'HEAD' ? ws.branch : ws.head;
-      html += '<div class="workspace-intro"><strong>' + esc(ws.error ? '工作区状态不可用' :
+      html += '<div class="workspace-intro"><strong>' + esc(ws.error || (git && count === null) ? '工作区状态不可用' :
         git ? branch || 'Git 工作区' : '当前目录未检测到 Git 仓库') + '</strong>' +
         (count === null ? '' : '<span>' + (count ? count + ' 个文件有变更' : '工作区干净') + '</span>') + '</div>';
       html += '<div class="start">' +
@@ -879,8 +881,8 @@ function loadOverview(panel) {
       ['轮次', snap.turn ? snap.turn.id : ''],
       ['目标', snap.turn ? snap.turn.objective : ''],
       ['账本', snap.ledger || '（本轮无）'],
-      ['分支', ws.is_git ? ws.branch + ' @ ' + (ws.head || '') : '非 git 仓库'],
-      ['工作区变更', String(ws.dirty_count == null ? 0 : ws.dirty_count) + (ws.baseline_count ? '（来源未确认 ' + ws.baseline_count + '）' : '')],
+      ['分支', ws.is_git ? (ws.branch || '未知') + ' @ ' + (ws.head || '') : '未检测到可用的 Git 工作区'],
+      ['工作区变更', workspaceCount(ws) + (ws.baseline_count ? '（来源未确认 ' + ws.baseline_count + '）' : '')],
       ['提交记录', snap.turn && snap.turn.running ? '等待结果' : delivery && delivery.commit || '未记录']
     ]);
     html += '</details><details class="facts"><summary>内核状态</summary>' + kv(Object.keys(snap.status || {}).map(function (k) {
@@ -1198,6 +1200,11 @@ function loadCost(panel) {
   }).catch(function (error) { fail(panel, error.message); });
 }
 
+function workspaceCount(ws) {
+  if (ws.error || typeof ws.dirty_count !== 'number') return '无法读取';
+  return String(ws.dirty_count);
+}
+
 function loadWorkspace(panel) {
   if (unpainted(panel)) paint(panel, '<div class="empty">读取中…</div>');
   query('workspace.status').then(function (ws) {
@@ -1206,7 +1213,7 @@ function loadWorkspace(panel) {
     var html = '<h3>工作区与交付</h3>';
     html += kv([
       ['目录', ws.cwd],
-      ['git', ws.is_git ? '是' : '否'],
+      ['git', ws.is_git ? '是' : '未检测到可用的工作区'],
       ['分支', ws.branch || ''],
       ['HEAD', ws.head || ''],
       ['账本', ws.ledger || '（本轮无）'],
@@ -1217,7 +1224,8 @@ function loadWorkspace(panel) {
       ['本会话新建', (ws.session_created || []).join(', ') || '无'],
       ['本会话修改', (ws.session_modified || []).join(', ') || '无']
     ]);
-    html += '<h4>工作区变更 · ' + (ws.dirty_count == null ? 0 : ws.dirty_count) + '</h4>';
+    html += '<h4>工作区变更 · ' + workspaceCount(ws) + '</h4>';
+    if (ws.dirty_count == null) return paint(panel, html);
     html += table(['状态', '路径', '来源'], (ws.dirty || []).map(function (f) {
       var origin = f.origin === 'created' || (!f.origin && (ws.session_created || []).includes(f.path)) ? '<span class="badge partial">新建</span>'
         : f.origin === 'modified' || (!f.origin && (ws.session_modified || []).includes(f.path)) ? '<span class="badge partial">修改</span>'

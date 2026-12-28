@@ -86,26 +86,15 @@ def diff_preview(tool_name: str, params: dict) -> str:
     return ""
 
 
-def render_verification_reminders(reasons: list[str], *, degraded: bool) -> None:
-    """L2 语义层核验清单：答案照常输出，附「待人工核验」面板。"""
-
-    console = _console()
-    console.print()
-    title = (
-        "⚠️ 降级发布：部分内容无法自动核验，请人工核对"
-        if degraded
-        else "⚠️ 待人工核验清单"
-    )
-    console.print(
-        Panel(
-            "\n".join(f"- {r}" for r in reasons)
-            + "\n\n以上项目 Xenon 无法自动验证真伪。答案已照常输出，"
-            "请自行核对后再信任相应结论。",
-            title=title,
-            border_style="yellow",
-            padding=(0, 1),
-        )
-    )
+def render_verification_reminders(
+    reasons: list[str], *, total: int, status: str, console: Console
+) -> None:
+    """Render the outstanding checks once, without interpreting evidence as delivery."""
+    title = "待人工核对" if status != "unverified" else "未核验，请人工核对"
+    lines = [f"- {reason}" for reason in reasons] or [f"证据状态：{status}"]
+    if total > len(reasons):
+        lines.insert(0, f"共 {total} 项，仅显示前 {len(reasons)} 项，其余项目请查阅账本。")
+    console.print(Panel(Text("\n".join(lines)), title=title, border_style="yellow", padding=(0, 1)))
 
 
 def render_assistant_text(

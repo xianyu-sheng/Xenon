@@ -144,6 +144,7 @@ export interface TurnEndFrame extends Envelope {
   metrics?: { steps: number; tool_calls: number };
   /** Obligations the ledger could not discharge; shown, never hidden. */
   debt?: { kind: string; reason: string }[];
+  debt_total?: number;
   /** A plan-only turn: accepted, but nothing was written. */
   planned?: boolean;
   /** The operator stopped this turn (Ctrl+C / cancel).  Aborted, not failed:

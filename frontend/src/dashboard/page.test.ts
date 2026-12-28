@@ -417,6 +417,15 @@ test('the workspace panel separates session changes from baseline pollution', as
   assert.match(panel, /来源未确认/);
   assert.equal(panel.split("stray.txt").length, 2);
   assert.match(panel, /新建/);
+  const original = context.query;
+  context.query = async () => ({ ...ANSWERS['workspace.status'] as object, dirty_count: null, dirty: [] });
+  context.loadWorkspace(element('panel'));
+  await settle();
+  assert.match(element('panel').innerHTML, /abc1234.*工作区变更 · 无法读取/s);
+  context.query = original;
+  context.loadWorkspace(element('panel'));
+  await settle();
+  assert.match(element('panel').innerHTML, /工作区变更 · 2/);
 });
 
 test('the sessions panel renders the fork tree above saved sessions', async () => {
@@ -741,12 +750,14 @@ test('a turn separates the answer and warnings from optional technical records',
   await settle();
   const block = {
     id: 71, title: '<task>', answer: '检查完成', tone: 'normal', evidence: 'partial',
-    debt: [{ kind: 'test', reason: '缺少回归测试' }], alerts: ['检查超时'],
+    debt_total: 7, debt: [{ kind: 'test', reason: '缺少回归测试' }], alerts: ['检查超时'],
     metrics: { steps: 5, tool_calls: 4 }, lines: ['<log>'], ledger: '/tmp/task.jsonl',
   };
   const html = context.renderTurn(block);
-  assert.match(html, /部分核验.*检查完成.*检查超时.*缺少回归测试.*<details class="trace" data-record="71">.*5 步.*4 次工具调用.*&lt;log&gt;.*task.jsonl/s);
+  assert.match(html, /部分核验.*检查完成.*检查超时.*共 7 项.*仅显示前 1 项.*缺少回归测试.*<details class="trace" data-record="71">.*5 步.*4 次工具调用.*&lt;log&gt;.*task.jsonl/s);
   assert.doesNotMatch(html, /<task>|<log>/);
+  assert.doesNotMatch(context.renderTurn({ ...block, debt_total: undefined }), /共 1 项|仅显示/);
+  assert.doesNotMatch(context.renderTurn({ ...block, cancelled: true }), /待人工核对/);
   assert.match(context.renderTurn({ ...block, answer: '', tone: 'error' }), /执行出错.*data-record="71" open/s);
   assert.match(context.renderTurn({ ...block, evidence: 'new_status' }), /new_status/);
 });

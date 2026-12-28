@@ -1755,7 +1755,7 @@ def _turn_end_fields(run: Any, answer: str) -> dict[str, Any]:
 
         try:
             answer_text = _result_summary(
-                result, ledger_path=getattr(run, "ledger_path", None)
+                result, ledger_path=getattr(run, "ledger_path", None), separate_debt=True
             )
         except Exception:  # noqa: BLE001 — a frame must not fail on a partial result
             answer_text = f"任务未交付（phase={phase}）。"
@@ -1792,14 +1792,18 @@ def _turn_end_fields(run: Any, answer: str) -> dict[str, Any]:
         }
     # Disclosure, not a gate: obligations the ledger could not discharge.  The
     # answer is still delivered; the reader is told what was not proven.
-    debt: list[dict[str, str]] = []
-    for item in list(getattr(result, "debt", None) or [])[:5]:
-        obligation = getattr(item, "obligation", None)
-        kind = getattr(getattr(obligation, "kind", ""), "value", "") or ""
-        reason = str(getattr(item, "reason", "") or getattr(obligation, "id", ""))
-        debt.append({"kind": str(kind), "reason": reason})
-    if debt:
+    pending = tuple(getattr(result, "debt", None) or ())
+    if pending:
+        from xenon.repl.kernel_evidence import DEBT_PREVIEW_LIMIT
+
+        debt: list[dict[str, str]] = []
+        for item in pending[:DEBT_PREVIEW_LIMIT]:
+            obligation = getattr(item, "obligation", None)
+            kind = getattr(getattr(obligation, "kind", ""), "value", "") or ""
+            reason = str(getattr(item, "reason", "") or getattr(obligation, "id", ""))
+            debt.append({"kind": str(kind), "reason": reason})
         fields["debt"] = debt
+        fields["debt_total"] = len(pending)
     fields["planned"] = str(fields.get("phase", "")) == "planned"
     return fields
 

@@ -1083,6 +1083,14 @@ def test_turn_end_uses_the_kernel_answer_when_no_callback_set_one() -> None:
     fields = _turn_end_fields(types.SimpleNamespace(result=result, ledger_path=None), "")
     assert fields["answer"] == "README 的第一行是 # ui check"
     assert fields["phase"] == "finalized"
+    assert "debt" not in fields
+    for count in (1, 5, 6, 21):
+        result.debt = [types.SimpleNamespace(reason=f"check-{i}") for i in range(count)]
+        fields = _turn_end_fields(types.SimpleNamespace(result=result), "")
+        assert fields["debt_total"] == count
+        assert [row["reason"] for row in fields["debt"]] == [
+            f"check-{i}" for i in range(min(count, 5))
+        ]
 
 
 def test_output_printed_before_a_question_is_flushed_first(monkeypatch) -> None:

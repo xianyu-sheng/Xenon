@@ -421,7 +421,11 @@ function renderBlock(block: TranscriptBlock): React.ReactElement {
           marginTop={1}
           width="100%"
         >
-          <Text color="yellow" bold>待人工核对</Text>
+          <Text color="yellow" bold>
+            待人工核对
+            {block.debt_total != null && block.debt_total > block.debt.length
+              ? ` · 共 ${block.debt_total} 项，仅显示前 ${block.debt.length} 项` : ''}
+          </Text>
           {block.debt.map(({ kind, reason }, index) => (
             <Text key={index} color="yellow" wrap="wrap">
               {kind ? `- ${kind} · ${reason}` : `- ${reason}`}

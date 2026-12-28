@@ -52,6 +52,7 @@ export interface TranscriptBlock {
   answer?: string;
   metrics?: { steps: number; tool_calls: number };
   debt?: { kind: string; reason: string }[];
+  debt_total?: number;
   planned?: boolean;
   /** The operator stopped this turn; it failed nothing and delivered nothing. */
   cancelled?: boolean;
@@ -263,6 +264,7 @@ export function reduce(state: AppState, frame: KernelFrame, now = Date.now()): A
           : frame.answer || frame.error || '',
         metrics: frame.metrics,
         debt: frame.debt,
+        debt_total: frame.debt_total,
         planned: frame.planned === true,
         cancelled: frame.cancelled === true,
         evidence: frame.evidence?.status,

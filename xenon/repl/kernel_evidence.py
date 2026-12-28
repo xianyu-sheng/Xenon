@@ -490,6 +490,23 @@ def plan_lines(evidence: KernelEvidence, *, limit: int = 8) -> list[str]:
     return lines
 
 
+DEBT_PREVIEW_LIMIT = 5
+
+
+def _debt_lines(label: str, projection: Mapping[str, Any]) -> list[str]:
+    debt = projection.get("debt") or ()
+    if not debt:
+        return []
+    suffix = f"（仅显示前 {DEBT_PREVIEW_LIMIT} 项）" if len(debt) > DEBT_PREVIEW_LIMIT else ""
+    lines = [f"⚠️ {label} {len(debt)}{suffix}:"]
+    for item in debt[:DEBT_PREVIEW_LIMIT]:
+        if isinstance(item, Mapping):
+            reason = str(item.get("reason") or "")
+            preview = reason[:90] + ("…" if len(reason) > 90 else "")
+            lines.append(f"   {item.get('obligation_id') or '?'}: {preview}")
+    return lines
+
+
 def goal_lines(evidence: KernelEvidence) -> list[str]:
     """Compact /goal projection sourced only from one kernel ledger."""
 
@@ -506,15 +523,7 @@ def goal_lines(evidence: KernelEvidence) -> list[str]:
     if problem := snapshot_problem(result.get("snapshot", {})):
         lines.append(f"⚠️ {problem}")
     lines.extend(plan_lines(evidence, limit=6))
-    debt = list(state.get("debt") or ())
-    if debt:
-        lines.append(f"⚠️ 未结债务 {len(debt)}:")
-        for item in debt[:5]:
-            if isinstance(item, Mapping):
-                lines.append(
-                    f"   {item.get('obligation_id') or '?'}: "
-                    f"{str(item.get('reason') or '')[:90]}"
-                )
+    lines.extend(_debt_lines("未结债务", state))
     artifacts = list(state.get("artifacts") or ())
     if artifacts:
         lines.append("📦 产物：" + ", ".join(str(item) for item in artifacts[:8]))
@@ -602,14 +611,7 @@ def _human_view(evidence: KernelEvidence) -> str:
                 f"   审计时缺口 {gap.get('obligation_id') or '?'}: "
                 f"{str(gap.get('next_action') or gap.get('reason') or '')[:90]}"
             )
-    debt = list(evidence.evidence.get("debt") or ())
-    if debt:
-        lines.append(f"⚠️ 未满足证据 {len(debt)}:")
-        for item in debt[:5]:
-            lines.append(
-                f"   {item.get('obligation_id') or '?'}: "
-                f"{str(item.get('reason') or '')[:90]}"
-            )
+    lines.extend(_debt_lines("未满足证据", evidence.evidence))
     delivered = state.get("delivered")
     if isinstance(delivered, Mapping):
         answer = str(delivered.get("answer") or "").replace("\n", " ").strip()
