@@ -238,7 +238,7 @@ xenon/
 | 危险命令 | 引号感知 + 段锚定黑名单；shell 替换/变量拼接拒绝 | `tool_node._validate_command` |
 | 边界审批 | 工作区内写免问；执行级工具（command/spawn_agent/执行型 mcp_call）一律询问；`y` 授权绑定 `(工具, 目标路径)`，`a` 记会话 TTL 规则；非交互 fail-closed | `repl/approval_ux.py`、`nodes/approval_policy.py` |
 | 子代理 | 默认只读（min(父级, READ_ONLY)）；审批通道继承父上下文；子任务只能继承授权、不能创建授权 | `harness/child.py`、`harness/child_worker.py` |
-| register_tool | 模块白名单 + 危险模块拒绝 + 凭证/配置模块点名拒绝 | `tool_node._validate_register_module` |
+| register_tool | 动态注册仅接受用户在 `development.register_module_allow` 中授权的完整函数名。隔离后端拒绝宿主机动态工具。命令模板已停用 | `tool_node._validate_register_module` |
 | hooks | 用户级始终信任；项目级需指纹信任（`/trust-hooks`）；PreToolUse 超时/崩溃 fail-closed | `hooks/runner.py` |
 | 项目配置 | 项目 `.xenon/config.yaml` 只能覆盖 `intent_classifier / limits / interaction / retention`；`paths` / `sandbox` / `validation` / `development` 被忽略并告警 | `repl/system_config.py` |
 | 凭证 | Windows DPAPI 静态加密（keyring 可选，明文兜底并标注）；所有读者走同一入口；`models.yaml` 不再保存 key | `utils/credentials_io.py` |
@@ -248,7 +248,7 @@ xenon/
 
 ```python
 MODE_CATALOG[mode].loop                     # xenon/modes.py（7 个模式名 / 6 个 profile 的唯一来源）
-register_tool(name, handler, params)      # 工具注册（含安全白名单）
+register_tool(name, handler, params=params)  # 受信任的 Python 扩展 API
 register_command("/name", desc, usage)    # command_groups 自动发现，无需中心文件
 # 本地 hooks：<user|project>/.xenon/hooks.yaml（PreToolUse / PostToolUse /
 #           Stop / SubagentStop，JSON stdin，exit 2 阻断 PreToolUse）

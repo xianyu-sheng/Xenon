@@ -27,6 +27,41 @@ def test_run_python_script(tmp_path) -> None:
     assert not Path(result["script"]).exists()
 
 
+def test_script_uses_backend_stdin_and_local_private_helpers(tmp_path, monkeypatch):
+    import subprocess
+
+    seen = []
+
+    def capture(argv, **kwargs):
+        if argv[0] == "backend":
+            assert argv == ["backend", "exec", "python", "-"]
+            assert kwargs["input"] == "print(1)\n"
+        else:
+            helper = Path(argv[-1])
+            assert kwargs["stdin"] == subprocess.DEVNULL
+            assert helper.read_text() == "print(1)"
+            seen.append(helper)
+        return subprocess.CompletedProcess(argv, 0, "1", "")
+
+    monkeypatch.setattr(subprocess, "run", capture)
+    node = ToolNode("t", action_type="run_script", code="print(1)", cwd=str(tmp_path))
+    node.bind_command_runtime(("backend", "exec"))
+    assert node.execute(AgentContext({}))["success"]
+    assert not (tmp_path / ".xenon_tmp").exists()
+    node.bind_command_runtime(())
+    for _ in range(2):
+        assert node.execute(AgentContext({}))["success"]
+    assert len(set(seen)) == 2
+    assert all(not path.exists() for path in seen)
+    (tmp_path / ".xenon_tmp").rmdir()
+    try:
+        (tmp_path / ".xenon_tmp").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        return
+    assert not node.execute(AgentContext({}))["success"]
+    assert len(seen) == 2
+
+
 def test_run_python_failure_keeps_exit_code_and_stderr(tmp_path) -> None:
     result = ToolNode(
         "t",

@@ -182,11 +182,19 @@ class TestRegisterToolCredentialModules:
             ok, _ = _validate_register_module(module)
             assert ok is False, module
 
-    def test_normal_xenon_module_still_allowed(self):
-        from xenon.nodes.tool_node import _validate_register_module
+    def test_registration_requires_an_exact_function(self, monkeypatch):
+        from types import SimpleNamespace
 
-        ok, _ = _validate_register_module("xenon.utils.path_targets")
-        assert ok is True
+        from xenon.nodes import tool_node
+
+        config = SimpleNamespace(register_module_allow="xenon.utils.redact.redact_text")
+        monkeypatch.setattr(tool_node, "get_config", lambda: SimpleNamespace(development=config))
+        allowed = tool_node._validate_register_module
+        module = "xenon.utils.redact"
+        assert allowed(module, "redact_text")[0]
+        assert not allowed(module, "contains_secret")[0]
+        config.register_module_allow = "xenon.utils"
+        assert not allowed(module, "redact_text")[0]
 
 
 class TestWindowsSensitivePaths:

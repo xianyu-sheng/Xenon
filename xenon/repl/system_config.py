@@ -109,7 +109,7 @@ class InteractionConfig:
 class DevelopmentConfig:
     """开发/调试配置。"""
 
-    # XENON_REGISTER_MODULE_ALLOW: 允许注册的模块列表（逗号分隔）
+    # XENON_REGISTER_MODULE_ALLOW: 允许注册的完整函数名（module.function，逗号分隔，不接受模块前缀）
     register_module_allow: str = ""
     # XENON_ALLOW_HOME_PROJECT: 允许在 home 目录使用项目
     allow_home_project: bool = False
@@ -831,7 +831,7 @@ interaction:
 # 开发/调试配置
 # ========================================
 development:
-  # 允许注册的模块列表（逗号分隔）
+  # 允许注册的完整函数名（module.function，逗号分隔，不接受模块前缀）
   # 环境变量: XENON_REGISTER_MODULE_ALLOW
   register_module_allow: ""
 

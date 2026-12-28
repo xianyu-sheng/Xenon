@@ -7,6 +7,15 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 
+def backend_argv(prefix: tuple[str, ...], prelude: str, argv: list[str]) -> list[str]:
+    """Keep tool arguments positional even when trusted setup needs a shell."""
+    if not prefix:
+        return argv
+    if prelude:
+        argv = ["/bin/bash", "-lc", prelude + ' && exec "$@"', "xenon", *argv]
+    return [*prefix, *argv]
+
+
 @dataclass(frozen=True, slots=True)
 class ToolRuntime:
     """Bind file tools to a host worktree and commands to a trusted backend."""

@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+- 动态 `register_tool` 默认拒绝导入。请在用户配置 `development.register_module_allow`
+  或 `XENON_REGISTER_MODULE_ALLOW` 中逐个列出可信的完整函数名（逗号分隔）。
+  模块前缀不再授权。旧 `command_template` 已停用，请改用经过审批的 `command`。
+  受信任的 Python 扩展 API 仍可使用。
+- Docker / WSL 的结构化测试与脚本共享后端参数。请预装所需解释器和测试框架。
+- 子任务补丁先在临时索引中进行三方合并，冲突时保留原工作区与暂存区。
+  收集补丁时不再创建临时提交。
+
 ## [1.2.1] — 2026-12-19
 
 本次更新让你更容易看清 Agent 改了哪些文件、哪些结果有证据支持，以及还有什么需要复核。升级后可直接运行 `xenon demo`，用临时 Git 仓库体验一次离线审计，无需 API Key。

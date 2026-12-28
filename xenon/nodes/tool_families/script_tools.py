@@ -12,11 +12,14 @@ SENSITIVE for the same approval semantics.
 
 from __future__ import annotations
 
-import hashlib
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
+
+from xenon.engine.tool_runtime import backend_argv
+from xenon.nodes.network_security import SecurityError
 
 _VALID_LANGUAGES = {"python", "powershell", "pwsh"}
 
@@ -75,42 +78,52 @@ class ScriptToolsMixin:
 
         workdir = Path(getattr(self, "cwd", None) or Path.cwd()).resolve()
         temp_dir = workdir / ".xenon_tmp"
-        temp_dir.mkdir(parents=True, exist_ok=True)
         suffix = ".py" if language == "python" else ".ps1"
-        digest = hashlib.sha256(code.encode("utf-8")).hexdigest()[:12]
-        script = temp_dir / f"run_{digest}{suffix}"
-        script.write_text(code, encoding="utf-8")
-
-        if language == "python":
-            argv = [sys.executable, str(script)]
-        else:
-            argv = [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(script),
-            ]
-
+        script = None
         try:
+            prefix = self.command_prefix
+            if prefix:
+                # The guest may not be able to read private host files. Send
+                # code as data without inheriting the operator's terminal.
+                target = "-"
+            else:
+                temp_dir.mkdir(exist_ok=True)
+                if temp_dir.is_symlink() or temp_dir.resolve() != temp_dir:
+                    raise SecurityError("脚本临时目录不能为链接")
+                self._validate_path(str(temp_dir), for_write=True)
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=temp_dir, prefix="run_", suffix=suffix,
+                    delete=False,
+                ) as handle:
+                    script = Path(handle.name)
+                    handle.write(code)
+                target = str(script)
+            if language == "python":
+                argv = ["python" if prefix else sys.executable, target]
+            else:
+                argv = [
+                    "pwsh" if prefix else "powershell", "-NoProfile",
+                    "-ExecutionPolicy", "Bypass", "-File", target,
+                ]
+            argv = backend_argv(prefix, self.command_prelude, argv)
             proc = subprocess.run(
                 argv,
                 cwd=str(workdir),
                 capture_output=True,
-                stdin=subprocess.DEVNULL,
+                input=code + "\n" if prefix else None,
+                stdin=None if prefix else subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=getattr(self, "timeout", 60),
             )
-        except FileNotFoundError as exc:
+        except (OSError, SecurityError) as exc:
             return {
                 "action_type": "run_script",
                 "success": False,
                 "content": "",
                 "language": language,
-                "script": str(script),
+                "script": str(script) if script else "",
                 "error": f"{language} 不可用: {exc}",
             }
         except subprocess.TimeoutExpired:
@@ -119,14 +132,15 @@ class ScriptToolsMixin:
                 "success": False,
                 "content": "",
                 "language": language,
-                "script": str(script),
+                "script": str(script) if script else "",
                 "error": f"run_script 超时 ({getattr(self, 'timeout', 60)}s)",
             }
         finally:
             # The generated helper is not a deliverable.  Leaving it under
             # .xenon_tmp was a recurring source of dirty worktrees.
             try:
-                script.unlink(missing_ok=True)
+                if script is not None:
+                    script.unlink(missing_ok=True)
             except OSError:
                 pass
 
@@ -134,7 +148,7 @@ class ScriptToolsMixin:
         return {
             "action_type": "run_script",
             "language": language,
-            "script": str(script),
+            "script": str(script) if script else "",
             "returncode": proc.returncode,
             "stdout": proc.stdout,
             "stderr": proc.stderr,

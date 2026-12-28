@@ -125,18 +125,35 @@ def test_a_conflicting_patch_is_reported_not_applied(tmp_path: Path) -> None:
             encoding="utf-8",
         )
         patch_a = first.patch()
+        (second.path / "added.py").write_text("other change")
         patch_b = second.patch()
     finally:
         first.cleanup()
         second.cleanup()
 
     assert apply_patch(root, patch_a)[0] is True
+    local = root / "local.txt"
+    local.write_text("staged")
+    subprocess.run(["git", "add", "local.txt"], cwd=root, check=True)
+    local.write_text("unstaged")
+
+    def snapshot():
+        return (
+            (root / "shared.py").read_bytes(), local.read_bytes(),
+            subprocess.check_output(["git", "ls-files", "--stage"], cwd=root),
+            subprocess.check_output(["git", "status", "--porcelain"], cwd=root),
+        )
+
+    before = snapshot()
+    index = (root / ".git/index").read_bytes()
     applied, reason = apply_patch(root, patch_b)
 
     assert applied is False
-    assert reason
-    # The first child's work is intact: no silent winner.
-    assert "return 111" in (root / "shared.py").read_text()
+    assert (root / ".git/index").read_bytes() == index
+    assert snapshot() == before
+    assert not (root / "added.py").exists()
+    assert not subprocess.check_output(["git", "ls-files", "-u"], cwd=root)
+    assert "shared.py" in reason
 
 
 def test_cleanup_leaves_no_worktree_behind(tmp_path: Path) -> None:

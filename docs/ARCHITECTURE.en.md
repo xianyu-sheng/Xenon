@@ -231,7 +231,7 @@ xenon/
 | Dangerous Commands | Quote-aware + segment-anchored blocklist; rejects shell substitutions and variable expansions | `tool_node._validate_command` |
 | Boundary Approval | Writes inside workspace require no prompt; execution-grade tools (`command`, `spawn_agent`, execution-type `mcp_call`) always prompt; `y` grants `(tool, target_path)`, `a` records session TTL rule; non-interactive fails closed | `repl/approval_ux.py`, `nodes/approval_policy.py` |
 | Subagents | Read-only by default (`min(parent, READ_ONLY)`); approval channels inherit parent context | `engine/react_engine.py` |
-| register_tool | Module allowlist + dangerous module rejection + explicit rejection of credential/config modules | `tool_node._validate_register_module` |
+| register_tool | Dynamic registration requires exact function names in `development.register_module_allow`. External backends refuse dynamic host handlers. Command templates are disabled. | `tool_node._validate_register_module` |
 | Hooks | User-level always trusted; project-level requires fingerprint trust (`/trust-hooks`); PreToolUse timeout or crash fails closed | `hooks/runner.py` |
 | Sandbox | Read-only mode + deterministic rejection of non-allowlisted commands (chain-aware); honestly declared as "software detection boundary, not full OS isolation" | `sandbox/__init__.py` |
 
@@ -239,7 +239,7 @@ xenon/
 
 ```python
 MODE_CATALOG[mode].loop                     # xenon/modes.py (sole source: 7 mode names, 6 profiles)
-register_tool(name, handler, params)      # Tool registration (with security allowlist)
+register_tool(name, handler, params=params)  # Trusted Python extension API
 register_command("/name", desc, usage)    # command_groups auto-discovery, no central file
 # Local hooks: <user|project>/.xenon/hooks.yaml (PreToolUse / PostToolUse /
 #              Stop / SubagentStop, JSON stdin, exit code 2 blocks PreToolUse)

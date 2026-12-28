@@ -20,6 +20,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from xenon.engine.tool_runtime import backend_argv
 from xenon.nodes.evidence_contracts import runner_metadata
 
 
@@ -304,11 +305,7 @@ class TestToolsMixin:
         else:  # unittest
             argv = [str(interpreter), "-m", "unittest", *paths, *args]
 
-        if prefix:
-            if self.command_prelude:
-                # Only the trusted setup is shell text. Test arguments stay argv.
-                argv = ["/bin/bash", "-lc", self.command_prelude + ' && exec "$@"', "xenon", *argv]
-            argv = [*prefix, *argv]
+        argv = backend_argv(prefix, self.command_prelude, argv)
         command_label = " ".join(shlex.quote(part) for part in argv)
         started = time.monotonic()
         env = dict(os.environ)

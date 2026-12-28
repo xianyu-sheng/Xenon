@@ -17,6 +17,7 @@ reported as a conflict the caller has to deal with.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -82,32 +83,11 @@ class ChildWorktree:
     def patch(self) -> str:
         """The child's work as a unified diff against the base commit.
 
-        The work is committed inside the throwaway worktree first.  That is not
-        bookkeeping for its own sake: ``git apply --3way`` can only merge when
-        both the pre- and post-image blobs exist in the object database, and the
-        post-image only exists once the child's tree has been written as an
-        object.  Without it, two children editing *disjoint* functions of the
-        same small file would still look like a conflict.
-
-        Untracked files are included because a new file is a result, not noise.
+        Staging writes the blobs needed by three-way merge, including new
+        files. No temporary commit, signing, or commit hooks are needed.
         """
-
-        _git("add", "-A", cwd=self.path, check=False)
-        _git(
-            "-c",
-            "user.email=child@xenon.invalid",
-            "-c",
-            "user.name=xenon-child",
-            "commit",
-            "-q",
-            "--no-verify",
-            "-m",
-            "child work",
-            cwd=self.path,
-            check=False,
-        )
-        diff = _git("diff", "--binary", self.base, cwd=self.path, check=False)
-        return diff.stdout
+        _git("add", "-A", cwd=self.path)
+        return _git("diff", "--cached", "--binary", self.base, cwd=self.path).stdout
 
     def cleanup(self) -> None:
         """Remove the checkout.  Never raises: cleanup must not mask a result."""
@@ -134,21 +114,42 @@ def apply_patch(workspace: str | Path, patch: str) -> tuple[bool, str]:
     root = Path(workspace)
     if not is_git_workspace(root):
         return False, f"{root} is not a git worktree"
-    applied = subprocess.run(
-        # ``--ignore-whitespace`` is not laziness: a workspace with
-        # ``core.autocrlf=true`` holds CRLF files while the patch is LF, and
-        # ``git apply`` refuses the pre-image on a byte comparison.  Combined
-        # with ``--3way`` the merge is still a real three-way merge.
-        ["git", "apply", "--3way", "--ignore-whitespace", "--whitespace=nowarn", "-"],
-        cwd=str(root),
-        input=patch,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+
+    # A three-way apply can write conflict markers AND stage unrelated
+    # changes before returning failure. Merge only in an isolated index,
+    # then publish the clean delta with ordinary all-or-nothing --index.
+    def run(*args: str, data: bytes | None = None) -> bytes:
+        return subprocess.run(
+            ["git", *args], cwd=root, input=data, capture_output=True,
+            env=env, check=True, timeout=60,
+        ).stdout
+
+    env = os.environ.copy()
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            index = os.fsdecode(run("rev-parse", "--git-path", "index").rstrip(b"\r\n"))
+            temp_index = Path(folder) / "index"
+            if (root / index).exists():
+                shutil.copyfile(root / index, temp_index)
+            env["GIT_INDEX_FILE"] = str(temp_index)
+            before = run("write-tree").decode("ascii").strip()
+            run("apply", "--cached", "--3way", "--ignore-whitespace",
+                "--whitespace=nowarn", "-", data=patch.encode("utf-8"))
+            delta = run("diff", "--cached", "--binary", "--no-renames",
+                        "--no-ext-diff", "--no-textconv", before)
+            if not delta:
+                return True, "already applied"
+        applied = subprocess.run(
+            ["git", "apply", "--index", "--whitespace=nowarn", "-"],
+            cwd=root, input=delta, capture_output=True, check=False,
+        )
+    except subprocess.CalledProcessError as exc:
+        return False, exc.stderr.decode(errors="replace").strip()[-400:] or "patch preflight failed"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, str(exc)[:400]
     if applied.returncode == 0:
         return True, "applied"
-    reason = (applied.stderr or applied.stdout or "").strip()
+    reason = (applied.stderr or applied.stdout).decode(errors="replace").strip()
     return False, reason[:400] or "git apply failed"
 
 

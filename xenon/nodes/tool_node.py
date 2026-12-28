@@ -156,21 +156,6 @@ def list_dynamic_tools() -> list[str]:
 
 
 # ── register_tool 安全策略 ──────────────────────────────
-# 模式1（python_function）允许导入的模块前缀白名单。
-# 默认仅允许项目自身模块；可通过配置文件 development.register_module_allow
-# 或环境变量 XENON_REGISTER_MODULE_ALLOW（逗号分隔）显式追加额外的安全模块前缀，
-# 供高级用户扩展。
-def _get_allowed_module_prefixes() -> tuple[str, ...]:
-    """获取允许注册的模块前缀列表。"""
-    extra = get_config().development.register_module_allow
-    return ("xenon.",) + tuple(p.strip() + "." for p in extra.split(",") if p.strip())
-
-
-# 向后兼容别名：导入时求值一次的快照。新代码请直接调用
-# ``_get_allowed_module_prefixes()``——把结果冻结在模块全局里会让配置文件
-# 只在「模块导入前就已存在」时才生效，且测试无法通过重指 CONFIG_PATH 生效。
-_ALLOWED_MODULE_PREFIXES: tuple[str, ...] = _get_allowed_module_prefixes()
-
 # 危险模块顶层名：即便落在允许前缀内也一律拒绝导入（防 os.system / subprocess 等 RCE）。
 _DANGEROUS_MODULE_TOPS: frozenset[str] = frozenset(
     {
@@ -218,12 +203,8 @@ def _last_error_lines(stderr: str, max_chars: int = 300) -> str:
     return "…" + stderr[-(max_chars - 1) :]
 
 
-def _validate_register_module(module_path: str) -> tuple[bool, str]:
-    """校验 register_tool 模式1 的 module_path 是否在安全白名单内。
-
-    返回 (ok, reason)；ok=False 时 reason 为人类可读的拒绝原因。
-    拒绝顺序：先危险模块（os/subprocess/builtins/importlib 等），再白名单前缀。
-    """
+def _validate_register_module(module_path: str, function: str = "") -> tuple[bool, str]:
+    """Require an operator-authorized, exact module.function before importing."""
     mp = (module_path or "").strip()
     if not mp:
         return False, "module_path 为空"
@@ -239,12 +220,13 @@ def _validate_register_module(module_path: str) -> tuple[bool, str]:
     ):
         logger.warning(f"[register_tool] 拒绝导入凭证/配置模块: {mp}")
         return False, f"安全策略禁止注册凭证/配置模块: {mp}"
-    if not any(mp.startswith(p) for p in _get_allowed_module_prefixes()):
-        logger.warning(f"[register_tool] 模块不在白名单: {mp}")
-        return False, (
-            f"模块 {top} 不在注册白名单内（仅允许 xenon.*，"
-            f"或通过配置文件 development.register_module_allow 显式声明）"
-        )
+    allowed = get_config().development.register_module_allow.split(",")
+    if (
+        not function.isidentifier() or function.startswith("_")
+        or not all(part.isidentifier() for part in module_path.split("."))
+        or f"{module_path}.{function}" not in {entry.strip() for entry in allowed}
+    ):
+        return False, "安全策略要求 development.register_module_allow 明确授权完整函数名"
     return True, ""
 
 
@@ -1434,10 +1416,12 @@ class ToolNode(
     # ── 动态工具注册 ──────────────────────────────────────
 
     def _register_tool(self, context: AgentContext) -> dict[str, Any]:
-        """注册一个自定义工具。支持两种模式：
-        1. python_function: 指定 module_path.function_name，系统自动导入
-        2. command_template: 指定命令模板，工具调用时执行 shell 命令
-        """
+        """Only explicitly trusted host functions may become dynamic tools."""
+        if self.command_template or self.command_prefix:
+            return {
+                "action_type": "register_tool", "success": False,
+                "error": "不支持动态命令模板或隔离后端注册，请通过 command 工具申请执行",
+            }
         tool_name = self._resolve_template(getattr(self, "tool_name", ""), context)
         description = self._resolve_template(getattr(self, "description", ""), context)
         params_raw = getattr(self, "params", {})
@@ -1493,7 +1477,7 @@ class ToolNode(
                     }
                 module_path, func_name = parts
                 # A1: 模块白名单校验 — 拒绝导入 os/subprocess/builtins/importlib 等危险模块
-                ok, reason = _validate_register_module(module_path)
+                ok, reason = _validate_register_module(module_path, func_name)
                 if not ok:
                     return {
                         "action_type": "register_tool",
@@ -1513,6 +1497,9 @@ class ToolNode(
 
                 def make_handler(fn):
                     def handler(ctx):
+                        permitted, reason = _validate_register_module(module_path, func_name)
+                        if not permitted:
+                            return {"action_type": tool_name, "success": False, "error": reason}
                         # 从上下文中提取参数
                         kwargs = {}
                         for key in params_raw.get("properties") or {}:
@@ -1554,63 +1541,15 @@ class ToolNode(
                     "error": f"注册失败: {e}",
                 }
 
-        # 模式 2: Shell 命令模板
-        command_template = self._resolve_template(
-            getattr(self, "command_template", ""), context
-        )
-        if command_template:
-
-            def cmd_handler(ctx):
-                import shlex
-
-                cmd = command_template
-                # 替换模板变量（A4: 对替换值 shlex.quote 防 shell 注入）
-                for key in params_raw.get("properties") or {}:
-                    val = ctx.get(key)
-                    if val is not None:
-                        cmd = cmd.replace(f"{{{key}}}", shlex.quote(str(val)))
-                try:
-                    result = subprocess.run(
-                        cmd, shell=True, capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=30
-                    )
-                    output = result.stdout.strip()
-                    if result.returncode != 0:
-                        output += f"\nSTDERR: {result.stderr.strip()}"
-                    return {
-                        "action_type": tool_name,
-                        "success": result.returncode == 0,
-                        "content": output,
-                        "command": cmd,
-                    }
-                except subprocess.TimeoutExpired:
-                    return {
-                        "action_type": tool_name,
-                        "success": False,
-                        "error": "命令超时 (30s)",
-                    }
-                except Exception as e:
-                    return {"action_type": tool_name, "success": False, "error": str(e)}
-
-            register_dynamic_tool(
-                tool_name,
-                cmd_handler,
-                description or f"自定义命令: {tool_name}",
-                params_raw,
-            )
-            msg = f"✅ 工具 '{tool_name}' 注册成功（命令模板: {command_template}）"
-            logger.info(f"[register_tool] {msg}")
-            return {"action_type": "register_tool", "success": True, "content": msg}
-
-        return {
-            "action_type": "register_tool",
-            "success": False,
-            "error": "必须提供 python_function 或 command_template 参数",
-        }
+        return {"action_type": "register_tool", "success": False, "error": "缺少 python_function"}
 
     def _exec_dynamic_tool(
         self, tool_info: dict, context: AgentContext
     ) -> dict[str, Any]:
         """执行已注册的动态工具。"""
+        if self.command_prefix:
+            return {"action_type": self.action_type, "success": False,
+                    "error": "隔离后端不支持宿主机动态工具"}
         handler = tool_info["handler"]
         try:
             # 将 ToolNode 的属性作为参数传给 handler

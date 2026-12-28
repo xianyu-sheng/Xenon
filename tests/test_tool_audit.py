@@ -490,6 +490,32 @@ class TestDiffPreview:
 
 
 class TestRegisterTool:
+    def test_registration_does_not_install_implicit_handlers(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from xenon.nodes import tool_node
+
+        config = SimpleNamespace(register_module_allow="")
+        monkeypatch.setattr(tool_node, "get_config", lambda: SimpleNamespace(development=config))
+        monkeypatch.setattr(tool_node, "_DYNAMIC_TOOLS", {})
+        for params in ({"python_function": "xenon.utils.redact.redact_text"},
+                       {"command_template": "echo hello"}):
+            node = ToolNode("rt", action_type="register_tool", tool_name="example", **params)
+            assert not node.execute(_ctx())["success"]
+            assert not tool_node.list_dynamic_tools()
+        config.register_module_allow = "xenon.utils.redact.redact_text"
+        register = ToolNode("rt", action_type="register_tool", tool_name="example",
+                            python_function=config.register_module_allow,
+                            params={"properties": {"text": {}}})
+        assert register.execute(_ctx())["success"]
+        call = ToolNode("call", action_type="example")
+        assert call.execute(_ctx(text="hello"))["content"] == "hello"
+        call.bind_command_runtime(("backend",))
+        assert not call.execute(_ctx(text="hello"))["success"]
+        call.bind_command_runtime(())
+        config.register_module_allow = ""
+        assert not call.execute(_ctx(text="hello"))["success"]
+
     def test_register_rejects_builtin_name(self):
         node = ToolNode(
             "rt1",

@@ -19,12 +19,21 @@ Xenon 会执行命令。**默认后端不是安全边界**——这一点必须�
 ```bash
 # 环境变量（无配置对象的入口，如 mcp-serve）
 XENON_SANDBOX=docker
-XENON_SANDBOX_IMAGE=python:3.12-slim      # 默认 python:3.12-slim
+XENON_SANDBOX_IMAGE=python:3.12-slim      # 默认 debian:stable-slim
 XENON_SANDBOX_NETWORK=1                   # 默认关网；设 1 才给容器网络
-XENON_SANDBOX_WORKDIR=/work               # 容器内工作目录，默认 /work
+XENON_SANDBOX_WORKDIR=/work               # 容器内工作目录，默认 /workspace
 ```
 
-配置文件项与上面同名（`spec_from_config()` 读取），优先级：显式传参 > 配置文件 > 环境变量。
+配置对象入口通过 `spec_from_config()` 读取 `sandbox.backend`、`image`、`network` 和 `workdir`。
+请按实际入口配置。Docker 探测只检查服务可用性，不保证镜像已安装语言运行时。
+
+## 结构化测试与脚本
+
+- 在外部后端，`test` 使用后端的 `python` 和相对测试路径。镜像需要预装对应的测试框架。
+  自定义解释器、绝对测试路径和自定义测试命令会被拒绝。
+- 外部后端的 `run_script` 通过标准输入传给 `python -` 或 `pwsh -File -`。
+  脚本没有对应的宿主文件，无法再用标准输入交互。本地模式使用独立的临时文件并在执行后清理。
+- 外部后端拒绝动态注册和调用宿主动态处理器。
 
 ## 探测与自述
 
