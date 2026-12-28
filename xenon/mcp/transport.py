@@ -19,7 +19,6 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping
-from urllib.parse import urljoin
 
 import httpx
 
@@ -547,6 +546,8 @@ class SSETransport(MCPTransport):
             if self._closed.is_set():
                 return
             self._ready.clear()
+            self._post_url = ""
+            self._session_headers.clear()
             self._stream_error = error
             self._last_error = error
             # A dropped stream invalidates every in-flight request: the answer
@@ -570,7 +571,7 @@ class SSETransport(MCPTransport):
         }
         stream_timeout = httpx.Timeout(self.connect_timeout, read=None)
         with self._client.stream(
-            "GET", self.url, headers=headers, timeout=stream_timeout
+            "GET", self.url, headers=headers, timeout=stream_timeout, follow_redirects=False
         ) as resp:
             resp.raise_for_status()
             stream = resp.extensions.get("network_stream")
@@ -625,7 +626,24 @@ class SSETransport(MCPTransport):
                 # to avoid.  An empty endpoint is a broken server, and says so.
                 self._last_error = "endpoint 事件为空"
                 return
-            self._post_url = urljoin(self.url, declared)
+            # Only the configured origin may receive session headers. Use
+            # the same parser for validation and for the actual HTTP request.
+            if self._post_url:
+                return
+            origin = httpx.URL(self.url)
+            try:
+                target = origin.join(declared)
+            except (ValueError, httpx.InvalidURL):
+                self._last_error = "无效的 SSE endpoint"
+                return
+            if (
+                target.scheme not in ("http", "https") or target.userinfo
+                or (target.scheme, target.host, target.port)
+                != (origin.scheme, origin.host, origin.port)
+            ):
+                self._last_error = "SSE endpoint 必须与配置地址同源"
+                return
+            self._post_url = str(target)
             self._ready.set()
             return
         try:
@@ -701,6 +719,7 @@ class SSETransport(MCPTransport):
         try:
             resp = self._client.post(
                 self._post_url,
+                follow_redirects=False,
                 json=dict(message),
                 headers=headers,
                 timeout=self.timeout,

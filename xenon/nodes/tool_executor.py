@@ -394,11 +394,15 @@ class ToolExecuteResult:
 
     def __post_init__(self) -> None:
         """Always expose a structured result, including early failures."""
-        if not self.cancelled:
-            self.cancelled = "取消任务" in (self.error or "")
-        if not self.timed_out:
-            self.timed_out = is_timeout_error(self.error or "")
-        if self.state is None:
+        if self.state is not None:
+            # A completed runner's output may mention timeout plugins or
+            # cancellation strings. Never reclassify an explicit lifecycle.
+            self.cancelled = self.state is ToolExecutionState.CANCELLED
+            self.timed_out = self.state is ToolExecutionState.TIMED_OUT
+        else:
+            if not self.success and (self.raw or {}).get("error_kind") != "test_failure":
+                self.cancelled = self.cancelled or "取消任务" in (self.error or "")
+                self.timed_out = self.timed_out or is_timeout_error(self.error or "")
             if self.cancelled:
                 self.state = ToolExecutionState.CANCELLED
             elif self.success:
@@ -1233,9 +1237,10 @@ class ToolExecutor:
 
             # A failed assertion is a completed test run (#462). Replaying
             # it or counting it as a tool outage would hide the next repair.
-            terminal = is_terminal_error(error)
-            timed_out = is_timeout_error(error)
-            test_failure = raw is not None and raw.get("error_kind") == "test_failure"
+            kind = (raw or {}).get("error_kind")
+            test_failure = kind == "test_failure"
+            terminal = not test_failure and is_terminal_error(error)
+            timed_out = kind == "timeout" or (not test_failure and is_timeout_error(error))
             if not terminal and not test_failure:
                 breaker.record_failure()
             retryable = (
@@ -1245,6 +1250,7 @@ class ToolExecutor:
                 and (raw is None or raw.get("retryable") is not False)
             )
             error_kind = (
+                "test_failure" if test_failure else
                 "timeout" if timed_out else ("terminal" if terminal else "transient")
             )
             if retryable and attempt < max_attempts:

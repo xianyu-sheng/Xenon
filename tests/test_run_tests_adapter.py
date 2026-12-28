@@ -141,6 +141,34 @@ def test_run_tests_never_uses_shell(tmp_path: Path, monkeypatch) -> None:
     assert seen and all(kwargs.get("shell") is False for kwargs in seen)
 
 
+def test_isolated_tests_never_probe_or_run_a_host_interpreter(tmp_path, monkeypatch):
+    from xenon.nodes.tool_families import test_tools
+
+    def no_probe(*args, **kwargs):
+        raise AssertionError("unexpected host interpreter probe")
+
+    calls = []
+
+    def capture(argv, **kwargs):
+        assert kwargs["shell"] is False
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "1 passed", "")
+
+    monkeypatch.setattr(test_tools, "_resolve_interpreter", no_probe)
+    monkeypatch.setattr(subprocess, "run", capture)
+    (tmp_path / "test a.py").touch()
+    for prefix in (("docker", "run", "-w", "/code", "image"), ("wsl.exe", "--cd", "root", "-e")):
+        node = ToolNode("check", action_type="test", cwd=str(tmp_path), test_paths=["test a.py"])
+        node.bind_command_runtime(prefix)
+        result = node.execute(AgentContext({}))
+        assert result["success"]
+        assert calls[-1] == [*prefix, "python", "-m", "pytest", "test a.py"]
+    node = ToolNode("check", action_type="test", cwd=str(tmp_path), interpreter="other")
+    node.bind_command_runtime(prefix)
+    assert not node.execute(AgentContext({}))["success"]
+    assert len(calls) == 2
+
+
 def test_project_interpreter_is_preferred(tmp_path: Path, monkeypatch) -> None:
     from xenon.nodes.tool_families import test_tools
 

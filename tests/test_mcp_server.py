@@ -235,10 +235,12 @@ def test_audit_reads_a_transcript(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     workspace.mkdir()
     (workspace / "calc.py").write_text("x", encoding="utf-8")
-    transcript = tmp_path / "session.jsonl"
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    transcript = logs / "session.jsonl"
     _write_edit_transcript(transcript, workspace / "calc.py")
 
-    server = _server(workspace=str(workspace))
+    server = _server(workspace=str(workspace), ledger_dir=str(logs))
     report = json.loads(
         _text(_call(server, "xenon_audit", {"transcript": str(transcript)}))
     )
@@ -291,7 +293,9 @@ def test_strict_cli_and_mcp_audit_path_evidence(
 
     target = tmp_path / "outside.py" if scenario == "outside" else tracked
     expected_path = str(target) if scenario == "outside" else tracked.name
-    transcript = tmp_path / "session.jsonl"
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    transcript = logs / "session.jsonl"
     _write_edit_transcript(transcript, target)
     monkeypatch.setattr(sys, "argv", [
         "xenon", "audit-external", str(transcript), "--workspace", str(workspace),
@@ -302,7 +306,7 @@ def test_strict_cli_and_mcp_audit_path_evidence(
     assert exited.value.code == exit_code
     cli_report = json.loads(capsys.readouterr().out)
 
-    server = _server(workspace=str(workspace))
+    server = _server(workspace=str(workspace), ledger_dir=str(logs))
     response = _call(server, "xenon_audit", {"transcript": str(transcript), "base": base})
     mcp_report = json.loads(_text(response))
 
@@ -648,6 +652,36 @@ def test_audit_accepts_a_workspace_relative_transcript(tmp_path: Path) -> None:
     )
 
     assert payload["claims"][0]["target"] == "calc.py"
+
+
+def test_mcp_inputs_stay_within_the_configured_roots(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    outside = _ledger_with(tmp_path, "outside.jsonl", delivered=True)
+    monkeypatch.chdir(outside.parent)
+    server = _server(workspace=str(root), ledger_dir=str(logs))
+    for tool, args in (
+        ("xenon_evidence", {"ledger": str(outside)}),
+        ("xenon_blocking_reason", {"ledger": outside.name}),
+        ("xenon_audit", {"transcript": str(outside)}),
+        ("xenon_evidence", {"scope": "session", "ledger_dir": str(outside.parent)}),
+    ):
+        assert _call(server, tool, args)["result"]["isError"] is True
+    assert not _call(
+        _server(workspace=str(root), allow_any_workspace=True),
+        "xenon_evidence", {"ledger": str(outside)},
+    )["result"].get("isError")
+    (logs / outside.name).write_bytes(outside.read_bytes())
+    assert not _call(server, "xenon_evidence", {"ledger": outside.name})["result"].get("isError")
+    try:
+        (root / "linked.jsonl").symlink_to(outside)
+    except OSError:
+        return  # Windows may not grant symlink creation.
+    assert _call(server, "xenon_evidence", {"ledger": "linked.jsonl"})["result"]["isError"]
+    session = {"scope": "session", "ledger_dir": str(root)}
+    assert not json.loads(_text(_call(server, "xenon_evidence", session)))["turns"]
 
 
 def test_a_missing_file_error_says_where_it_looked(tmp_path: Path) -> None:
@@ -1151,7 +1185,7 @@ def test_session_scope_answers_which_turns_did_not_deliver(tmp_path: Path) -> No
     payload = json.loads(
         _text(
             _call(
-                _server(),
+                _server(workspace=str(tmp_path)),
                 "xenon_evidence",
                 {"scope": "session", "ledger_dir": str(tmp_path / "ledgers")},
             )
@@ -1197,7 +1231,7 @@ def test_session_scope_limits_how_many_turns_are_read(tmp_path: Path) -> None:
     payload = json.loads(
         _text(
             _call(
-                _server(),
+                _server(workspace=str(tmp_path)),
                 "xenon_evidence",
                 {"scope": "session", "ledger_dir": str(tmp_path / "ledgers"), "limit": 2},
             )
@@ -1209,7 +1243,7 @@ def test_session_scope_limits_how_many_turns_are_read(tmp_path: Path) -> None:
 
 def test_session_scope_says_which_directory_it_could_not_find(tmp_path: Path) -> None:
     response = _call(
-        _server(),
+        _server(workspace=str(tmp_path)),
         "xenon_evidence",
         {"scope": "session", "ledger_dir": str(tmp_path / "nope")},
     )
@@ -1245,7 +1279,7 @@ def test_a_ledger_that_cannot_be_read_does_not_hide_the_others(
     payload = json.loads(
         _text(
             _call(
-                _server(),
+                _server(workspace=str(tmp_path)),
                 "xenon_evidence",
                 {"scope": "session", "ledger_dir": str(tmp_path / "ledgers")},
             )
@@ -1270,7 +1304,7 @@ def test_session_scope_rejects_a_limit_that_is_not_a_number(tmp_path: Path) -> N
     _ledger_with(tmp_path, "mcp-x.jsonl", delivered=True)
 
     response = _call(
-        _server(),
+        _server(workspace=str(tmp_path)),
         "xenon_evidence",
         {
             "scope": "session",
@@ -1292,7 +1326,7 @@ def test_an_empty_ledger_is_a_row_not_a_crash(tmp_path: Path) -> None:
     payload = json.loads(
         _text(
             _call(
-                _server(),
+                _server(workspace=str(tmp_path)),
                 "xenon_evidence",
                 {"scope": "session", "ledger_dir": str(tmp_path / "ledgers")},
             )

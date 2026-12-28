@@ -1065,10 +1065,10 @@ class ToolNode(
                     or ("/" + sensitive_normalized.lstrip("/")) in resolved_normalized
                 ):
                     raise SecurityError(f"禁止写入系统敏感路径: {resolved}")
-            # 检查用户敏感文件（文件名精确匹配）
+            # Match complete credential directories as well as legacy suffixes.
             name_lower = resolved.name.lower()
             for sensitive in _USER_SENSITIVE:
-                if name_lower == sensitive or name_lower.endswith(sensitive):
+                if f"/{sensitive}/" in resolved_normalized or name_lower.endswith(sensitive):
                     raise SecurityError(f"禁止写入敏感文件: {resolved}")
         else:
             # A13: 读取操作也禁止凭证等高敏感文件，防 prompt 注入诱导泄露凭证

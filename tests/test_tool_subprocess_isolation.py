@@ -35,6 +35,8 @@ class _Tool(TestToolsMixin):
     def __init__(self, cwd: Path, *, action: str = "") -> None:
         self.cwd = str(cwd)
         self.security_enabled = False
+        self.command_prefix = ()
+        self.command_prelude = ""
         self.test_framework = "auto"
         self.test_paths: list[str] = []
         self.test_args: list[str] = []

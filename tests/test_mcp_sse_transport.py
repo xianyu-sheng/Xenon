@@ -188,6 +188,8 @@ def test_endpoint_discovery_decides_the_post_target(sse_server: _SSEServer) -> N
         status = transport.status()
         assert status["connected"] is True
         assert status["endpoint"].endswith(path)
+        transport._dispatch("endpoint", "/changed", "")
+        assert transport.status()["endpoint"] == status["endpoint"]
         assert status["session_headers"] == ["mcp-session-id"]
     finally:
         transport.close()
@@ -547,6 +549,19 @@ def test_the_event_id_cache_is_bounded(sse_server: _SSEServer) -> None:
         _respond(sse_server, message["id"], {"tools": []})
         thread.join(timeout=5)
         assert got["answer"]["result"] == {"tools": []}
+    finally:
+        transport.close()
+
+
+def test_only_the_configured_origin_can_receive_session_posts() -> None:
+    transport = SSETransport("https://example.org/sse")
+    try:
+        for url in ("https://other.invalid/post", "http://example.org/post",
+                    "//example.org:8443/post", "https://user@example.org/post"):
+            transport._dispatch("endpoint", url, "")
+            assert not transport.status()["endpoint"]
+        transport._dispatch("endpoint", "/messages?session=test", "")
+        assert transport.status()["endpoint"] == "https://example.org/messages?session=test"
     finally:
         transport.close()
 

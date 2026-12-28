@@ -414,12 +414,14 @@ def test_result_store_failure_does_not_repeat_successful_tool(tool_script):
 
 def test_failed_assertions_are_not_retryable_tool_outages(tool_script):
     tool_script.append(
-        {"success": False, "error_kind": "test_failure", "error": "1 failed"}
+        {"success": False, "error_kind": "test_failure", "error": "plugins: timeout-2.4.0\n取消任务 != x\n1 failed"}
     )
     executor = ToolExecutor()
     result = executor.execute("test", {"test_paths": ["test_add.py"]}, AgentContext())
     assert not result.success and not result.retryable
     assert result.attempts == 1
+    assert result.state is ToolExecutionState.FAILED
+    assert not result.cancelled and not result.timed_out
     assert executor.breakers.get("test").failures == 0
 
 

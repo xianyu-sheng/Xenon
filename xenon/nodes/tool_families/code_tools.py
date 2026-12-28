@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from xenon.engine.context import AgentContext
+from xenon.nodes.network_security import SecurityError
 
 
 class CodeToolsMixin:
@@ -147,18 +148,14 @@ class CodeToolsMixin:
                 "error": "需要 refactor_action 参数: rename | clean_imports | analyze",
             }
 
-        # 确定项目根目录
-        root = "."
-        if file_path and Path(file_path).is_dir():
-            root = str(file_path)
-        elif file_path:
-            root = str(Path(file_path).parent)
-
         try:
-            root = str(self._validate_path(root, for_write=False))
-        except Exception:
-            root = "."
-
+            path = self._validate_path(
+                file_path, for_write=action in {"rename", "clean_imports"}
+            )
+        except (SecurityError, OSError, ValueError) as exc:
+            return {"action_type": "refactor", "success": False, "error": str(exc)}
+        file_path = str(path)
+        root = str(path if path.is_dir() else path.parent)
         engine = RefactorEngine(root)
         engine.build_index(max_files=200)
 

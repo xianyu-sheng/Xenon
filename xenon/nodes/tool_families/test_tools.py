@@ -260,16 +260,29 @@ class TestToolsMixin:
                             test_paths=paths,
                         )
 
-        try:
-            interpreter, interpreter_source = _resolve_interpreter(
-                workspace,
-                str(getattr(self, "interpreter", "") or "").strip(),
-                framework=framework,
-            )
-        except FileNotFoundError as exc:
-            return self._run_tests_error(
-                "missing_interpreter", str(exc), framework=framework
-            )
+        prefix = self.command_prefix
+        requested = str(getattr(self, "interpreter", "") or "").strip()
+        if prefix:
+            # The trusted prefix selects the mounted workdir. Never probe a
+            # project interpreter on the host or send host paths to a guest.
+            if requested or framework == "custom" or any(
+                Path(_strip_node_suffix(path)).is_absolute() for path in paths
+            ):
+                return self._run_tests_error(
+                    "unsupported_backend",
+                    "隔离测试仅支持相对路径和后端默认 Python，请使用 pytest 或 unittest。",
+                    framework=framework,
+                )
+            interpreter, interpreter_source = "python", "backend"
+        else:
+            try:
+                interpreter, interpreter_source = _resolve_interpreter(
+                    workspace, requested, framework=framework,
+                )
+            except FileNotFoundError as exc:
+                return self._run_tests_error(
+                    "missing_interpreter", str(exc), framework=framework
+                )
 
         if framework == "custom":
             if not custom:
@@ -291,6 +304,11 @@ class TestToolsMixin:
         else:  # unittest
             argv = [str(interpreter), "-m", "unittest", *paths, *args]
 
+        if prefix:
+            if self.command_prelude:
+                # Only the trusted setup is shell text. Test arguments stay argv.
+                argv = ["/bin/bash", "-lc", self.command_prelude + ' && exec "$@"', "xenon", *argv]
+            argv = [*prefix, *argv]
         command_label = " ".join(shlex.quote(part) for part in argv)
         started = time.monotonic()
         env = dict(os.environ)
@@ -300,7 +318,8 @@ class TestToolsMixin:
         env.setdefault("PYTHONIOENCODING", "utf-8")
         try:
             evidence = {}
-            with (tempfile.TemporaryDirectory() if framework == "pytest" else nullcontext()) as folder:
+            case_report = framework == "pytest" and not prefix
+            with (tempfile.TemporaryDirectory() if case_report else nullcontext()) as folder:
                 if folder:
                     _enable_case_report(env, Path(folder))
                 proc = subprocess.run(

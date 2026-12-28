@@ -2294,6 +2294,35 @@ def test_the_step_prompt_shows_a_violated_verdict() -> None:
     assert "no changed file fact" in turn
 
 
+def test_failed_planned_test_retries_only_after_a_real_repair() -> None:
+    from dataclasses import replace
+
+    from xenon.kernel.contracts import Debt, Obligation, PropositionKind
+
+    target = "tests/test_shipping.py"
+    check = Obligation("fee", PropositionKind.TEST_PASSED, target)
+    intent = llm.ToolIntent(Capability.VERIFY, {"test_paths": [target], "timeout": 30})
+    step = StepContract(3, StepKind.VERIFY, intent, expects=(check,))
+    actor = LLMStepActor(ModelConfig(model_id="test/fake"), client=lambda *a, **kw:
+                         '{"action":"call_tool","capability":"read","params":{"file_path":"a"}}')
+    view = replace(_reflect_view(), active_step=step)
+    assert actor(view, step, 1) == CallTool(intent)
+    failed = {"kind": "tool_receipt", "status": "failed",
+              "effects": [{"type": "test_run", "target": target, "exit_code": 1}]}
+    pending = replace(view, working_set=(failed,), debt=(Debt(check, "failed"),))
+    # A reviewer can have made the first attempt before the actor runs.
+    assert actor(pending, step, 1).intent.capability is Capability.READ
+    effect = {"type": "fs_write", "paths": ["shipping.py"], "changed": True}
+    write = {"kind": "tool_receipt", "status": "ok", "effects": [effect]}
+    repaired = replace(pending, working_set=(failed, write))
+    assert actor(repaired, step, 3) == CallTool(intent)
+    for last in (failed, dict(write, status="failed"), dict(write, superseded=True),
+                 dict(write, effects=[dict(effect, changed=False)]), {"kind": "binding_failed"}):
+        assert actor(replace(repaired, working_set=(failed, write, last)), step, 4
+                     ).intent.capability is Capability.READ
+    assert actor(replace(repaired, debt=()), step, 4).intent.capability is Capability.READ
+
+
 def test_the_step_prompt_carries_the_plan_binding() -> None:
     """The actor must see the step's intent and what proves it done.
 
@@ -2387,6 +2416,21 @@ def test_the_step_actor_defers_a_premature_edit_until_the_edit_step() -> None:
     from dataclasses import replace
 
     explicit = replace(view, task=replace(view.task, objective="修改 shipping.py，将 FEE = 5 改为 FEE = 7"))
+    described = replace(step, intent=llm.ToolIntent(Capability.EDIT, {
+        "file_path": "shipping.py", "change": "replace FEE = 5 with FEE = 7",
+    }))
+    response = json.dumps({
+        "action": "call_tool", "capability": "edit", "params": {"files": [whole]},
+    })
+    assert actor(explicit, described, 1).intent.params == {"edits": [params]}
+    assert actor(view, described, 1).intent.params == {"files": [whole]}
+    verify = StepContract(3, StepKind.VERIFY)
+    retry = replace(explicit, steps=(described, verify))
+    assert actor(retry, verify, 2).intent.params == {"edits": [params]}
+    for text in ("src/shipping.py FEE = 5 to FEE = 7", "shipping.py FEE = 5 to FEE = 70"):
+        assert llm._planned_edit(described, text) is None
+    response = response.replace("FEE = 7", "def test_fee(): assert FEE == 7")
+    assert isinstance(actor(explicit, described, 1), Think)
     for content in ("FEE = 7\n# keep\n", "FEE = 7\nFEE = 7", "FEE = 5\nFEE = 7", "FEE = 70"):
         response = json.dumps({
             "action": "call_tool", "capability": "edit",

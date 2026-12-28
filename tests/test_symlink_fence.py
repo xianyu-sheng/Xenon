@@ -60,6 +60,25 @@ def _skip_if_no_symlink(target: Path, link: Path) -> None:
 class TestSymlinkFenceEscape:
     """符号链接必须无法把写入/读取带出工作区。"""
 
+    def test_refactor_writes_obey_the_same_fence(self, fenced):
+        workspace, outside = fenced
+        source = outside / "code.py"
+        original = "import os\nvalue = 3\n"
+        source.write_text(original, encoding="utf-8")
+        for action in ("rename", "clean_imports"):
+            node = ToolNode("refactor", action_type="refactor", cwd=str(workspace),
+                            refactor_action=action, file_path=str(source),
+                            old_name="value", new_name="total")
+            result = node._refactor(AgentContext())
+            assert not result["success"] and "路径越界" in result["error"]
+            assert source.read_text(encoding="utf-8") == original
+        for path in (".config/gh/hosts.yml", ".docker/config.json", ".ssh/config"):
+            with pytest.raises(SecurityError):
+                node._validate_path(path, for_write=True)
+        assert node._validate_path(".config/ghost/test", for_write=True) == (
+            workspace / ".config/ghost/test"
+        ).resolve()
+
     def test_write_through_symlink_is_blocked(self, fenced):
         workspace, outside = fenced
         _skip_if_no_symlink(outside, workspace / "escape")

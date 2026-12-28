@@ -481,6 +481,19 @@ class McpServer:
                 ) from None
         return candidate
 
+    @cached_property
+    def _ledger_root(self) -> Path:
+        from xenon.harness.runner import ledger_path_for
+
+        return ledger_path_for("placeholder", self.ledger_dir).parent.resolve()
+
+    def _allows_input(self, path: Path) -> bool:
+        return (
+            self.allow_any_workspace
+            or path.is_relative_to(self.workspace)
+            or path.is_relative_to(self._ledger_root)
+        )
+
     def _input_path(self, raw: Any, *, kind: str, workspace: Path | None = None) -> Path:
         """Resolve a file the caller handed us, the way the caller meant it.
 
@@ -504,17 +517,29 @@ class McpServer:
             tried = [candidate]
         else:
             tried = []
-            for root in (workspace, self.workspace, Path.cwd()):
+            roots = [workspace, self.workspace, self._ledger_root]
+            if self.allow_any_workspace:
+                roots.append(Path.cwd())
+            for root in roots:
                 if root is None:
                     continue
                 if root not in tried:
                     tried.append(root)
             tried = [root / candidate for root in tried]
+        allowed = []
         for path in tried:
             resolved = path.resolve()
-            if resolved.is_file():
-                return resolved
-        shown = " or ".join(str(path) for path in tried)
+            if self._allows_input(resolved):
+                allowed.append(resolved)
+                if resolved.is_file():
+                    if kind == "ledger" and not self._allows_input(
+                        resolved.with_suffix(".result.json").resolve()
+                    ):
+                        raise ToolError("result snapshot escapes the server roots")
+                    return resolved
+        if not allowed:
+            raise ToolError(f"{kind} escapes the server roots")
+        shown = " or ".join(str(path) for path in allowed)
         raise ToolError(f"{kind} not found: {shown}")
 
     def _permission_for(self, raw: Any) -> str:
@@ -905,16 +930,15 @@ class McpServer:
         no new state, and the full report is still one call away per turn.
         """
 
-        from xenon.harness.runner import ledger_path_for
         from xenon.ledger.store import Ledger
         from xenon.replay import why
 
         raw_dir = arguments.get("ledger_dir")
-        directory = (
-            Path(str(raw_dir)).expanduser()
-            if raw_dir
-            else ledger_path_for("placeholder", self.ledger_dir).parent
-        )
+        directory = self._ledger_root
+        if raw_dir:
+            directory = (self.workspace / Path(str(raw_dir)).expanduser()).resolve()
+        if not self._allows_input(directory):
+            raise ToolError("ledger dir escapes the server roots")
         if not directory.is_dir():
             raise ToolError(f"ledger dir not found: {directory}")
         try:
@@ -924,7 +948,10 @@ class McpServer:
         limit = max(1, min(limit, 200))
 
         files = sorted(
-            (item for item in directory.glob("*.jsonl") if item.is_file()),
+            (
+                item for item in directory.glob("*.jsonl")
+                if not item.is_symlink() and self._allows_input(item.resolve()) and item.is_file()
+            ),
             key=lambda item: item.stat().st_mtime,
             reverse=True,
         )[:limit]

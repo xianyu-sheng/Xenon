@@ -26,9 +26,14 @@ xenon mcp-serve --workspace /path/to/repo --permission read-only
 |---|---|---|
 | `--workspace` | 当前目录 | 服务器允许触达的根目录 |
 | `--permission` | `read-only` | 权限上限：`read-only` / `auto-edit` / `scoped` / `bypass` |
-| `--allow-any-workspace` | 关 | 允许工具调用把 workspace 指到根目录之外 |
+| `--allow-any-workspace` | 关 | 允许跨根目录选择工作区和输入文件 |
 | `--model` | 配置里的默认模型 | 传给内核的模型 id 或 models.yaml 别名 |
 | `--ledger-dir` | `~/.xenon/ledger` | `xenon_run_task` 的账本目录 |
+
+默认只读取服务器工作区或账本目录中的账本、结果快照和审计日志。相对文件名优先在所选工作区查找，
+随后查找服务器工作区和账本目录。会话查询的相对目录从服务器工作区解析。
+外部日志可以复制到工作区，或在启动时用 `--ledger-dir` 指定专用目录。
+会话列表跳过符号链接。仅在信任客户端且需要跨根目录访问时启用 `--allow-any-workspace`。
 
 **权限是 fail-closed 的**：服务器以 `read-only` 启动时，任务只能读取；写入/命令会被内核拒绝。
 单次调用可以把权限**降低**，不能超过服务器上限。需要写入时由 Operator 显式启动为

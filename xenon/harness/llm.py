@@ -2487,7 +2487,7 @@ def _lookup_step(view: ModelView) -> StepContract | None:
     return StepContract(1, StepKind.INSPECT, ToolIntent(Capability.READ, {"file_path": query[0]}))
 
 
-def _planned_edit(step: StepContract) -> dict[str, str] | None:
+def _planned_edit(step: StepContract, objective: str = "") -> dict[str, str] | None:
     """Only one complete, unambiguous replacement can constrain a file write."""
     intent = step.intent
     if (
@@ -2496,6 +2496,28 @@ def _planned_edit(step: StepContract) -> dict[str, str] | None:
     ):
         return None
     params = _edit_params(dict(intent.params))
+    # A planner may describe a single replacement in its change field.
+    # Constrain a proposed write only when the user's own text corroborates
+    # the path and both literals. Never execute the description on its own.
+    if set(params) == {"file_path", "change"}:
+        path, change = params["file_path"], params["change"]
+        if not isinstance(path, str) or not isinstance(change, str):
+            return None
+        match = re.fullmatch(r"replace (.+?) with (.+)", change)
+        if not match or change.count(" with ") != 1:
+            return None
+        old, new = match.groups()
+        if old == new or not all(value.strip() for value in (path, old, new)):
+            return None
+        # Do not infer 7 from 70 or a basename from a different directory.
+        if not re.search(r"(?<![\w./\\-])" + re.escape(path) + r"(?![\w./\\-])", objective):
+            return None
+        if not all(
+            re.search(r"(?<![a-zA-Z0-9_])" + re.escape(value) + r"(?![a-zA-Z0-9_])", objective)
+            for value in (old, new)
+        ):
+            return None
+        return {"file_path": path, "old_text": old, "new_text": new}
     rows = params.get("edits")
     if set(params) != {"edits"} or not isinstance(rows, list) or len(rows) != 1:
         return None
@@ -2522,6 +2544,36 @@ def _matches_replacement(row: Any, edit: dict[str, str], objective: str) -> bool
     )
 
 
+def _propose_planned_test(view: ModelView, step: StepContract, calls: int) -> bool:
+    """Suggest a check through normal policy. Never infer a passing result."""
+    paths = step.planned_tests()
+    if not paths:
+        return False
+    target = ",".join(paths)
+    pending = any(
+        debt.obligation.kind is PropositionKind.TEST_PASSED
+        and debt.obligation.target == target
+        and debt.obligation in step.expects
+        for debt in view.debt
+    )
+    if not pending:
+        return calls == 1
+    last = latest_respondable(view.working_set) or {}
+    if last.get("kind") != "tool_receipt" or last.get("superseded"):
+        return calls == 1
+    effects = last.get("effects") or ()
+    if calls == 1:
+        # The previous step's reviewer can already have attempted this test.
+        return not any(
+            effect.get("type") == "test_run" and effect.get("target") == target
+            for effect in effects
+        )
+    return last.get("status") == "ok" and any(
+        effect.get("type") == "fs_write" and effect.get("changed") is True
+        and effect.get("paths") for effect in effects
+    )
+
+
 class LLMStepActor:
     """Propose one action for the active plan step only."""
 
@@ -2541,10 +2593,9 @@ class LLMStepActor:
         self._native = native_tools and client is None and _real_transport()
 
     def __call__(self, view: ModelView, step: Any, calls: int) -> Action:
-        # Only the first attempt is mechanical. Failures keep the normal repair loop.
         if calls == 1 and getattr(view, "steps", ()) == (step,) and step == _lookup_step(view):
             return CallTool(step.intent)
-        if calls == 1 and isinstance(step, StepContract) and step.planned_tests():
+        if isinstance(step, StepContract) and _propose_planned_test(view, step, calls):
             # Propose the structured test through the normal policy/gateway.
             # Failures still go to the actor for repair.
             return CallTool(step.intent)
@@ -2556,11 +2607,27 @@ class LLMStepActor:
         # A model sometimes emits just the planned replacement as an entire
         # file. Never let that widen a precise edit into a destructive write.
         intent = action.intent
-        planned = _planned_edit(step)
-        if planned and "files" in intent.params and intent.prefer in (None, "", "apply_patch"):
-            files = intent.params["files"]
+        objective = view.task.user_objective or view.task.objective
+        if "files" not in intent.params or intent.prefer not in (None, "", "apply_patch"):
+            return action
+        files = intent.params["files"]
+        planned = _planned_edit(step, objective)
+        # A failed check may move the edit into the verification step.
+        # Keep the same narrow write boundary there. Multiple edits to the
+        # same path cannot safely be reconstructed from one proposed file.
+        if step.kind is StepKind.VERIFY and isinstance(files, list):
+            paths = {row.get("path") for row in files
+                     if isinstance(row, Mapping) and isinstance(row.get("path"), str)}
+            edits = [
+                edit for prior in view.steps
+                if (edit := _planned_edit(prior, objective)) and edit["file_path"] in paths
+            ]
+            if len(edits) > 1:
+                return Think("Multiple planned changes. Use exact edits for this repair.")
+            planned = edits[0] if edits else None
+        if planned:
             if set(intent.params) == {"files"} and isinstance(files, list) and len(files) == 1:
-                if _matches_replacement(files[0], planned, view.task.objective):
+                if _matches_replacement(files[0], planned, objective):
                     return CallTool(replace(intent, params={"edits": [planned]}))
             return Think("This step plans an exact edit. Use edits, not whole-file replacements.")
         return action
@@ -2689,7 +2756,7 @@ def build_step_messages(
             "If the original is unknown, read it first. Never use placeholders."
         )
         if not native:
-            example = _planned_edit(step) or {
+            example = _planned_edit(step, view.task.user_objective or view.task.objective) or {
                 "file_path": "path", "old_text": "before", "new_text": "after",
             }
             lines.append("Exact replacement format: " + json.dumps(
