@@ -230,6 +230,13 @@ function answer(url: string): unknown {
   const parsed = new URL(url, 'http://127.0.0.1');
   if (!parsed.searchParams.get('kind')) return SNAPSHOT;
   const kind = parsed.searchParams.get('kind') as string;
+  if (kind === 'dashboard.snapshot' && JSON.parse(parsed.searchParams.get('params') || '{}').grid) {
+    return {
+      ...(ANSWERS[kind] as object),
+      grid: { ...(ANSWERS['ledger.events'] as object), diff: { ...(ANSWERS['diff.get'] as object), listed: 100, truncated: true },
+        counts: { facts: 1, verdicts: 0, claims: 0 } },
+    };
+  }
   return ANSWERS[kind] ?? { error: `no stub for ${kind}` };
 }
 
@@ -285,11 +292,13 @@ test('the page boots, marks a wide window as grid mode and fills the four cells'
 
   assert.match(element('meta').innerHTML, /D:\/work/);
   assert.equal(element('body').classList.contains('gridmode'), true);
+  const start = queried.length;
   context.loadGrid(true);
   await settle();
+  assert.equal(queried.length - start, 1);
   assert.match(element('cell-overview').innerHTML, /总览/);
   assert.match(element('cell-overview').innerHTML, /abc1234/);
-  assert.match(element('cell-diff').innerHTML, /来源未确认/);
+  assert.match(element('cell-diff').innerHTML, /已列出 100 项.*来源未确认.*已截断.*预览前 3 项/);
   assert.match(element('cell-timeline').innerHTML, /哈希链/);
   assert.match(element('cell-evidence').innerHTML, /证据链/);
 });
@@ -763,6 +772,18 @@ test('a short turn refreshes the grid at completion and a late running snapshot 
   finishOld({ delivery: { commit: 'expired' } });
   await settle();
   assert.doesNotMatch(element('cell-overview').innerHTML, /expired/);
+  const working = context.query;
+  context.query = async () => { throw new Error('offline'); };
+  context.loadGrid(true);
+  await settle();
+  for (const id of ['cell-overview', 'cell-diff', 'cell-timeline', 'cell-evidence']) {
+    assert.match(element(id).innerHTML, /offline/);
+    assert.doesNotMatch(element(id).innerHTML, /current/);
+  }
+  context.query = working;
+  context.loadGrid(true);
+  await settle();
+  assert.match(element('cell-overview').innerHTML, /current/);
 });
 
 test('delivery, evidence and Git are separate, and an active turn never inherits an old commit', async () => {
@@ -770,6 +791,17 @@ test('delivery, evidence and Git are separate, and an active turn never inherits
   await settle();
   const panel = element('panel').innerHTML;
   assert.match(panel, /已接受.*部分核验.*abc1234/s);
+  const original = context.query;
+  context.query = async (kind: string, params: object) => {
+    const response = await original(kind, params);
+    return kind === 'dashboard.snapshot' ? { ...response, debt_total: 21,
+      debt: Array(20).fill(response.debt[0]) } : response;
+  };
+  context.loadOverview(element('panel'));
+  context.loadGrid(true);
+  await settle();
+  assert.match(element('panel').innerHTML, /待人工核对 · 21.*仅显示前 20 项/s);
+  assert.match(element('cell-overview').innerHTML, /待核对.*>21</s);
   assert.match(panel, /已核验路径.*a\.txt.*追溯执行/s);
   const delivery = {
     commit: 'previous', verified_paths: ['one'], attributed_paths: ['one', 'two'],

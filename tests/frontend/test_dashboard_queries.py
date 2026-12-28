@@ -227,13 +227,18 @@ def test_workspace_reports_branch_and_dirty_files(repo: Path) -> None:
     assert status["branch"]
 
 
-def test_diff_matches_git_including_untracked_content(repo: Path) -> None:
+def test_diff_matches_git_including_untracked_content(repo: Path, monkeypatch) -> None:
     payload = DashboardQueries(_StubHost(repo)).diff()
 
     assert payload["files"], "changed files must be listed"
     assert "+two" in payload["diff"], "the tracked change must be in the patch"
     assert "new" in payload["diff"], "an untracked file's content must be shown"
     assert payload["truncated"] is False
+
+    monkeypatch.setattr("xenon.frontend.queries.MAX_DIFF_FILES", 1)
+    preview = DashboardQueries(_StubHost(repo)).snapshot(grid=True)["grid"]["diff"]
+    assert preview["listed"] == 1
+    assert preview["truncated"] is True
 
 
 def test_git_never_inherits_the_host_stdin(monkeypatch, tmp_path: Path) -> None:
@@ -371,6 +376,7 @@ def test_ledger_events_filter_and_limit(tmp_path: Path) -> None:
     assert [event["kind"] for event in only["events"]] == ["tool_receipt"]
 
     last_two = queries.ledger_events(limit=2)
+    assert last_two["total"] == len(Ledger.open(ledger).read())
     assert [event["kind"] for event in last_two["events"]] == [
         "claim_proposed",
         "delivered",
@@ -445,6 +451,7 @@ def test_a_resumed_ledger_supplies_evidence_without_a_live_run(
     before = ledger.read_bytes()
     ledger.write_bytes(before + b'{')
     broken = queries.snapshot()
+    assert broken["debt_total"] is None
     assert broken["evidence"]["accepted"] is None
     assert broken["evidence"]["error"] and broken["delivery"] is None
     assert queries.evidence_chain()["chain"]["valid"] is False
@@ -467,6 +474,19 @@ def test_a_resumed_ledger_supplies_evidence_without_a_live_run(
     assert snap["debt"][0]["attempts"] == 2
     log.append(EventKind.DEBT_CLOSED, EventSource.GATE, {"obligation_id": "check"})
     assert queries.snapshot()["debt"] == []
+
+    for i in range(21):
+        log.append(EventKind.DEBT_OPENED, EventSource.GATE,
+                   {"obligation_id": str(i), "reason": f"gap-{i}"})
+    for live in (run, None):
+        queries.host.last_run = live
+        snapshot = queries.snapshot()
+        assert snapshot["debt_total"] == 21
+        assert [row["reason"] for row in snapshot["debt"]] == [f"gap-{i}" for i in range(20)]
+    log.append(EventKind.DEBT_CLOSED, EventSource.GATE, {"obligation_id": "0"})
+    snapshot = queries.snapshot()
+    assert snapshot["debt_total"] == len(snapshot["debt"]) == 20
+    assert snapshot["debt"][-1]["reason"] == "gap-20"
 
 
 def test_plan_projection_is_read_from_the_ledger(tmp_path: Path) -> None:
@@ -671,6 +691,36 @@ def test_handle_query_answers_with_a_matching_result_frame(tmp_path: Path) -> No
     assert frame["type"] == "dashboard.snapshot.result"
     assert frame["id"] == "q-7"
     assert frame["cwd"] == str(tmp_path)
+    assert "grid" not in frame
+    from unittest.mock import patch
+
+    path = _ledger(tmp_path)
+    host.last_ledger = path
+    writer = Ledger.open(path)
+    first_hash = writer.last_hash()
+
+    def append_during_diff(*args):
+        writer.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "new"})
+        return None
+
+    with patch.object(
+        DashboardQueries, "_open_ledger", autospec=True, side_effect=DashboardQueries._open_ledger
+    ) as opened, patch.object(
+        DashboardQueries, "_git", side_effect=append_during_diff
+    ):
+        host.handle_query({"type": "dashboard.snapshot", "id": "q-8", "grid": True})
+        assert opened.call_count == 1
+    frame = frames.read()[-1]
+    assert frame["grid"]["chain"]["last_hash"] == first_hash != writer.last_hash()
+    assert frame["grid"]["events"][-1]["kind"] == "delivered"
+    assert frame["grid"]["counts"] == {"facts": 1, "verdicts": 1, "claims": 1}
+    assert frame["delivery"]["commit"] == "abc123"
+    assert frame["grid"]["diff"]["error"]
+    host.handle_query({"type": "dashboard.snapshot", "id": "q-9", "grid": True})
+    refreshed = frames.read()[-1]
+    assert refreshed["grid"]["chain"]["last_hash"] == writer.last_hash()
+    assert refreshed["grid"]["counts"]["facts"] == 0
+    assert refreshed["delivery"] is None
 
 
 def test_a_broken_query_becomes_an_error_field_not_a_crash(
@@ -679,7 +729,7 @@ def test_a_broken_query_becomes_an_error_field_not_a_crash(
     frames = _Frames()
     host = ProtocolHost(["test/fake"], out=frames.stream, cwd=tmp_path)
 
-    def boom(self):  # noqa: ANN001, ANN202 — deliberately exploding
+    def boom(self, **kwargs):  # noqa: ANN001, ANN202 — deliberately exploding
         raise RuntimeError("panel exploded")
 
     monkeypatch.setattr(DashboardQueries, "snapshot", boom)

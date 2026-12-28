@@ -264,7 +264,11 @@ export class DashboardServer {
       return;
     }
     if (req.method === 'GET' && path === '/api/query') {
-      void this.handleQuery(url, res);
+      void this.handleQuery(url, res).catch(() => {
+        if (res.destroyed || res.writableEnded) return;
+        if (res.headersSent) res.destroy();
+        else this.sendJson(res, 500, { error: '仪表盘查询失败，请重试' });
+      });
       return;
     }
     if (req.method === 'POST' && path === '/api/action') {

@@ -17,6 +17,7 @@ import json
 import os
 import subprocess
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -29,6 +30,12 @@ __all__ = ["DashboardQueries"]
 MAX_DIFF_BYTES = 200_000
 MAX_DIFF_FILES = 100
 MAX_LEDGER_EVENTS = 500
+MAX_DEBT_ROWS = 20
+_EVIDENCE_GROUP = {
+    "tool_receipt": "facts", "tool_interrupted": "facts",
+    "step_verdict": "verdicts", "step_verified": "verdicts",
+    "claim_proposed": "claims", "claim_resolved": "claims",
+}
 MAX_MEMORIES = 200
 GIT_TIMEOUT = 8.0
 
@@ -362,7 +369,7 @@ class DashboardQueries:
         result = kernel_recorded_result(path, ledger.task_id, events)
         return _LedgerView(path, events, chain, result)
 
-    def _debt(self, view: _LedgerView) -> list[dict[str, Any]]:
+    def _debt(self, view: _LedgerView) -> tuple[list[dict[str, Any]], int | None]:
         from xenon.ledger.projections import open_debt_events
 
         run = self.last_run
@@ -377,7 +384,10 @@ class DashboardQueries:
                 for item in getattr(getattr(run, "result", None), "debt", ()) or ()
             }
         rows = []
-        for event in open_debt_events(view.events)[:20]:
+        if view.path and not (view.chain and view.chain["valid"]):
+            return [], None
+        pending = open_debt_events(view.events)
+        for event in pending[:MAX_DEBT_ROWS]:
             row = event.payload or {}
             key = str(row.get("obligation_id") or "")
             item = hints.get(key)
@@ -393,7 +403,7 @@ class DashboardQueries:
                     "user_accepted": bool(item.user_accepted),
                 } if item else {}),
             })
-        return rows
+        return rows, len(pending)
 
     def _open_ledger(self, path: Path | None = None) -> Any:
         path = path or self.ledger_path
@@ -504,7 +514,7 @@ class DashboardQueries:
         return files
 
     # ── the panels ─────────────────────────────────────────────────
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, *, grid: bool = False) -> dict[str, Any]:
         """Everything a first paint needs, in one round trip."""
 
         host = self.host
@@ -524,6 +534,7 @@ class DashboardQueries:
                 models = []
         view = self._ledger_view()
         ledger = view.path
+        rows, total = self._debt(view)
         return {
             "cwd": str(self.cwd),
             "models": models,
@@ -552,7 +563,9 @@ class DashboardQueries:
             "status": _jsonable(facts),
             "ledger": str(ledger) if ledger else None,
             "evidence": view.evidence(),
-            "debt": self._debt(view),
+            "debt": rows,
+            "debt_total": total,
+            **({"grid": self._grid(view)} if grid else {}),
             "delivery": self._delivery(view),
             "approvals": [
                 str(getattr(item, "message_id", ""))
@@ -568,6 +581,32 @@ class DashboardQueries:
             ],
         }
 
+    def _grid(self, view: _LedgerView) -> dict[str, Any]:
+        """Bound the grid payload and use the same verified events for all cells."""
+        counts = {"facts": 0, "verdicts": 0, "claims": 0}
+        for event in view.events:
+            group = _EVIDENCE_GROUP.get(event.kind.value)
+            if group:
+                counts[group] += 1
+        try:
+            diff = self.diff(view)
+            preview = {
+                "files": diff["files"][:6],
+                "listed": len(diff["files"]),
+                "truncated": diff.get("truncated", False),
+                "baseline_count": diff["baseline_count"],
+                "diff": "\n".join(diff["diff"].split("\n", 10)[:10]),
+                "error": diff.get("error"),
+            }
+        except Exception as exc:  # noqa: BLE001 — a Git error affects only its cell
+            preview = {"error": str(exc)}
+        return {
+            "chain": view.chain,
+            "counts": counts,
+            "events": [{"seq": e.seq, "kind": e.kind.value} for e in view.events[-6:]],
+            "diff": preview,
+        }
+
     def _origin(self, path: str, created: list[str], modified: list[str]) -> str:
         if self._covers(path, created):
             return "created"
@@ -575,7 +614,7 @@ class DashboardQueries:
             return "modified"
         return "baseline"
 
-    def workspace(self) -> dict[str, Any]:
+    def workspace(self, *, git_only: bool = False) -> dict[str, Any]:
         """Branch, head and the files this session (or git) says changed."""
 
         is_git = self._git("rev-parse", "--is-inside-work-tree") is not None
@@ -586,7 +625,7 @@ class DashboardQueries:
         for item in dirty:
             item["origin"] = self._origin(item["path"], created, modified)
         baseline = [item for item in dirty if item["origin"] == "baseline"]
-        view = self._ledger_view()
+        view = None if git_only else self._ledger_view()
         return {
             "cwd": str(self.cwd),
             "is_git": is_git,
@@ -598,11 +637,13 @@ class DashboardQueries:
             "baseline_count": len(baseline),
             "session_created": _jsonable(created),
             "session_modified": _jsonable(modified),
-            "delivery": self._delivery(view),
-            "ledger": str(view.path) if view.path else None,
+            **({
+                "delivery": self._delivery(view),
+                "ledger": str(view.path) if view.path else None,
+            } if view else {}),
         }
 
-    def diff(self) -> dict[str, Any]:
+    def diff(self, view: _LedgerView | None = None) -> dict[str, Any]:
         """The workspace diff behind the answer, bounded and read-only."""
 
         if self._git("rev-parse", "--is-inside-work-tree") is None:
@@ -654,7 +695,7 @@ class DashboardQueries:
                 patch += f"--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{len(lines)} @@\n"
                 patch += "".join(f"+{line}\n" for line in lines)
         created, modified = self._session_paths()
-        view = self._ledger_view()
+        view = view or self._ledger_view()
         delivery = self._delivery(view) or {}
         verified = list(delivery.get("verified_paths") or [])
         attributed = list(delivery.get("attributed_paths") or [])
@@ -757,25 +798,27 @@ class DashboardQueries:
         if ledger is None:
             return {"events": [], "chain": None, "error": "没有可读的账本"}
         wanted = {str(k) for k in kinds or [] if str(k)}
-        events = []
+        limit = max(1, min(int(limit or 200), MAX_LEDGER_EVENTS))
+        selected: deque[Any] = deque(maxlen=limit)
+        total = 0
         for event in ledger.read():
             kind = str(getattr(event.kind, "value", event.kind))
             if wanted and kind not in wanted:
                 continue
-            events.append(
-                {
-                    "seq": int(event.seq),
-                    "kind": kind,
-                    "step_id": str(getattr(event, "step_id", "") or ""),
-                    "ts": str(getattr(event, "ts", "") or ""),
-                    "source": str(getattr(event, "source", "") or ""),
-                    "hash": str(getattr(event, "hash", "") or ""),
-                    "payload": _jsonable(event.payload),
-                }
-            )
-        limit = max(1, min(int(limit or 200), MAX_LEDGER_EVENTS))
-        total = len(events)
-        window = events[-limit:]
+            total += 1
+            selected.append((event, kind))
+        window = [
+            {
+                "seq": int(event.seq),
+                "kind": kind,
+                "step_id": str(getattr(event, "step_id", "") or ""),
+                "ts": str(getattr(event, "ts", "") or ""),
+                "source": str(getattr(event, "source", "") or ""),
+                "hash": str(getattr(event, "hash", "") or ""),
+                "payload": _jsonable(event.payload),
+            }
+            for event, kind in selected
+        ]
         hidden: dict[str, int] = {}
         shown: list[dict[str, Any]] = window
         if fold:
@@ -830,29 +873,21 @@ class DashboardQueries:
         from xenon.ledger.projections import delivery_record, project
 
         events = current.events
-        facts, verdicts, claims = [], [], []
+        groups: dict[str, list[dict[str, Any]]] = {"facts": [], "verdicts": [], "claims": []}
         delivered = None
         for event in events:
-            kind = str(getattr(event.kind, "value", event.kind))
-            payload = _jsonable(event.payload)
-            # The kernel's vocabulary, not a guess: a receipt is the fact, a
-            # step verdict is the check, a claim is what the answer asserts.
-            if kind in {"tool_receipt", "tool_interrupted"}:
-                facts.append({"seq": event.seq, "payload": payload})
-            elif kind in {"step_verdict", "step_verified"}:
-                verdicts.append({"seq": event.seq, "payload": payload})
-            elif kind in {"claim_proposed", "claim_resolved"}:
-                claims.append({"seq": event.seq, "payload": payload})
+            kind = event.kind.value
+            group = _EVIDENCE_GROUP.get(kind)
+            if group:
+                groups[group].append({"seq": event.seq, "payload": _jsonable(event.payload)})
             elif kind == "delivered":
-                delivered = {"seq": event.seq, "payload": payload}
+                delivered = {"seq": event.seq, "payload": _jsonable(event.payload)}
         try:
             evidence = project("evidence", events)
         except Exception:  # noqa: BLE001
             evidence = {}
         return {
-            "facts": facts,
-            "verdicts": verdicts,
-            "claims": claims,
+            **groups,
             "delivered": delivered if delivery_record(events) else None,
             "status": view["status"],
             **({"error": view["error"]} if "error" in view else {}),

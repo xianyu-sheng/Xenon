@@ -717,12 +717,15 @@ function scheduleRefresh() {
   }, 250);
 }
 
+function debtTotal(snap) {
+  if (snap.debt_total === null) return '无法核对';
+  return Number.isSafeInteger(snap.debt_total) ? snap.debt_total : (snap.debt || []).length;
+}
+
 function loadGrid(force) {
   if (!document.body.classList.contains('gridmode')) return;
   var now = Date.now();
-  // The four cells are backed by git and ledger queries; reloading them for a
-  // frame that only moved a clock is wasted work (the diff.get behind one
-  // cell shells out to git).
+  // Reading the ledger and running git for a clock-only frame is wasted work.
   var key = panelKey();
   if (!force && key === lastGridKey) return;
   if (!force && now - gridLoadedAt < 2500) return;
@@ -732,7 +735,28 @@ function loadGrid(force) {
   function update(id, html) {
     if (generation === gridGeneration) paint($(id), html);
   }
-  query('dashboard.snapshot').then(function (snap) {
+  query('dashboard.snapshot', { grid: true }).then(function (snap) {
+    if (generation !== gridGeneration) return;
+    if (snap.error && !snap.cwd) throw new Error(snap.error);
+    var grid = snap.grid;
+    showOverview(snap);
+    if (!grid) {
+      ['cell-diff', 'cell-timeline', 'cell-evidence'].forEach(function (id) {
+        update(id, '<div class="muted">请刷新页面以同步仪表盘版本</div>');
+      });
+      return;
+    }
+    showDiff(grid.diff);
+    showTimeline(grid);
+    showEvidence(snap.evidence, grid);
+  }).catch(function (error) {
+    if (generation !== gridGeneration) return;
+    lastGridKey = null;
+    ['cell-overview', 'cell-diff', 'cell-timeline', 'cell-evidence'].forEach(function (id) {
+      update(id, '<div class="err">' + esc(error.message) + '</div>');
+    });
+  });
+  function showOverview(snap) {
     if (snap.error && !snap.cwd) return update('cell-overview', '<div class="err">' + esc(snap.error) + '</div>');
     var html = '<h4>总览</h4>';
     if (snap.turn && snap.turn.objective) html += '<div class="objective">' + esc(short(snap.turn.objective, 90)) + '</div>';
@@ -740,30 +764,34 @@ function loadGrid(force) {
     if (snap.evidence && snap.evidence.error) html += '<div class="alert-line">' + esc(snap.evidence.error) + '</div>';
     html += kv([
       ['证据', snap.evidence ? evidenceLabel(snap.evidence.status) : '未报告'],
-      ['待核对', String((snap.debt || []).length)],
+      ['待核对', String(debtTotal(snap))],
       ['交付', snap.evidence && snap.evidence.accepted === true ? '已接受' :
         snap.evidence && snap.evidence.accepted === false ? '未接受' : '未报告'],
       ['提交', snap.delivery && snap.delivery.commit || '未记录']
     ]);
 
     update('cell-overview', html);
-  }).catch(function (error) { update('cell-overview', '<h4>总览</h4><div class="err">' + esc(error.message) + '</div>'); });
-  query('diff.get').then(function (data) {
+  }
+  function showDiff(data) {
     var html = '<h4>文件改动</h4>';
     if (data.error && !(data.files || []).length) return update('cell-diff', html + '<div class="err">' + esc(data.error) + '</div>');
     var files = data.files || [];
-    html += '<div class="metrics">' + files.length + ' 个文件' + (data.baseline_count ? ' · 来源未确认 ' + data.baseline_count : '') + '</div>';
+    var listed = Number.isSafeInteger(data.listed) ? data.listed : files.length;
+    html += '<div class="metrics">已列出 ' + listed + ' 项' +
+      (data.baseline_count ? ' · 来源未确认 ' + esc(data.baseline_count) : '') + '</div>';
+    if (data.truncated) html += '<div class="muted">改动列表或补丁已截断</div>';
+    if (listed > files.length) html += '<div class="muted">预览前 ' + files.length + ' 项</div>';
     for (var i = 0; i < files.length && i < 6; i += 1) {
       html += '<div>' + badge(files[i].verification) + ' ' + esc(files[i].status) + ' ' + esc(files[i].path) + '</div>';
     }
     var lines = String(data.diff || '').split('\n').slice(0, 10);
     html += '<pre>' + esc(lines.join('\n')) + '</pre>';
     update('cell-diff', html);
-  }).catch(function (error) { update('cell-diff', '<h4>Diff</h4><div class="err">' + esc(error.message) + '</div>'); });
-  query('ledger.events', { limit: 80 }).then(function (data) {
+  }
+  function showTimeline(data) {
     var html = '<h4>执行过程</h4>';
     if (state && state.turn.running) html += '<div class="muted">最近可用的账本</div>';
-    if (data.error) return update('cell-timeline', html + '<div class="err">' + esc(data.error) + '</div>');
+    if (!data.chain) return update('cell-timeline', html + '<div class="muted">没有可读的账本</div>');
     if (data.chain) html += '<div>哈希链 ' + (data.chain.valid ? '<span class="badge verified">完整</span>' : '<span class="badge contradicted">断裂</span>') + ' · ' + esc(data.chain.events) + ' 条</div>';
     var names = new Map([
       ['tool_call', '调用工具'], ['receipt', '收到回执'], ['verification', '核验结果'],
@@ -774,21 +802,21 @@ function loadGrid(force) {
         esc(names.get(event.kind) || event.kind) + '</div>';
     });
     update('cell-timeline', html);
-  }).catch(function (error) { update('cell-timeline', '<h4>执行过程</h4><div class="err">' + esc(error.message) + '</div>'); });
-  query('evidence.chain').then(function (data) {
+  }
+  function showEvidence(data, grid) {
     var html = '<h4>证据链 ' + badge(data.status) + '</h4>';
     if (state && state.turn.running) html += '<div class="muted">最近可用的账本</div>';
-    if (data.chain) html += '<div>L0 ' + (data.chain.valid ? '<span class="badge verified">完整</span>' : '<span class="badge contradicted">断裂</span>') + '</div>';
-    if (data.error) html += '<div class="err">' + esc(data.error) + '</div>';
+    if (grid.chain) html += '<div>L0 ' + (grid.chain.valid ? '<span class="badge verified">完整</span>' : '<span class="badge contradicted">断裂</span>') + '</div>';
+    if (data.error || !grid.chain) html += '<div class="muted">' + esc(data.error || '没有可读的账本') + '</div>';
     else {
       html += '<div class="counts">';
-      [['事实', data.facts], ['核验', data.verdicts], ['主张', data.claims]].forEach(function (entry) {
-        html += '<span><b>' + (Array.isArray(entry[1]) ? entry[1].length : '—') + '</b>' + entry[0] + '</span>';
+      [['事实', grid.counts.facts], ['核验', grid.counts.verdicts], ['主张', grid.counts.claims]].forEach(function (entry) {
+        html += '<span><b>' + esc(entry[1]) + '</b>' + entry[0] + '</span>';
       });
-      html += '</div><div class="metrics">交付记录 · ' + (data.delivered ? '有' : '无') + '</div>';
+      html += '</div><div class="metrics">交付记录 · ' + (data.accepted == null ? '未知' : data.accepted ? '有' : '无') + '</div>';
     }
     update('cell-evidence', html);
-  }).catch(function (error) { update('cell-evidence', '<h4>证据链</h4><div class="err">' + esc(error.message) + '</div>'); });
+  }
 }
 
 function loadPanel() {
@@ -819,7 +847,7 @@ function loadOverview(panel) {
     paint(panel, '<h3>本轮交付</h3><div class="muted">执行中，等待本轮结果</div>');
     return;
   }
-  Promise.all([query('dashboard.snapshot'), query('workspace.status')]).then(function (both) {
+  Promise.all([query('dashboard.snapshot'), query('workspace.status', { git_only: true })]).then(function (both) {
     if (generation !== overviewGeneration) return;
     var snap = both[0], ws = both[1];
     if (snap.error && !snap.cwd) return fail(panel, snap.error);
@@ -860,7 +888,11 @@ function loadOverview(panel) {
     }));
     html += '</details>';
     if (!(snap.turn && snap.turn.running) && snap.debt && snap.debt.length) {
-      html += '<h4>待人工核对 · ' + snap.debt.length + '</h4>';
+      var total = debtTotal(snap);
+      html += '<h4>待人工核对 · ' + total + '</h4>';
+      if (total > snap.debt.length) {
+        html += '<div class="metrics">仅显示前 ' + snap.debt.length + ' 项，完整清单见证据投影</div>';
+      }
       snap.debt.forEach(function (d) {
         html += '<div class="check"><strong>' + esc(d.reason) + '</strong>';
         if (d.next_action) html += '<div>下一步 · ' + esc(d.next_action) + '</div>';

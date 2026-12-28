@@ -1487,9 +1487,9 @@ class ProtocolHost:
         queries = DashboardQueries(self)
         try:
             if kind == "dashboard.snapshot":
-                payload = queries.snapshot()
+                payload = queries.snapshot(grid=message.get("grid") is True)
             elif kind == "workspace.status":
-                payload = queries.workspace()
+                payload = queries.workspace(git_only=message.get("git_only") is True)
             elif kind == "diff.get":
                 payload = queries.diff()
             elif kind == "ledger.events":

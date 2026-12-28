@@ -192,6 +192,14 @@ test('query frames are forwarded, and only the known kinds', async () => {
     const unknown = await fetch(`${running.base}/api/query?t=${running.token}&kind=shell.exec`);
     assert.equal(unknown.status, 400);
     assert.ok(controller.calls.includes('query:diff.get'));
+    const original = controller.query.bind(controller);
+    controller.query = async () => { throw new Error('internal-test-detail'); };
+    const url = `${running.base}/api/query?t=${running.token}&kind=dashboard.snapshot`;
+    const failed = await fetch(url);
+    assert.equal(failed.status, 500);
+    assert.doesNotMatch(await failed.text(), /internal-test-detail/);
+    controller.query = original;
+    assert.equal((await fetch(url)).status, 200);
     assert.ok(QUERY_KINDS.has('dashboard.snapshot'));
   });
 });
