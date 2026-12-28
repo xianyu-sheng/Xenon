@@ -67,3 +67,22 @@ def test_same_final_file_does_not_identify_task_history():
         Path(__file__).resolve().parents[1] / "docs/evidence/xenonbench/history.json"
     )
     assert report == json.loads(frozen.read_text(encoding="utf-8"))
+
+
+def test_checkpoint_replay_cannot_distinguish_missed_edit_from_no_edit():
+    from evals.xenonbench_sampling import run_sampling
+
+    report = run_sampling()
+    assert report["mismatches"] == []
+    never, missed, sampled = report["cases"]
+    assert never["fixture_hits"] == []
+    assert missed["fixture_hits"] == sampled["fixture_hits"] == [2]
+    assert never["replay"] == missed["replay"]
+    assert missed["replay"]["ever_present"] is None
+    assert sampled["replay"]["ever_present"] is True
+    assert sampled["replay"]["changes"] == ["add", "delete"]
+    assert all(case["replay"]["present_now"] is False for case in report["cases"])
+    frozen = (
+        Path(__file__).resolve().parents[1] / "docs/evidence/xenonbench/sampling.json"
+    )
+    assert report == json.loads(frozen.read_text(encoding="utf-8"))
