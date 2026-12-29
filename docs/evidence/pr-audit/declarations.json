@@ -1,0 +1,70 @@
+[
+  {
+    "pr": 548,
+    "base": "9b9c351d6e1798ad7190d482622e34bda39cd5e9",
+    "head": "1e234b8f2d28b59eb8ef03809e7e14783ab2fd41",
+    "merge_base": "9b9c351d6e1798ad7190d482622e34bda39cd5e9",
+    "declared": [
+      ".github/workflows/ci.yml",
+      "CONTRIBUTING.md",
+      "pyproject.toml"
+    ]
+  },
+  {
+    "pr": 563,
+    "base": "e93d97df6fec139babfe352a08694dcadc57f880",
+    "head": "1ff8b24442d04916a79f1c8c2741e15bfc7e89ee",
+    "merge_base": "e93d97df6fec139babfe352a08694dcadc57f880",
+    "declared": [
+      "docs/DEVELOPMENT.md",
+      "tests/ledger/test_case_history.py",
+      "xenon/catalog/gateway.py",
+      "xenon/kernel/contracts.py",
+      "xenon/ledger/case_history.py",
+      "xenon/ledger/events.py",
+      "xenon/main.py",
+      "xenon/nodes/tool_families/_pytest_cases.py",
+      "xenon/nodes/tool_families/test_tools.py"
+    ]
+  },
+  {
+    "pr": 564,
+    "base": "a316e0642547ab86eaa1d9e923b7e09aa57c426d",
+    "head": "396bbf15d98f2bed96ba89f44161009cc6131f0a",
+    "merge_base": "a316e0642547ab86eaa1d9e923b7e09aa57c426d",
+    "declared": [
+      "docs/DEVELOPMENT.md",
+      "tests/ledger/test_regression.py",
+      "xenon/ledger/events.py",
+      "xenon/ledger/store.py",
+      "xenon/regression.py"
+    ],
+    "edited_at": "2026-12-27T04:12:33Z",
+    "previous_declared": [
+      "docs/DEVELOPMENT.md",
+      "tests/ledger/test_regression.py",
+      "xenon/ledger/events.py",
+      "xenon/regression.py"
+    ],
+    "previous_edited_at": "2026-12-26T09:18:18Z"
+  },
+  {
+    "pr": 569,
+    "base": "65f2a1ba99ef6c69dab86fa9528f1912e420d257",
+    "head": "38672e1f618d41c6750a37b97f10231c0647d0d5",
+    "merge_base": "65f2a1ba99ef6c69dab86fa9528f1912e420d257",
+    "declared": [
+      "docs/evidence/regression-replay/README.md",
+      "docs/evidence/regression-replay/run.py"
+    ]
+  },
+  {
+    "pr": 570,
+    "base": "1618bc000688f96a37fb7c97f9e16470b5c3541a",
+    "head": "e14f336e20dd83cff789acbc0a8fb517989a92a7",
+    "merge_base": "a8edb533f506de8e122c5bf6cddbe1139f99e1cd",
+    "declared": [
+      "tests/kernel/test_plan_runtime.py"
+    ]
+  }
+]

@@ -71,9 +71,9 @@ def compare(root, sample):
     return {"head": head, "paths_agree": results}
 
 
-if __name__ == "__main__":
+def replay(filename, compare_case):
     here = Path(__file__).resolve().parent
-    samples = json.loads((here / "results.json").read_text(encoding="utf-8"))
+    samples = json.loads((here / filename).read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -91,4 +91,8 @@ if __name__ == "__main__":
             cwd=repo,
             check=True,
         )
-        print(json.dumps([compare(repo, row) for row in samples], indent=2))
+        return [compare_case(repo, row) for row in samples]
+
+
+if __name__ == "__main__":
+    print(json.dumps(replay("results.json", compare), indent=2))
