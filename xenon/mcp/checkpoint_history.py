@@ -40,9 +40,9 @@ def transaction(
         if not start:
             result = ledger.verify()
             events = ledger.read()
-            if not result.valid or not events:
+            if not result.valid or not events or result.anchor_seq != len(events):
                 raise ValueError(
-                    f"invalid checkpoint ledger: {result.reason or 'empty'}"
+                    f"invalid checkpoint ledger: {result.reason or 'missing or stale anchor'}"
                 )
             if (
                 events[0].payload.get("workspace_id") != workspace_id(root)
@@ -53,7 +53,14 @@ def transaction(
                 )
             ):
                 raise ValueError("checkpoint workspace or session mismatch")
+        before = ledger.watermark()
         yield ledger
+        # The general ledger accepts a missing anchor. Durable checkpoints
+        # must confirm it before acknowledging a newly recorded observation.
+        if ledger.watermark() != before:
+            report = ledger.verify()
+            if not report.valid or report.anchor_seq != ledger.watermark():
+                raise ValueError("invalid checkpoint ledger: cannot confirm new anchor")
 
 
 def _identity(op):

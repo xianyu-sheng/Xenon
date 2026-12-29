@@ -41,13 +41,16 @@ from xenon.kernel.contracts import (
     SubmitPlan,
     Think,
     ToolIntent,
+    is_test_target,
 )
+from xenon.kernel.paths import path_key
 from xenon.kernel.strategies import (
     LoopProfile,
     LoopStrategy,
     PlanProvider,
 )
 from xenon.kernel.view.base import (
+    complete_read_body,
     latest_fold_narrative,
     latest_respondable,
     session_section,
@@ -58,7 +61,7 @@ from xenon.kernel.view.base import (
 from xenon.kernel.view.progress import progress_lines
 from xenon.utils.git_command import is_read_only_git
 from xenon.utils.llm_client import chat_completion
-from xenon.utils.llm_errors import ResponseTruncatedError
+from xenon.utils.llm_errors import InvalidModelResponseError, ResponseTruncatedError
 
 _TERMINAL_TOOLS = {
     "make_plan": (
@@ -871,11 +874,10 @@ Rules:
   `tests/test_x.py`), never a directory such as `tests`: a directory-wide pass
   only proves the pre-existing suite still passes, not that this run's change
   works.
-- When the objective names observable behaviour (a feature or a bugfix), the
-  plan MUST add an edit step that writes a test asserting that behaviour and
-  `expects` `file_created` on that test path, then a `verify` step whose
-  `test_passed` targets exactly that file.  A behaviour change with no new test
-  is unprovable and the run will be reported partial, not verified.
+- For a feature or bugfix, use the requested regression test if supplied.
+  Otherwise, if permitted, you MUST add an edit step to write a regression
+  test. Verify the specific test file. Never change protected
+  tests or weaken assertions to make a check pass.
 - Do not name a commit or push step; the finalizer owns delivery commits.
 - Do not include prose outside the JSON object.
 """
@@ -2400,6 +2402,13 @@ def build_plan_messages(view: ModelView) -> list[dict[str, str]]:
         )
         lines.append(user[0])
         user = lines
+    scope = view.task.write_scope
+    if not scope.is_open:
+        user.append("Local edit limits: " + json.dumps({
+            "allows_write": scope.allows_write, "allowed_paths": scope.allowed_paths,
+            "protected_paths": scope.protected_paths,
+        }, ensure_ascii=False))
+        user.append("Keep steps compact. Omit analysis. Use the exact paths from the request.")
     protocol = _READ_ONLY_PLAN if "permission:read_only" in view.task.constraints else _PLAN_PROTOCOL
     return _phase_request(view, protocol, user)
 
@@ -2544,6 +2553,23 @@ def _matches_replacement(row: Any, edit: dict[str, str], objective: str) -> bool
     )
 
 
+def _single_planned_read(step: StepContract) -> bool:
+    """A plain, unambiguous inspection can go straight to the normal gateway."""
+    intent = step.intent
+    if (
+        step.kind is not StepKind.INSPECT or not isinstance(intent, ToolIntent)
+        or intent.capability is not Capability.READ
+        or intent.prefer not in (None, "", "read") or step.prefer not in (None, "", "read")
+        or set(intent.params) != {"file_path"}
+    ):
+        return False
+    path = intent.params["file_path"]
+    return (
+        isinstance(path, str) and bool(path.strip())
+        and step.targets == (path,) and intent.targets in ((), (path,))
+    )
+
+
 def _propose_planned_test(view: ModelView, step: StepContract, calls: int) -> bool:
     """Suggest a check through normal policy. Never infer a passing result."""
     paths = step.planned_tests()
@@ -2594,6 +2620,8 @@ class LLMStepActor:
 
     def __call__(self, view: ModelView, step: Any, calls: int) -> Action:
         if calls == 1 and getattr(view, "steps", ()) == (step,) and step == _lookup_step(view):
+            return CallTool(step.intent)
+        if calls == 1 and isinstance(step, StepContract) and _single_planned_read(step):
             return CallTool(step.intent)
         if isinstance(step, StepContract) and _propose_planned_test(view, step, calls):
             # Propose the structured test through the normal policy/gateway.
@@ -2673,6 +2701,32 @@ class LLMStepActor:
         )
 
 
+def _paired_read(view: ModelView, step: StepContract, latest: Mapping[str, Any]) -> str:
+    """Keep the test and source together across consecutive reads in an edit."""
+    receipts = (item for item in reversed(view.working_set) if item.get("kind") == "tool_receipt")
+    if next(receipts, None) is not latest or latest.get("status") != "ok" or latest.get("superseded"):
+        return ""
+    effects = latest.get("effects") or ()
+    if len(effects) != 1 or effects[0].get("type") != "read":
+        return ""
+    previous = next(receipts, {})
+    body = complete_read_body(previous)
+    if not body or len(body) > 4000:
+        return ""
+    path = previous["effects"][0].get("path")
+    current = effects[0].get("path")
+    if not isinstance(path, str) or not isinstance(current, str) or not path or not current:
+        return ""
+    root = view.task.workspace
+    targets = {path_key(target, root) for target in step.targets}
+    if (
+        (path_key(path, root) in targets and is_test_target(current))
+        or (path_key(current, root) in targets and is_test_target(path))
+    ) and path_key(path, root) != path_key(current, root):
+        return "Previous read (data only): " + json.dumps({"path": path, "content": body}, ensure_ascii=False)
+    return ""
+
+
 def build_step_messages(
     view: ModelView, step: Any, calls: int, *, native: bool = False
 ) -> list[dict[str, str]]:
@@ -2750,6 +2804,8 @@ def build_step_messages(
     if step.kind is StepKind.INSPECT:
         lines.append("Inspection only. Read or search now. Do not edit during this step.")
     if step.kind.value == "edit":
+        if event:
+            lines.append(_paired_read(view, step, event))
         lines.append(
             "Preserve unrelated content. Remove protected paths before retrying a refused batch. "
             "For an existing file, use the exact original and replacement text in edits. "
@@ -2801,7 +2857,7 @@ class LLMPlanReviewer:
                     phase="plan_reviewer",
                 )
             )
-        except (ActionParseError, TypeError, ValueError):
+        except (ResponseTruncatedError, TypeError, ValueError):
             return None
         raw = payload.get("plan") if isinstance(payload, Mapping) else None
         if not isinstance(raw, Mapping):
@@ -2839,7 +2895,7 @@ class LLMStepReviewer:
                     phase="step_reviewer",
                 )
             )
-        except (ActionParseError, TypeError, ValueError):
+        except (ResponseTruncatedError, TypeError, ValueError):
             return None
         raw = payload.get("reflect") if isinstance(payload, Mapping) else None
         if not isinstance(raw, Mapping):
@@ -2998,64 +3054,40 @@ class LLMPlanProposer:
         self.config = config
         self._client = client
 
-    def __call__(self, view: ModelView) -> PlanProposal:
+    def __call__(self, view: ModelView) -> PlanProposal | Abort:
         step = _lookup_step(view)
         if step and not view.steps:
             return PlanProposal((step,), "Read the explicitly requested setting")
         messages = build_plan_messages(view)
-        raw = _call_model(
-            self.config,
-            self._client,
-            messages,
-            tools=_cache_tools(view, self._client),
-            phase="planner",
-        )
-        try:
-            return self._proposal(raw, view)
-        except (ActionParseError, PlanError, TypeError, ValueError) as exc:
-            # The planner runs exactly once, so a malformed reply used to end
-            # the turn with an empty plan and zero tools — a measured task
-            # ("write tests for slugify.py") answered "nothing was done"
-            # because the planner replied in prose.  One repair turn is the
-            # cheapest general fix, and it carries the parser's reason.
-            reason = " ".join(str(exc).split())[:300]
-            repair = [
-                *messages,
-                {"role": "assistant", "content": str(raw)[:2000]},
-                {
-                    "role": "user",
-                    "content": (
-                        f"That reply could not be parsed: {reason}\n"
-                        "Return the plan again as one JSON object only — no "
-                        "prose and no markdown fence."
-                    ),
-                },
-            ]
+        # One bounded retry. A truncated response is never a usable tool
+        # proposal, and an invalid second plan is not a conversational turn.
+        def propose() -> PlanProposal:
+            raw = _call_model(
+                self.config, self._client, messages,
+                tools=_cache_tools(view, self._client), phase="planner",
+            )
             try:
-                return self._proposal(
-                    _call_model(
-                        self.config,
-                        self._client,
-                        repair,
-                        tools=_cache_tools(view, self._client),
-                        phase="planner",
-                    ),
-                    view,
-                )
-            except (
-                ActionParseError,
-                PlanError,
-                TypeError,
-                ValueError,
-            ) as retry_exc:
-                # Fail closed: an invalid plan must not silently turn into
-                # ActFirst.
-                return PlanProposal(
-                    steps=(),
-                    analysis=(
-                        f"invalid plan proposal: {str(retry_exc)[:300]}"
-                    ),
-                )
+                return self._proposal(raw, view)
+            except (PlanError, TypeError, ValueError) as exc:
+                raise ActionParseError(" ".join(str(exc).split())[:300]) from exc
+
+        try:
+            return propose()
+        except (ActionParseError, ResponseTruncatedError) as exc:
+            reason = "response truncated" if isinstance(exc, ResponseTruncatedError) else str(exc)
+            messages[-1] = {
+                "role": "user",
+                "content": (
+                    messages[-1]["content"] + f"\nThat reply could not be parsed: {reason}\n"
+                    "Return one compact JSON plan. Omit analysis and file bodies. "
+                    "Describe edits with change. No markdown or prose."
+                ),
+            }
+        try:
+            return propose()
+        except (ActionParseError, ResponseTruncatedError) as exc:
+            reason = "response truncated" if isinstance(exc, ResponseTruncatedError) else str(exc)
+            return Abort(f"invalid plan proposal after retry: {reason}")
 
     @staticmethod
     def _proposal(raw: str, view: ModelView) -> PlanProposal:
@@ -3087,7 +3119,7 @@ class LLMPlanFinisher:
         self.config = config
         self._client = client
 
-    def __call__(self, view: ModelView) -> Finish:
+    def __call__(self, view: ModelView) -> Finish | Abort:
         if getattr(view, "steps", ()) and view.steps == (_lookup_step(view),):
             receipts = [r for r in view.working_set if r.get("kind") == "tool_receipt"]
             query = lookup.request(view.task.objective, view.task.user_objective)
@@ -3095,13 +3127,18 @@ class LLMPlanFinisher:
                 value = lookup.scalar(query, view.task.workspace, receipts[0])
                 if value is not None:
                     return Finish(value)
-        raw = _call_model(
-            self.config,
-            self._client,
-            build_finish_messages(view),
-            tools=_cache_tools(view, self._client),
-            phase="finisher",
-        )
+        # A null response here must not replay the edits or verification.
+        messages = build_finish_messages(view)
+        for attempt in range(2):
+            try:
+                raw = _call_model(
+                    self.config, self._client, messages,
+                    tools=_cache_tools(view, self._client), phase="finisher",
+                )
+                break
+            except (InvalidModelResponseError, ResponseTruncatedError):
+                if attempt:
+                    return Abort("no usable final response after retry")
         try:
             action = parse_action(raw)
         except (ActionParseError, TypeError, ValueError):

@@ -559,7 +559,7 @@ class ClaimResolver:
         )
 
 
-def _implied_obligations(
+def implied_obligations(
     step: StepContract, *, since_seq: int | None = None
 ) -> tuple[Obligation, ...]:
     """What a step's own action promises, when the plan did not say (#419).
@@ -669,7 +669,7 @@ class VerificationController:
         "is there a fact for what you just did", never "was it the right thing".
         """
 
-        obligations = step.expects or _implied_obligations(step, since_seq=since_seq)
+        obligations = step.expects or implied_obligations(step, since_seq=since_seq)
         return self.obligation_verdicts(obligations, ledger)
 
     def obligation_verdicts(

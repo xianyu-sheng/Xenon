@@ -30,7 +30,7 @@ from xenon.utils.prompt_compiler import (
 
 logger = logging.getLogger(__name__)
 
-from xenon.utils.llm_errors import ResponseTruncatedError  # noqa: F401,E402
+from xenon.utils.llm_errors import InvalidModelResponseError, ResponseTruncatedError  # noqa: E402
 from xenon.utils.llm_transport import (  # noqa: F401,E402
     _CLIENT_LOCK,
     _CLIENT_POOL,
@@ -1082,9 +1082,12 @@ def _call_openai_compat_with_tools(
     client = _get_pooled_client(endpoint, timeout)
     resp = client.post(url, json=payload, headers=headers, timeout=timeout)
     resp.raise_for_status()
-    data = resp.json()
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise InvalidModelResponseError("expected JSON from the model provider") from exc
     if not data or not isinstance(data, dict):
-        raise RuntimeError(f"空响应或非 JSON: {resp.text[:200]}")
+        raise InvalidModelResponseError("missing model response object")
     # §8.8.1：提取并累加真实 usage（含缓存命中数据）
     _acc_usage(endpoint.provider, data, f"{endpoint.provider}/{endpoint.model_name}")
     choice = data.get("choices", [{}])[0]

@@ -106,6 +106,11 @@ def run_eval_task(
         gateway_context=gateway_context,
         tool_runtime=tool_runtime,
     )
+    return summarize_run(run)
+
+
+def summarize_run(run: HarnessRun) -> KernelRunResult:
+    """Read the same outcome and usage for worktree and delivery evaluations."""
     return KernelRunResult(
         answer=run.result.answer,
         evidence_status=run.result.evidence_status.value,
@@ -147,4 +152,5 @@ __all__ = [
     "EVAL_PROFILES",
     "KernelRunResult",
     "run_eval_task",
+    "summarize_run",
 ]

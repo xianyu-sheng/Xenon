@@ -143,6 +143,41 @@ def test_a_neighbouring_path_is_not_a_verb() -> None:
     ]
 
 
+def test_pytest_incident_is_not_a_request_to_edit_the_example_files():
+    files = ["tests/kernel/test_controller.py", "tests/kernel/test_workspace_probe.py",
+             "tests/test_durable_checkpoints.py"]
+    for history in ("CI 报警：pytest a.py b.py 失败后只重跑 a.py 成功。",
+                    "CI: pytest a.py b.py failed yesterday. "):
+        task = history + "请修改 runner.py。运行 python -m pytest " + " ".join(files) + " -q"
+        assert [(o.kind, o.target) for o in derive_obligations(task)] == [
+            (PropositionKind.FILE_CHANGED, "runner.py"),
+            *((PropositionKind.TEST_PASSED, f) for f in files),
+        ]
+    assert not derive_obligations("不要运行 pytest " + " ".join(files))
+    assert derive_obligations("修改 b.py 让 b.py 通过测试")[0].target == "b.py"
+
+
+def test_requested_pytest_paths_do_not_collapse_to_a_generic_pass():
+    for task in ("运行 pytest a.py b.py", "运行 pytest a.py b.py，不要改测试。",
+                 "run python -m pytest -q a.py b.py.",
+                 "pytest a.py b.py", "请重跑 pytest a.py b.py 失败的用例"):
+        assert [(o.kind, o.target) for o in derive_obligations(task)] == [
+            (PropositionKind.TEST_PASSED, "a.py"),
+            (PropositionKind.TEST_PASSED, "b.py"),
+        ]
+    task = "pytest tests/test_a.py tests/test_b.py 失败，修复代码直到测试通过。"
+    assert [(o.kind, o.target) for o in derive_obligations(task)] == [
+        (PropositionKind.TEST_PASSED, "tests/test_a.py"),
+        (PropositionKind.TEST_PASSED, "tests/test_b.py"),
+    ]
+    task = "运行 pytest a.py b.py，通过后修改 src.py"
+    assert [(o.kind, o.target) for o in derive_obligations(task)] == [
+        (PropositionKind.TEST_PASSED, "a.py"),
+        (PropositionKind.TEST_PASSED, "b.py"),
+        (PropositionKind.FILE_CHANGED, "src.py"),
+    ]
+
+
 def test_a_source_file_told_to_pass_is_the_file_to_change() -> None:
     """"让 calc.py 通过测试" asks to change calc.py; no receipt names it.
 

@@ -9,6 +9,7 @@ git commands; the runtime receives a ``Finalizer`` protocol implementation.
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -383,6 +384,17 @@ class GitFinalizer:
 
     @staticmethod
     def _message(objective: str, task_id: str) -> str:
+        # Take only a single literal subject. Git receives one argv item,
+        # never the command text or any surrounding shell syntax.
+        subjects = re.findall(
+            r"""(?:^|&&|[;；。\n])[ \t]*(?:然后[ \t]*)?git[ \t]+commit[ \t]+-m[ \t]+"""
+            r"""(?:'([^'\r\n\x00]+)'|"([^"\r\n\x00]+)")(?=[ \t]*(?:$|&&|[;；，。!\n]))""",
+            objective,
+        )
+        if len(subjects) == 1:
+            literal = (subjects[0][0] or subjects[0][1]).strip()
+            if literal:
+                return literal
         subject = " ".join(objective.split())[:72] or "complete task"
         return f"xenon: {subject}"
 

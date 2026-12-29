@@ -168,7 +168,19 @@ _MUTATION_VERBS = (
 )
 _NO_TEST_WRITE = re.compile(
     _NEG_WORDS + r"(?:再)?(?:修改|改动|改|动|碰|删掉|删除|重写|覆盖)\s*"
-    r"(?:单元)?测试(?:文件|用例|代码)?(?=$|[\s，。；、！？,;.!?]|但|并|然后)"
+    r"(?:单元)?测试(?:文件|用例|代码)?(?=$|[\s，。；、！？,;.!?]|但|并|然后|来绕过)"
+)
+# A standalone remote constraint has no local file target. Keep the negated
+# verb in _NO_WRITE so it cannot contribute a positive creation signal.
+_NO_PULL_REQUEST = re.compile(
+    r"(?:请你?|帮我|然后|再)?[ \t]*" + _NEG_WORDS
+    + r"(?:再)?(?:创建|新建)[ \t]*(?:PR|pull[ \t]+request)", re.IGNORECASE
+)
+# Descriptions of a faulty rule are nouns. Match only the diagnostic
+# construction, never "禁止写入的作用域是..." or a separate restriction.
+_WRITE_SCOPE_DIAGNOSIS = re.compile(
+    r"(?:禁止写入|“禁止写入”|「禁止写入」)的(?:作用域|适用范围)"
+    r"(?:判断错误|有误|错误|跨过|越过|不正确|过大|过宽)"
 )
 _NO_WRITE = re.compile(
     "|".join(
@@ -481,7 +493,10 @@ _ADVISORY = re.compile(
 def _split_request_clause(source: str) -> str:
     """Authorize side effects from the final explicit request clause."""
 
+    # A final "请勿创建 PR" constrains the request preceding it.
     cues = list(_REQUEST_CUE.finditer(source))
+    if cues and _NO_PULL_REQUEST.fullmatch(source[cues[-1].start():].rstrip(" \t。.!！")):
+        cues.pop()
     if cues:
         return source[cues[-1].end() :].strip() or source
     return source
@@ -631,6 +646,9 @@ _NO_WRITE_RELATIVE = re.compile(
 )
 # A sentence-ending period separates instructions. Dots inside paths do not.
 _CLAUSE_BREAK = re.compile(r"[、。；，！？\n,;!?]|\.(?=\s|$)")
+# Retain arbitrary directory components on protected files, without
+# broadening the set of paths that can grant write permission.
+_PROTECTED_PARENT = re.compile(r"(?:^|\s)((?:[\w.-]+[/\\])+)$")
 
 
 def _clause_span(text: str, start: int, end: int) -> tuple[int, int]:
@@ -663,10 +681,19 @@ def _no_write_scope(text: str) -> tuple[tuple[str, ...], bool, bool]:
             continue
         left, right = _clause_span(text, match.start(), match.end())
         clause = text[left:right]
+        if _WRITE_SCOPE_DIAGNOSIS.match(text, match.start()) or (
+            match.start() and _WRITE_SCOPE_DIAGNOSIS.match(text, match.start() - 1)
+        ):
+            continue
+        if _NO_PULL_REQUEST.fullmatch(clause.strip()):
+            continue
         found: list[str] = []
         for segment in (text[match.end() : right], text[left : match.start()]):
             for path in _PATH_REFERENCE.finditer(segment):
                 value = path.group(0).strip().rstrip("，。；,.!?;")
+                parent = _PROTECTED_PARENT.search(segment[:path.start()])
+                if parent:
+                    value = parent[1] + value
                 if value and value not in found:
                     found.append(value)
             if found:

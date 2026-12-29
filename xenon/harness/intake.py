@@ -62,6 +62,36 @@ _FILE = re.compile(
 
 #: Test entry points.  A concrete file wins; otherwise the runner alone.
 _TEST_RUNNER = re.compile(r"\b(pytest|npm\s+test|yarn\s+test|go\s+test|ctest|tox)\b")
+_PYTEST_FILE = re.compile(
+    r"[ \t]+([A-Za-z0-9_./\\-]+\.py)(?!\w|\.\w)(?:::[\w-]+)*(?:\[[^\]\n]+\])?"
+)
+_PYTEST_FLAGS = re.compile(r"(?:[ \t]+(?:-[qvsx]+|--quiet|--verbose)(?=[ \t]))*")
+_RUN_COMMAND = re.compile(
+    r"(?:运行|执行|跑|复现|\b(?:run|rerun|execute))\s*(?:python3?\s+-m\s+)?$", re.I
+)
+
+
+def _pytest_arguments(text: str) -> dict[int, bool]:
+    """Carry the runner's request context across a contiguous list of paths."""
+    arguments = {}
+    for runner in re.finditer(r"\bpytest\b", text):
+        requested = _request_context(text, runner.start())
+        position = _PYTEST_FLAGS.match(text, runner.end()).end()
+        paths = []
+        while match := _PYTEST_FILE.match(text, position):
+            paths.append(match)
+            position = match.end()
+        # In "pytest a.py b.py failed yesterday", a.py and b.py may
+        # illustrate an incident. An explicit rerun still binds both files.
+        historical = re.match(r"[ \t]+(?:失败|failed\b)", text[position:], re.I)
+        explicit = _RUN_COMMAND.search(text[:runner.start()])
+        for path in paths:
+            concrete = _looks_like_test(_normalise(path.group(1)))
+            arguments[path.start(1)] = requested and (
+                not historical or bool(explicit) or concrete
+            )
+    return arguments
+
 
 # Only explicit requests for the entire suite, without a trailing scope.
 _WHOLE_SUITE = re.compile(
@@ -370,17 +400,24 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
     #: Files the text says must "pass" / "通过" — the file itself is the thing
     #: that has to change, even when it is not a test.
     outcome_verified: set[str] = set()
+    pytest_args = _pytest_arguments(objective)
     for match in _FILE.finditer(objective):
         path = _normalise(match.group(1))
         if not path or _NON_SOURCE.match(path):
             continue
         raw_files.append(path)
-        role = _classify(objective, match.start(1), match.end(1))
+        argument = pytest_args.get(match.start(1))
+        if argument is None:
+            role = _classify(objective, match.start(1), match.end(1))
+        else:
+            # A following write verb governs the next clause, never the
+            # last positional selector. A separate edit mention still wins.
+            role = "verify" if argument else "read"
         roles.setdefault(path, set()).add(role)
-        if role == "verify" and _looks_like_test(path):
+        if role == "verify" and (argument or _looks_like_test(path)):
             node = re.match(r"(?:::[\w-]+)+(?:\[[^\]\n]+\])?", objective[match.end(1):])
             test_targets.setdefault(path, []).append(path + (node.group() if node else ""))
-        if role == "verify" and _VERIFY_OUTCOME_RE.match(
+        if role == "verify" and argument is None and _VERIFY_OUTCOME_RE.match(
             _clause_after(objective, match.end(1)).lstrip()
         ):
             outcome_verified.add(path)

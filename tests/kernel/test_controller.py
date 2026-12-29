@@ -606,7 +606,7 @@ def test_v1_is_derived_from_the_step_action_when_the_plan_says_nothing() -> None
         StepKind,
         ToolIntent,
     )
-    from xenon.kernel.controller import _implied_obligations
+    from xenon.kernel.controller import implied_obligations
 
     step = StepContract(
         id=4,
@@ -617,7 +617,7 @@ def test_v1_is_derived_from_the_step_action_when_the_plan_says_nothing() -> None
         ),
     )
 
-    obligations = _implied_obligations(step, since_seq=7)
+    obligations = implied_obligations(step, since_seq=7)
 
     assert len(obligations) == 1
     assert obligations[0].kind is PropositionKind.FILE_CHANGED
@@ -632,7 +632,7 @@ def test_v1_derives_nothing_for_read_or_unbound_steps() -> None:
         StepKind,
         ToolIntent,
     )
-    from xenon.kernel.controller import _implied_obligations
+    from xenon.kernel.controller import implied_obligations
 
     read_step = StepContract(
         id=2,
@@ -642,8 +642,8 @@ def test_v1_derives_nothing_for_read_or_unbound_steps() -> None:
     )
     think_step = StepContract(id=3, kind=StepKind.THINK, targets=(), intent=None)
 
-    assert _implied_obligations(read_step) == ()
-    assert _implied_obligations(think_step) == ()
+    assert implied_obligations(read_step) == ()
+    assert implied_obligations(think_step) == ()
 
 
 def test_an_edit_step_with_no_change_fact_is_violated(monkeypatch) -> None:

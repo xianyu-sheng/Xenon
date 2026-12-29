@@ -997,7 +997,7 @@ def test_resumed_plan_materializes_an_unbound_write(
     assert "Working on step" in first_user
 
 
-def test_llm_plan_invalid_json_fails_closed(tmp_path: Path) -> None:
+def test_explicit_empty_plan_can_answer_without_tools(tmp_path: Path) -> None:
     """An empty plan is recorded, never executed.
 
     The planner's answer is submitted to the ledger (so the run can explain
@@ -1629,6 +1629,33 @@ def _finisher_view() -> types.SimpleNamespace:
     )
 
 
+@pytest.mark.parametrize("recovers", [True, False])
+def test_finisher_retries_a_null_provider_reply_without_rerunning_tools(monkeypatch, recovers):
+    from unittest.mock import Mock
+
+    from xenon.utils import llm_client
+
+    http = Mock()
+    http.post.return_value.json.return_value = None
+    http.post.return_value.text = "null"
+    monkeypatch.setattr(llm_client, "_get_pooled_client", lambda *args: http)
+    endpoint = llm_client.ModelEndpoint(provider="openai", model_name="m", base_url="http://x", api_key="k")
+    calls = []
+
+    def client(*args, **kwargs):
+        calls.append(kwargs["cache_context"]["phase"])
+        if recovers and len(calls) == 2:
+            return '{"action":"finish","answer":"ok","claims":[]}'
+        return llm_client._call_openai_compat_with_tools(endpoint, [], None, None, None, 64, 0, 1)
+
+    result = LLMPlanFinisher(ModelConfig("test/fake"), client=client)(_finisher_view())
+    assert calls == ["finisher", "finisher"]
+    if recovers:
+        assert isinstance(result, Finish) and result.answer == "ok"
+    else:
+        assert isinstance(result, Abort)
+
+
 def test_the_finisher_keeps_a_prose_reply_as_the_answer() -> None:
     """A prose summary is the human-readable answer, not a parse failure.
 
@@ -2158,16 +2185,81 @@ def test_a_prose_plan_reply_gets_one_repair_turn() -> None:
     assert "not JSON" in repair[-1]["content"]
 
 
-def test_a_second_bad_plan_reply_still_fails_closed() -> None:
-    from xenon.harness.llm import LLMPlanProposer
+@pytest.mark.parametrize("truncated", [True, False])
+def test_a_second_bad_plan_reply_stops_before_the_finisher(tmp_path: Path, truncated) -> None:
+    from xenon.utils.llm_errors import ResponseTruncatedError
 
-    client = FakeClient(["nope", "still nope"])
-    proposer = LLMPlanProposer(ModelConfig(model_id="m/test"), client=client)
+    phases = []
 
-    proposal = proposer(_reflect_view())
+    def client(*args, **kwargs):
+        phases.append(kwargs["cache_context"]["phase"])
+        if truncated:
+            raise ResponseTruncatedError("cut off")
+        return "nope" if len(phases) <= 2 else '{"action":"finish","answer":"Fixed","claims":[]}'
 
-    assert proposal.steps == ()
-    assert "invalid plan proposal" in proposal.analysis
+    run = run_task(
+        "fix a.py", workspace=tmp_path, ledger_dir=tmp_path / "logs", finalize=False,
+        strategy=build_llm_loop_strategy(ModelConfig("test/fake"), LoopProfile(plan=True), client=client),
+    )
+    assert phases == ["planner", "planner"]
+    assert not run.result.accepted and not run.result.answer
+    assert not Ledger.open(run.ledger_path).read(EventKind.TOOL_RECEIPT)
+
+
+def test_truncated_optional_reviews_propose_no_actions():
+    from xenon.utils.llm_errors import ResponseTruncatedError
+
+    def truncated(*args, **kwargs):
+        raise ResponseTruncatedError("cut off")
+
+    config = ModelConfig("test/fake")
+    step = StepContract(1, StepKind.INSPECT)
+    view = _reflect_view()
+    reviewer = LLMStepReviewer(config, client=truncated)
+    assert reviewer(view, step, Finish("step closed")) is None
+    plan_review = llm.LLMPlanReviewer(config, client=truncated)
+    assert plan_review(view, llm.PlanProposal((step,))) is None
+
+
+def test_truncated_plan_retries_with_the_write_scope():
+    from dataclasses import replace
+
+    from xenon.kernel.contracts import TEST_SCOPE, WriteScope
+    from xenon.utils.llm_errors import ResponseTruncatedError
+
+    prompts = []
+
+    def client(model, messages, **kwargs):
+        prompts.append(messages[-1]["content"])
+        if len(prompts) == 1:
+            raise ResponseTruncatedError("cut off")
+        return '{"steps":[{"id":1,"kind":"inspect","capability":"read","params":{"file_path":"a.py"}}]}'
+
+    view = _reflect_view()
+    scope = WriteScope(allowed_paths=("a.py",), protected_paths=(TEST_SCOPE,))
+    view = replace(view, task=replace(view.task, write_scope=scope))
+    proposal = llm.LLMPlanProposer(ModelConfig("test/fake"), client=client)(view)
+    assert proposal.steps[0].intent.params == {"file_path": "a.py"}
+    assert len(prompts) == 2
+    assert all("a.py" in prompt and TEST_SCOPE in prompt for prompt in prompts)
+
+
+def test_actor_follows_a_single_bound_read_once_then_can_recover():
+    from dataclasses import replace
+
+    intent = llm.ToolIntent(Capability.READ, {"file_path": "a.py"}, ("a.py",))
+    step = StepContract(1, StepKind.INSPECT, intent, targets=("a.py",))
+    actor = LLMStepActor(ModelConfig("test/fake"), client=lambda *a, **kw:
+        '{"action":"call_tool","capability":"search","params":{"pattern":"fallback"}}')
+    view = _reflect_view()
+    assert actor(view, step, 1) == CallTool(intent)
+    assert actor(view, step, 2).intent.capability is Capability.SEARCH
+    for ambiguous in (
+        replace(step, targets=("b.py",)), replace(step, targets=("a.py", "b.py")),
+        replace(step, intent=replace(intent, prefer="other")),
+        replace(step, intent=replace(intent, params={"file_path":"a.py", "extra": True})),
+    ):
+        assert actor(view, ambiguous, 1).intent.capability is Capability.SEARCH
 
 
 def test_the_step_prompt_carries_the_same_tail_context() -> None:
@@ -2324,6 +2416,30 @@ def test_failed_planned_test_retries_only_after_a_real_repair() -> None:
         assert actor(replace(repaired, working_set=(failed, write, last)), step, 4
                      ).intent.capability is Capability.READ
     assert actor(replace(repaired, debt=()), step, 4).intent.capability is Capability.READ
+
+
+def test_edit_keeps_the_other_side_of_a_source_test_pair_only_while_current():
+    from dataclasses import replace
+
+    def read(path, content):
+        return {"kind": "tool_receipt", "status": "ok",
+                "effects": [{"type": "read", "path": path, "content": content}]}
+
+    def prompt(*events):
+        view = replace(_reflect_view(), working_set=events)
+        step = StepContract(3, StepKind.EDIT, targets=("src/calc.py",))
+        return llm.build_step_messages(view, step, 1, native=True)[-1]["content"]
+
+    src = read("/workspace/src/calc.py", "return a-b")
+    test = read("test_calc.py", "assert add(2,3)==5")
+    for pair in ((src, test), (test, src)):
+        message = prompt(*pair)
+        assert "return a-b" in message and "assert add(2,3)==5" in message
+    for stale in (dict(src, superseded=True), dict(src, status="failed"),
+                  read("other/calc.py", "return a-b")):
+        assert "return a-b" not in prompt(stale, test)
+    write = {"kind": "tool_receipt", "status": "ok", "effects": [{"type": "fs_write"}]}
+    assert "return a-b" not in prompt(src, write, test)
 
 
 def test_the_step_prompt_carries_the_plan_binding() -> None:

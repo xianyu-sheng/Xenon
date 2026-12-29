@@ -504,7 +504,19 @@ class Ledger:
 
     def _anchor_path(self) -> Path:
         assert self.path is not None
-        return self.path.with_name(self.path.name + ANCHOR_SUFFIX)
+        path = self.path.with_name(self.path.name + ANCHOR_SUFFIX)
+        if os.name != "nt":
+            return path
+        # Windows can open the JSONL while the longer .anchor.tmp name
+        # exceeds MAX_PATH. Use the same spelling for reads, stamps and replace.
+        absolute = os.path.abspath(path)
+        if len((absolute + ".tmp").encode("utf-16-le", "surrogatepass")) < 2 * 260:
+            return path
+        if absolute.startswith(("\\\\?\\", "\\\\.\\")):
+            return path
+        if absolute.startswith("\\\\"):
+            return Path("\\\\?\\UNC\\" + absolute[2:])
+        return Path("\\\\?\\" + absolute)
 
     def _read_anchor(self) -> Mapping[str, Any] | None:
         if self.path is None:

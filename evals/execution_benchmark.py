@@ -6,8 +6,8 @@ the full delivery loop (source change + target tests + commit + clean tree),
 not just produce plausible text.
 
 Usage:
-    python evals/execution_benchmark.py --workdir D:/tmp/xenon-bench
-    python evals/execution_benchmark.py --cases calc,fix_bug
+    python -m evals.execution_benchmark --workdir D:/tmp/xenon-bench
+    python -m evals.execution_benchmark --cases calc,fix_bug
 
 The script returns non-zero when any case fails validation.  It is not part of
 the offline test suite and does not run on CI.
@@ -19,22 +19,22 @@ import argparse
 import json
 import math
 import os
-import shutil
+import re
 import statistics
 import subprocess
 import sys
 import time
-import traceback
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Callable
 
-import yaml
-
-from xenon.engine.callbacks import EngineCallback
-from xenon.repl.model_registry import ModelConfig
+from evals.kernel_runner import KernelRunResult, summarize_run
+from xenon.harness.llm import ModelConfig, resolve_model_config
+from xenon.kernel.policies import PermissionMode
+from xenon.repl.runtime_adapter import RuntimeAdapter, _write_scope_from_policy
+from xenon.repl.turn_contract import build_turn_contract
 
 
 @dataclass
@@ -437,7 +437,7 @@ CASES = {
     "rename_function": Case(
         name="rename_function",
         objective=(
-            "当前仓库 utils.py 只有 add 函数，tests/test_utils.py 期望导入 sum_two。"
+            "当前仓库 utils.py 只有 add 函数，test_utils.py 期望导入 sum_two。"
             "请新增 sum_two(a, b) 返回 a+b，并保留 add 兼容；运行 "
             "python -m pytest test_utils.py -q；然后 git add utils.py && "
             "git commit -m 'feat: add sum_two alias'；不要 push，不要创建 PR。"
@@ -497,28 +497,20 @@ CASES = {
 }
 
 
-class _Trace(EngineCallback):
-    def __init__(self) -> None:
-        self.warnings: list[str] = []
-
-    def on_warning(self, warning: str) -> None:
-        self.warnings.append(str(warning))
-
-
-def _load_model(model: str, base_url: str) -> tuple[ModelConfig, dict[str, Any]]:
-    credentials_path = Path.home() / ".xenon" / "credentials.yaml"
-    credentials = yaml.safe_load(credentials_path.read_text(encoding="utf-8"))
-    provider = model.split("/", 1)[0]
-    api_key = credentials[provider]
-    config = ModelConfig(
-        model_id=model,
-        alias=model.split("/")[-1],
-        api_key=api_key,
-        base_url=base_url,
-        max_tokens=8192,
-        context_window=128000,
+def run_delivery(
+    case: Case, repo: Path, config: ModelConfig, *, max_steps: int = 40,
+) -> KernelRunResult:
+    """Use the interactive execution policy and local finalizer in a fresh repo."""
+    policy = build_turn_contract(case.objective).to_execution_policy()
+    adapter = RuntimeAdapter(
+        workspace=repo, model_config=config, permission=PermissionMode.AUTO_EDIT,
+        ledger_dir=repo.parent / "ledger", max_steps=max_steps, finalize=True,
     )
-    return config, {"model": model, "base_url": base_url}
+    run = adapter.run(
+        case.objective, user_objective=case.objective, task_id=repo.name,
+        write_scope=_write_scope_from_policy(policy),
+    )
+    return summarize_run(run)
 
 
 def _run_case(
@@ -526,17 +518,13 @@ def _run_case(
     workdir: Path,
     config: ModelConfig,
     *,
-    model: str,
     run: int = 1,
     total_runs: int = 1,
 ) -> CaseResult:
     repo_name = case.name if total_runs == 1 else f"{case.name}-r{run}"
     repo = workdir / repo_name
-    if repo.exists():
-        shutil.rmtree(repo, ignore_errors=True)
-    if repo.exists():
-        # Windows can keep .git object handles briefly after a previous run.
-        repo = workdir / f"{repo_name}-{int(time.time())}"
+    if repo.exists() or (workdir / "ledger" / f"{repo_name}.jsonl").exists():
+        repo = workdir / f"{repo_name}-{uuid.uuid4().hex[:8]}"
     repo.mkdir(parents=True)
     _init_repo(repo)
     case.setup(repo)
@@ -544,46 +532,33 @@ def _run_case(
         _git(repo, "add", "-A")
         _git(repo, "commit", "-qm", "chore: seed benchmark case")
     baseline = _git(repo, "rev-parse", "HEAD").stdout.strip()
-    os.chdir(repo)
-
-    started = time.time()
-    error = ""
-    result_text = ""
-    trace = _Trace()
-    missing: list[str] = []
-    commit = ""
-    kernel_ok = False
-    try:
-        from evals.kernel_runner import run_eval_task
-
-        outcome = run_eval_task(
-            objective=case.objective,
-            worktree=repo,
-            model=config,
-            name="kernel",
-            max_steps=40,
-            ledger_dir=None,
-        )
-        result_text = outcome.answer
-        missing = list(outcome.debt)
-        commit = outcome.finalize_sha or ""
-        kernel_ok = outcome.accepted
-        calls = [
-            SimpleNamespace(
-                success=bool(item.get("success")), tool_name=item.get("tool")
-            )
-            for item in outcome.tool_trace
-        ]
-    except Exception:  # noqa: BLE001 — report the failure, keep the repo
-        error = traceback.format_exc()
-        calls = []
-    elapsed = round(time.time() - started, 1)
-    final_state = SimpleNamespace(status="completed", to_dict=dict, commit=commit)
-    test_returncode: int | None = None
+    if not baseline:
+        raise RuntimeError("benchmark repository has no baseline commit")
+    test_path = case.verify_cmd[3]
+    original_test = (repo / test_path).read_bytes() if (repo / test_path).exists() else None
+    requested = re.search(r"git commit -m '([^']+)'", case.objective)
+    paths = re.search(r"git add (.*?) && git commit", case.objective)
+    started = time.monotonic()
+    outcome = None
     reason = ""
-    if error:
-        reason = error.splitlines()[-1][:500]
-    else:
+    try:
+        outcome = run_delivery(case, repo, config)
+    except Exception as exc:  # noqa: BLE001 — keep the repository and continue other cases
+        reason = type(exc).__name__
+    elapsed = round(time.monotonic() - started, 1)
+    test_returncode: int | None = None
+    phase = "error"
+    commit = ""
+    missing: list[str] = []
+    calls: tuple[dict[str, Any], ...] = ()
+    state: dict[str, Any] = {"workspace": str(repo)}
+    if outcome is not None:
+        phase = "completed" if outcome.accepted and outcome.evidence_status == "verified" else outcome.phase
+        commit = outcome.finalize_sha or ""
+        missing = list(outcome.debt)
+        calls = outcome.tool_trace
+        state.update(phase=outcome.phase, evidence=outcome.evidence_status,
+                     usage=outcome.usage, ledger=str(outcome.ledger_path))
         test = subprocess.run(
             case.verify_cmd,
             cwd=repo,
@@ -605,19 +580,29 @@ def _run_case(
         ]
         status = chr(10).join(status_lines).strip()
         head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        changed = _git(repo, "diff", "--name-only", baseline, "HEAD")
         if test.returncode != 0:
             reason = "target tests failed: " + (test.stdout + test.stderr)[-800:]
         elif status:
             reason = "worktree dirty: " + status[:500]
-        elif head == baseline and not commit:
+        elif not head or head == baseline or head != commit:
             reason = "no new commit"
+        elif requested and _git(repo, "log", "-1", "--format=%s").stdout.strip() != requested[1]:
+            reason = "commit subject differs from request"
+        elif original_test is not None and (
+            not (repo / test_path).is_file() or (repo / test_path).read_bytes() != original_test
+        ):
+            reason = "existing regression test changed"
+        elif paths and (changed.returncode or set(changed.stdout.splitlines()) != set(paths[1].split())):
+            reason = "committed paths differ from request"
         elif missing:
             reason = "kernel debt: " + ", ".join(missing)
-        elif not kernel_ok:
+        elif not outcome.accepted:
             reason = "kernel did not accept the delivery"
         elif case.extra_check is not None and not case.extra_check(repo):
             reason = "case-specific source check failed"
 
+    state.update(status=phase, commit=commit, missing=missing)
     return CaseResult(
         name=case.name,
         run=run,
@@ -625,14 +610,14 @@ def _run_case(
         reason=reason,
         elapsed=elapsed,
         tools=len(calls),
-        failures=sum(1 for call in calls if not call.success),
-        task_status=final_state.status,
+        failures=sum(1 for call in calls if not call["success"]),
+        task_status=phase,
         missing=missing,
         commit=commit,
         test_returncode=test_returncode,
-        result_tail=result_text[-500:],
-        warnings=trace.warnings[-10:],
-        task_state={"status": final_state.status, "commit": commit, "missing": missing},
+        result_tail=outcome.answer[-500:] if outcome else "",
+        warnings=[],
+        task_state=state,
     )
 
 
@@ -643,8 +628,8 @@ def main(argv: list[str] | None = None) -> int:
         default=str(Path(os.environ.get("TEMP", "/tmp")) / "xenon-bench"),
     )
     parser.add_argument("--cases", default="calc,fix_bug,cli_summary,json_report,multi_file,rename_function,two_bugs,format_price,safe_div,config_default")
-    parser.add_argument("--model", default="deepseek/deepseek-v4-flash")
-    parser.add_argument("--base-url", default="https://api.deepseek.com")
+    parser.add_argument("--model", default="", help="Configured model or alias (live, may incur charges)")
+    parser.add_argument("--base-url", default="", help="Require this configured provider URL")
     parser.add_argument("--json", default="")
     parser.add_argument(
         "--repeat",
@@ -661,8 +646,10 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         parser.error("unknown cases: " + ", ".join(unknown))
 
-    config, _meta = _load_model(args.model, args.base_url)
-    workdir = Path(args.workdir)
+    config = resolve_model_config([args.model])
+    if args.base_url and config.base_url.rstrip("/") != args.base_url.rstrip("/"):
+        parser.error("configure the requested base URL on the selected model first")
+    workdir = Path(args.workdir).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     results: list[CaseResult] = []
     for run in range(1, args.repeat + 1):
@@ -674,7 +661,6 @@ def main(argv: list[str] | None = None) -> int:
                 CASES[name],
                 workdir,
                 config,
-                model=args.model,
                 run=run,
                 total_runs=args.repeat,
             )
@@ -700,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     output = Path(args.json) if args.json else workdir / "benchmark.json"
     payload = {
-        "model": args.model,
+        "model": config.model_id,
         "date": datetime.now(timezone.utc).isoformat(),
         "cases_requested": names,
         "repeat": args.repeat,

@@ -33,6 +33,25 @@ def test_finalizer_stages_verified_path_and_commits(tmp_path: Path) -> None:
     assert _git(tmp_path, "status", "--porcelain").stdout == ""
 
 
+@pytest.mark.parametrize("objective, subject", [
+    ("然后 git add a.py && git commit -m 'fix: preserve sum'；不要 push", "fix: preserve sum"),
+    ('git commit -m "修复合计"', "修复合计"),
+    ("不要创建 PR。git commit -m 'fix: anchor'", "fix: anchor"),
+    ("explain git commit -m 'example'", None),
+    ("git commit -m 'one' && git commit -m 'two'", None),
+    ("git commit -m 'unfinished", None),
+])
+def test_finalizer_respects_one_explicit_subject(tmp_path: Path, objective, subject):
+    _repo(tmp_path)
+    (tmp_path / "a.py").write_text("a = 1\n", encoding="utf-8")
+    outcome = GitFinalizer(tmp_path).finalize(
+        verified_paths=("a.py",), objective=objective, task_id="t",
+    )
+    assert outcome.created
+    actual = _git(tmp_path, "log", "-1", "--format=%s").stdout.strip()
+    assert actual == (subject or f"xenon: {objective}")
+
+
 @pytest.mark.parametrize("during_add", [False, True])
 def test_finalizer_checks_changes_before_and_during_staging(
     tmp_path: Path, during_add: bool

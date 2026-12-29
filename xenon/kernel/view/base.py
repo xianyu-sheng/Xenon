@@ -409,7 +409,7 @@ def _summary(
         if receipt.get("error"):
             item["error"] = _clip(receipt["error"], 400)
         observation = str(receipt.get("observation") or "")
-        body = _read_body(item)
+        body = complete_read_body(item)
         if observation and observation not in (body, body.strip()):
             # The tool's bounded output.  A receipt without it told the model
             # only "git: ok" and made every git/shell/test answer guesswork.
@@ -600,18 +600,18 @@ def _merge_closed_debt(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
-def _read_body(item: Mapping[str, Any]) -> str:
+def complete_read_body(item: Mapping[str, Any]) -> str:
     """Only a complete, successful single read can stand in for another."""
     if (
         item.get("kind") != "tool_receipt"
         or item.get("status") != "ok"
         or item.get("superseded")
         or item.get("error")
-        or len(item["effects"]) != 1
+        or len(item.get("effects") or ()) != 1
     ):
         return ""
     effect = item["effects"][0]
-    if effect["type"] != "read" or effect.get("truncated"):
+    if effect.get("type") != "read" or effect.get("truncated"):
         return ""
     return effect.get("content", "")
 
@@ -668,7 +668,7 @@ def _working_set(
     # Keep each receipt and result id, even across tools reading the same file.
     bodies: dict[tuple[str, str, str], int] = {}
     for item in reversed(entries):
-        body = _read_body(item)
+        body = complete_read_body(item)
         key = None
         if len(body) >= 32:  # a seq reference also costs space
             effect = item["effects"][0]

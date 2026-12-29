@@ -169,6 +169,35 @@ def test_wrong_workspace_target_or_tool_cannot_continue(task, tmp_path):
     assert call("replay", key)["event"]["seq"] == 2
 
 
+@pytest.mark.parametrize("broken", ["missing", "stale", "write_failed"])
+def test_durable_checkpoint_requires_current_anchor(task, tmp_path, monkeypatch, broken):
+    from xenon.ledger.store import Ledger
+
+    _, call = task
+    key = call("start")["checkpoint_id"]
+    path = next(tmp_path.rglob(f"{key}.jsonl"))
+    anchor = Ledger.open(path)._anchor_path()
+    first = anchor.read_bytes()
+    if broken == "write_failed":
+        def fail(*args):
+            raise OSError("cannot persist anchor")
+
+        monkeypatch.setattr(Ledger, "_write_anchor", fail)
+        with pytest.raises(ToolError, match="anchor"):
+            call("observe", key)
+    else:
+        call("observe", key)
+        if broken == "missing":
+            anchor.unlink()
+        else:
+            anchor.write_bytes(first)
+    saved = path.read_bytes()
+    for action in ("observe", "replay"):
+        with pytest.raises(ToolError, match="anchor"):
+            call(action, key)
+        assert path.read_bytes() == saved
+
+
 @pytest.mark.parametrize("broken", ["rewrite", "truncate", "partial"])
 def test_corrupt_history_cannot_continue(task, tmp_path, broken):
     _, call = task

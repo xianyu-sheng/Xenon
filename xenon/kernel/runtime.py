@@ -70,7 +70,7 @@ from xenon.kernel.contracts import (
     written_paths,
 )
 from xenon.kernel.controller import VerificationController as DefaultController
-from xenon.kernel.controller import index_facts
+from xenon.kernel.controller import implied_obligations, index_facts
 from xenon.kernel.finalize import FinalizeDecision, FinalizeGuard
 from xenon.kernel.lookup import answer_fact
 from xenon.kernel.lookup import request as lookup_request
@@ -305,7 +305,14 @@ _PROVABLE_BY_CAPABILITY = {
 }
 
 
-def _require_planned_tests(step: StepContract) -> StepContract:
+def _require_planned_effects(step: StepContract, since_seq: int) -> StepContract:
+    # Preserve the controller's single-file promise across a replan. Without
+    # a declared path, an unmet V1 edit becomes generic, unresolvable debt.
+    if not step.expects and step.intent and len(step.intent.targets) == 1:
+        implied = implied_obligations(step, since_seq=since_seq)
+        if implied and implied[0].target:
+            check = replace(implied[0], source=ObligationSource.PLAN)
+            return replace(step, expects=(check,))
     paths = step.planned_tests()
     if not paths:
         return step
@@ -1325,11 +1332,12 @@ class LoopRuntime:
             del self._loop_notes[:-5]
         # A concrete test step still owes a passing receipt when the planner
         # omitted expects. A search/read cannot discharge it.
-        raw_steps = tuple(_require_planned_tests(step) for step in raw_steps)
+        baseline = self._ledger.watermark()
+        raw_steps = tuple(_require_planned_effects(step, baseline) for step in raw_steps)
         self._validate_steps(raw_steps)
         raw_steps = self._disambiguate_expectations(raw_steps)
         plan = replace(plan, steps=raw_steps)
-        self._plan_since_seq = self._ledger.watermark()
+        self._plan_since_seq = baseline
         steps = tuple(self._baseline_step(step, self._run_start_seq) for step in raw_steps)
         payload = {"plan": payloads.plan(plan, steps=steps)}
         if updated:
@@ -2510,7 +2518,7 @@ class LoopRuntime:
         try:
             outcome = self._finalizer.finalize(
                 verified_paths=verified,
-                objective=self._spec.objective,
+                objective=self._spec.user_objective or self._spec.objective,
                 task_id=self._spec.task_id,
                 existing_commit_sha=existing,
                 baseline_paths=baseline,

@@ -43,7 +43,7 @@ from xenon.kernel.contracts import (
     written_paths,
 )
 
-PlanProvider = Callable[[ModelView], PlanProposal]
+PlanProvider = Callable[[ModelView], PlanProposal | Abort]
 ActionProvider = Callable[[ModelView], Action]
 RepairProvider = Callable[[ModelView, tuple[Debt, ...]], Action]
 StepActor = Callable[[ModelView, Any, int], Action]
@@ -260,7 +260,10 @@ class LoopStrategy:
             # Submit even an empty plan: the ledger has to record that the
             # planner said "no tool work", otherwise the runtime cannot tell a
             # conversation from a run that did nothing.
-            return SubmitPlan(self._review_plan(view, self.planner(view)))
+            proposal = self.planner(view)
+            if isinstance(proposal, Abort):
+                return proposal
+            return SubmitPlan(self._review_plan(view, proposal))
         if self.profile.step_scope and view.active_step is not None:
             return self._step_turn(view)
         if (

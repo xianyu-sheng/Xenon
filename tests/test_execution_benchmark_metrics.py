@@ -118,3 +118,38 @@ def test_infrastructure_failures_are_visible_but_not_hidden_from_denominator() -
     assert metrics["infrastructure_failure_count"] == 1
     assert metrics["completion_rate_excluding_infrastructure"] == 1.0
     assert metrics["failure_categories"] == {"api_or_credentials": 1}
+
+
+def test_delivery_checks_real_head_subject_and_original_test(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from evals import execution_benchmark as bench
+    from evals.kernel_runner import KernelRunResult
+    from xenon.harness.llm import ModelConfig
+
+    def deliver(case, repo, config, **kwargs):
+        (repo / "math_utils.py").write_text("def add(a,b): return a+b\n")
+        if scenario == "weakened":
+            (repo / "test_math_utils.py").write_text("def test_add(): pass\n")
+        if scenario == "unrelated":
+            (repo / "other.py").write_text("x = 1\n")
+        bench._git(repo, "add", "-A")
+        title = "other" if scenario == "wrong title" else "fix: add returns sum"
+        bench._git(repo, "commit", "-qm", title)
+        return KernelRunResult(
+            answer="", accepted=scenario != "aborted",
+            phase="aborted" if scenario == "aborted" else "finalized",
+            tool_trace=(), ledger_path=repo.parent / "test.jsonl",
+            finalize_sha=bench._git(repo, "rev-parse", "HEAD").stdout.strip(),
+            debt=(), evidence_status="verified", usage=None,
+        )
+
+    monkeypatch.setattr(bench, "run_delivery", deliver)
+    cwd = Path.cwd()
+    for scenario in ("valid", "weakened", "wrong title", "aborted", "unrelated"):
+        row = bench._run_case(bench.CASES["fix_bug"], tmp_path, ModelConfig("test/fake"))
+        assert row.ok == (scenario == "valid"), row
+        assert (row.task_status == "completed") == (scenario != "aborted")
+        assert row.test_returncode == 0
+        assert Path.cwd() == cwd
+    assert len(list(tmp_path.glob("*/.git"))) == 5

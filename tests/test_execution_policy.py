@@ -266,6 +266,24 @@ def test_scoped_no_write_keeps_unrelated_writes():
     assert english.explicit_write
 
 
+@pytest.mark.parametrize("suffix", ["不要创建 PR。", "请勿新建pull request", "禁止创建PR"])
+def test_no_pull_request_preserves_source_edits_and_test_protection(suffix):
+    text = "修复 calc.py，运行 pytest，不要改测试来绕过，不要 push，" + suffix
+    contract = build_turn_contract(text)
+    assert contract.allows_write
+    ctx = {"_execution_level": contract.level, "_protected_write_paths": contract.protected_write_paths}
+    assert not execution_policy_denial("edit_file", {"file_path": "calc.py"}, ctx)
+    assert execution_policy_denial("edit_file", {"file_path": "tests/test_calc.py"}, ctx)
+    assert not build_turn_contract("修复 calc.py，不要写任何文件，" + suffix).allows_write
+    assert not build_turn_contract(suffix).allows_write
+
+
+@pytest.mark.parametrize("target", ["PR.md", "PR 文件", "PR/notes.txt", "PR模板", "PR\n不要创建文件"])
+def test_no_pull_request_exception_does_not_authorize_file_creation(target):
+    policy = build_turn_contract("运行 pytest，不要创建 " + target)
+    assert not policy.allows_write or target in policy.protected_write_paths
+
+
 def test_untargeted_no_write_stays_global():
     signals = extract_execution_signals("不要写任何文件")
 
@@ -1057,7 +1075,7 @@ def test_the_turn_policy_becomes_the_kernels_write_scope():
     assert scoped == WriteScope(allows_write=True, allowed_paths=("a.py",))
 
 def test_test_file_fence_does_not_grant_execution():
-    for suffix in ("别改测试", "别改测试文件", "不要修改测试文件", "运行测试，别改测试", "别改测试，但请运行测试"):
+    for suffix in ("别改测试", "别改测试文件", "不要修改测试文件", "不要改测试来绕过", "运行测试，别改测试", "别改测试，但请运行测试"):
         text = "帮我修复满 100 元还收运费的问题，" + suffix
         contract = build_turn_contract(text, classifier=_WriteClassifier())
         wants_run = "运行测试" in suffix

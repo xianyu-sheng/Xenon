@@ -302,7 +302,8 @@ def test_an_unverifiable_only_gap_does_not_spend_another_plan_round(
     assert any(item.obligation.id == "req" for item in result.debt)
 
 
-def test_a_replan_with_new_ids_retires_stale_plan_debt(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["explicit", "implicit", "wrong_file"])
+def test_a_replan_with_new_ids_retires_stale_plan_debt(tmp_path: Path, mode) -> None:
     """A re-plan supersedes the old plan's own obligations and their debt.
 
     Real refactor run: the first plan read files and re-planned before editing,
@@ -324,19 +325,23 @@ def test_a_replan_with_new_ids_retires_stale_plan_debt(tmp_path: Path) -> None:
             path, obligation_id = "a.py", "e-old"
         else:
             # Round 2 edits b.py and promises b.py under a NEW id.
-            path, obligation_id = "b.py", "e-new"
+            path = "c.py" if mode == "wrong_file" else "b.py"
+            obligation_id = "e-new"
         return parse_plan(
             {
                 "objective": "change b.py",
                 "steps": [
                     {
-                        "id": 1,
+                        "id": 2 if mode == "implicit" and rounds["planner"] > 1 else 1,
                         "kind": "edit",
                         "capability": "edit",
+                        "targets": [] if mode == "explicit" else [
+                            "b.py" if rounds["planner"] == 1 else path
+                        ],
                         "params": {
                             "files": [{"path": path, "content": "x = 1\n"}]
                         },
-                        "expects": [
+                        "expects": [] if mode != "explicit" else [
                             {
                                 "id": obligation_id,
                                 "kind": "file_changed",
@@ -380,6 +385,14 @@ def test_a_replan_with_new_ids_retires_stale_plan_debt(tmp_path: Path) -> None:
 
     result = runtime.run(spec, strategy)
 
+    prior = "e-old" if mode == "explicit" else "step-1-file-changed"
+    if mode == "wrong_file":
+        assert (tmp_path / "c.py").exists()
+        assert any(
+            d.obligation.id == prior and d.obligation.target == "b.py"
+            for d in result.debt
+        )
+        return
     assert rounds["planner"] == 2, "round 2 must edit b.py and satisfy the gap"
     assert result.phase is TaskPhase.FINALIZED
     # e-old (round 1 plan debt) is retired by round 2's write; o-b and e-new
@@ -390,7 +403,7 @@ def test_a_replan_with_new_ids_retires_stale_plan_debt(tmp_path: Path) -> None:
         event.payload
         for event in ledger.read()
         if event.kind.value == "debt_closed"
-        and event.payload.get("obligation_id") == "e-old"
+        and event.payload.get("obligation_id") == prior
     ]
     # e-old was *carried forward* (still unmet when round 2 re-planned), then
     # closed by the fact round 2 produced — not blindly retired at re-plan time.
@@ -592,13 +605,12 @@ def test_write_probe_only_accepts_plain_local_replacements(tmp_path):
     gateway = LegacyToolGateway(workspace=tmp_path)
     target = tmp_path / "file"
     target.write_text("one")
-    (tmp_path / "link").symlink_to(target)
 
     def write(path):
         return ToolCall("apply_patch", {"files": [{"path": path, "content": "one"}]})
 
     assert gateway.matching_write(write("file"), "file")
-    for path in ("../file", "link", "missing", str(target), "bad\0name"):
+    for path in ("../file", "missing", str(target), "bad\0name"):
         assert gateway.matching_write(write(path), path) is None
     assert gateway.matching_write(write("file"), "other") is None
     for files in ([], [{}], [{"path": "file", "content": "two"}]):
@@ -609,3 +621,28 @@ def test_write_probe_only_accepts_plain_local_replacements(tmp_path):
     for kwargs in ({"executor": Mock()}, {"runtime": Mock()}, {"policy": Mock()}):
         custom = LegacyToolGateway(workspace=tmp_path, **kwargs)
         assert custom.matching_write(write("file"), "file") is None
+
+
+def test_write_probe_checks_each_parent_for_links(tmp_path, monkeypatch):
+    from xenon.kernel.contracts import ToolCall
+
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    (parent / "file").write_text("one")
+    gateway = LegacyToolGateway(workspace=tmp_path)
+    path = "parent/file"
+    call = ToolCall("apply_patch", {"files": [{"path": path, "content": "one"}]})
+    assert gateway.matching_write(call, path)
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self == parent)
+    assert gateway.matching_write(call, path) is None
+
+
+def test_write_probe_refuses_symlink_even_when_content_matches(tmp_path):
+    from tests.platform_utils import symlink_or_skip
+    from xenon.kernel.contracts import ToolCall
+
+    target = tmp_path / "file"
+    target.write_text("one")
+    symlink_or_skip(tmp_path / "link", target)
+    call = ToolCall("apply_patch", {"files": [{"path": "link", "content": "one"}]})
+    assert LegacyToolGateway(workspace=tmp_path).matching_write(call, "link") is None
