@@ -48,7 +48,10 @@ def test_finalizer_respects_one_explicit_subject(tmp_path: Path, objective, subj
         verified_paths=("a.py",), objective=objective, task_id="t",
     )
     assert outcome.created
-    actual = _git(tmp_path, "log", "-1", "--format=%s").stdout.strip()
+    actual = subprocess.check_output(
+        ["git", "log", "-1", "--encoding=UTF-8", "--format=%s"],
+        cwd=tmp_path, encoding="utf-8",
+    ).strip()
     assert actual == (subject or f"xenon: {objective}")
 
 
