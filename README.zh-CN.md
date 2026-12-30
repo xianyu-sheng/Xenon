@@ -13,7 +13,7 @@
 
 <h3 align="center">Agent 说改好了。Xenon 帮你核对。</h3>
 
-用 **Audit** 对照会话日志和 Git 工作区，或通过 **MCP** 让 Agent 在回答前核对文件改动。
+**Xenon 是 AI 编程 Agent 的独立验证层。** 它对照 Git 核查 Agent 声称的改动，指出还需要人工复核的部分。用 **Audit** 事后核查会话，或通过 **MCP** 在 Agent 回答前核查改动。
 支持 Claude Code、Codex、DeepSeek Harness、Pi、OpenHands 和 SWE-agent。
 
 **试一次离线审计**　需要 Python 3.10+ 和 Git，无需 API Key 或自己的会话日志。
@@ -28,7 +28,9 @@ xenon demo
 
 **验证范围**　Audit 和默认 MCP 核验对照文件路径。[可选检查点](docs/evidence/codex-checkpoints/)还可跟踪指定文字或 [Python 符号](docs/evidence/pi-checkpoints/)的变化。这些检查不调用模型，也不能单独证明行为正确。
 
-**在 GitHub 上试用 Xenon Review**　向本仓库提交 PR 时，在描述的 `xenon-paths` 区块中每行填写一个预计修改的路径。直接推送到 `main` 时，Review 逐条读取第一父链上的提交说明。未声明时只列出变动，检查亮绿灯也可能代表未核验。
+**原来的问题解决了吗？** 在[可复跑的运费示例](docs/evidence/regression-replay/README.md)里，两个候选都通过了自己的测试。原断言要求运费为 8。改对实现的版本返回 8，只放宽断言的版本仍返回 0。加上 `--compare` 可独立复核这个场景。
+
+**在 GitHub 上试用 Xenon Review**　向本仓库提交 PR 时，在描述的 `xenon-paths` 区块中每行填写一个预计修改的路径。直接推送到 `main` 时，Review 逐条读取第一父链上的提交说明。未声明时只列出变动，[检查亮绿灯也可能代表未核验](https://github.com/xianyu-sheng/Xenon/actions/runs/51966293074/job/160670686560)。
 
 [真实核验记录 · 6 个路径匹配](https://github.com/xianyu-sheng/Xenon/actions/runs/50469876464) · [声明示例与本地复核](docs/evidence/pr-audit/) · [反馈与误判报告](https://github.com/xianyu-sheng/Xenon/issues/540)
 
