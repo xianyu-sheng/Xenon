@@ -119,6 +119,27 @@ class TestSSRF:
         assert _is_internal_ip(ipaddress.ip_address("127.0.0.1"))
         assert _is_internal_ip(ipaddress.ip_address("::1"))
 
+    def test_ipv4_mapped_private_addresses_are_blocked(self):
+        import ipaddress
+
+        for address in ("::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:192.168.1.1"):
+            assert _is_internal_ip(ipaddress.ip_address(address)), address
+        assert not _is_internal_ip(ipaddress.ip_address("::ffff:8.8.8.8"))
+
+    def test_entire_ipv4_zero_netblock_is_blocked(self):
+        import ipaddress
+
+        for address in ("0.0.0.0", "0.1.2.3", "0.255.255.255"):
+            assert _is_internal_ip(ipaddress.ip_address(address)), address
+
+    def test_ssrf_check_rejects_mapped_private_and_zero_netblock_hosts(self):
+        for url in (
+            "http://[::ffff:10.0.0.1]/admin",
+            "http://0.1.2.3/admin",
+        ):
+            ok, _reason = _ssrf_check_url(url)
+            assert not ok, url
+
     def test_public_not_blocked(self):
         import ipaddress
 
