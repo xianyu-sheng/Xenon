@@ -13,6 +13,23 @@ from urllib.parse import urlparse
 
 MAX_REDIRECTS = 5
 
+_SENSITIVE_REDIRECT_HEADERS: frozenset[str] = frozenset(
+    {"authorization", "proxy-authorization", "cookie"}
+)
+
+
+def _url_origin(url) -> tuple[str, str, int | None]:
+    """Return normalized (scheme, host, effective_port) for origin checks."""
+    scheme = (url.scheme or "").lower()
+    host = (url.host or "").lower()
+    port = url.port
+    if port is None:
+        if scheme == "http":
+            port = 80
+        elif scheme == "https":
+            port = 443
+    return (scheme, host, port)
+
 
 class SSRFRedirectError(Exception):
     """Raised when a redirect target fails SSRF validation."""
@@ -125,7 +142,8 @@ def fetch_with_redirect_check(
     import httpx
 
     current = url
-    request_headers = headers or {"User-Agent": "Xenon/0.2"}
+    current_url = httpx.URL(current)
+    request_headers = dict(headers) if headers else {"User-Agent": "Xenon/0.2"}
     checker = check_url or ssrf_check_url
     for _ in range(MAX_REDIRECTS + 1):
         response = client.get(current, headers=request_headers)
@@ -134,9 +152,17 @@ def fetch_with_redirect_check(
         location = response.headers.get("location", "")
         if not location:
             return response
-        next_url = str(httpx.URL(current).join(location))
+        next_parsed = current_url.join(location)
+        next_url = str(next_parsed)
         ok, reason = checker(next_url)
         if not ok:
             raise SSRFRedirectError(f"{next_url}: {reason}")
+        if _url_origin(next_parsed) != _url_origin(current_url):
+            request_headers = {
+                k: v
+                for k, v in request_headers.items()
+                if k.lower() not in _SENSITIVE_REDIRECT_HEADERS
+            }
         current = next_url
+        current_url = next_parsed
     raise SSRFRedirectError(f"重定向次数超过上限 ({MAX_REDIRECTS})")
