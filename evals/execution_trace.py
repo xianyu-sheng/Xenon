@@ -78,7 +78,7 @@ def plan(case: bench.Case) -> dict:
     return dict(analysis="read, implement and test", steps=steps)
 
 
-def exercise(case, root, *, omitted=None):
+def exercise(case, root, *, omitted=None, retry=False):
     proposal = plan(case)
     phases = []
 
@@ -87,6 +87,11 @@ def exercise(case, root, *, omitted=None):
         phases.append(phase)
         if phase == "planner":
             data = proposal
+            if retry and phases.count("planner") == 1:
+                data = plan(case)
+                data["steps"][-2]["params"]["files"][0]["content"] = (
+                    "def add(a, b):\n    return a * b\n"
+                )
         elif phase == "step_actor":
             # Follow the active step. The runtime may dispatch reads and tests itself.
             prompt = messages[-1]["content"]
@@ -146,9 +151,16 @@ def exercise(case, root, *, omitted=None):
         )
     else:
         expected = outcome.ok and clean and verified
+    if retry:
+        expected = (
+            expected and phases.count("planner") == 2
+            and any(c.get("recovered") and c["status"] == "unresolved" for c in report["claims"])
+            and any(e.payload.get("receipt", {}).get("status") == "failed" for e in events)
+        )
     return dict(
         case=case.name,
         omitted=omitted,
+        retry=retry,
         expected_result=expected and ledger.verify().valid,
         phases=phases,
         external_check=outcome.ok,
@@ -192,6 +204,10 @@ def main():
             result = exercise(case, Path(root), omitted=missing)
             print(json.dumps(result), flush=True)
             ok &= result["expected_result"]
+    with tempfile.TemporaryDirectory() as root:
+        result = exercise(bench.CASES["fix_bug"], Path(root), retry=True)
+        print(json.dumps(result), flush=True)
+        ok &= result["expected_result"]
     return int(not ok)
 
 

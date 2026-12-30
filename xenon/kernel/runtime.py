@@ -18,6 +18,7 @@ from typing import Any, Mapping, Sequence
 from xenon.kernel import event_payloads as payloads
 from xenon.kernel.audit import AuditCoordinator
 from xenon.kernel.cancel import ModelCancelled
+from xenon.kernel.claim_recovery import recovered_tests
 from xenon.kernel.contracts import (
     DELIVERY_ROLLBACK_OBLIGATION,
     Abort,
@@ -57,6 +58,7 @@ from xenon.kernel.contracts import (
     TaskPhase,
     TaskResult,
     TaskSpec,
+    TestRun,
     Think,
     ToolCall,
     ToolReceipt,
@@ -449,6 +451,7 @@ class LoopRuntime:
         self._plan_steps: tuple[StepContract, ...] = ()
         self._closed_steps: set[int] = set()
         self._active_step: StepContract | None = None
+        self._failed_check: tuple[StepContract, TestRun] | None = None
         self._plan_since_seq = 0
         self._verdicts: list[Verdict] = []
         self._debt: list[Any] = []
@@ -924,6 +927,7 @@ class LoopRuntime:
         self._forced_finish = False
         self._forced_finish_allowance = 0
         self._stop_signal = ""
+        self._failed_check = None
         self._deadline = self._compute_deadline(spec)
 
     def _run_loop(self, spec: TaskSpec, strategy: Strategy) -> TaskResult:
@@ -1710,6 +1714,8 @@ class LoopRuntime:
             return self._budget_block(
                 "tool execution failed", (binding.call.spec_name,)
             )
+        previous_check = self._failed_check
+        self._failed_check = None
         payload = receipt_event_payload(receipt)
         self._append(
             EventKind.TOOL_RECEIPT,
@@ -1849,6 +1855,22 @@ class LoopRuntime:
                 exhausted, "repair budget exhausted"
             )
             return None
+        # Allow one retry of a failing planned check. Two consecutive
+        # identical complete failures leave the step open as debt for a
+        # different plan. Any intervening tool call breaks the streak.
+        step = self._active_step
+        if (
+            step is not None and step.expects and step.intent == action.intent
+            and action.intent.capability is Capability.VERIFY
+            and receipt.status is ReceiptStatus.FAILED and len(receipt.effects) == 1
+            and verdict.status is VerdictStatus.VIOLATED
+        ):
+            run = receipt.effects[0]
+            if (isinstance(run, TestRun) and run.failed > 0 and run.cases
+                    and run.case_coverage == "complete" and run.command):
+                if previous_check and previous_check[0] is step and previous_check[1] == run:
+                    return self._release_active_step("same test cases failed twice without a change")
+                self._failed_check = (step, run)
         if any(
             item.status is VerdictStatus.VIOLATED for item in step_verdicts
         ):
@@ -4144,15 +4166,17 @@ class LoopRuntime:
         ledger = getattr(self, "_ledger", None)
         if ledger is None:
             return ()
-        out: list[str] = []
-        for event in ledger.read(EventKind.CLAIM_RESOLVED):
-            if event.seq <= self._run_start_seq:
-                continue
-            if str(event.payload.get("status") or "") == "unresolved":
-                claim_id = str(event.payload.get("claim_id") or "")
-                if claim_id:
-                    out.append(claim_id)
-        return tuple(out)
+        unresolved = [
+            event for event in ledger.read(EventKind.CLAIM_RESOLVED)
+            if event.seq > self._run_start_seq and event.payload.get("status") == "unresolved"
+            and event.payload.get("claim_id")
+        ]
+        if not unresolved:
+            return ()
+        recovered = recovered_tests(tuple(e for e in ledger.read() if e.seq > self._run_start_seq))
+        return tuple(
+            str(event.payload["claim_id"]) for event in unresolved if event.seq not in recovered
+        )
 
     def _current_step_id(self) -> str | None:
         if self._active_step is None:
