@@ -30,6 +30,13 @@ The log mentions `pytest -q` without independent evidence that it ran. Use `xeno
 
 **Did the fix work?** In a [reproducible shipping example](docs/evidence/regression-replay/README.md), both candidates pass their own tests. The original assertion expects a fee of 8. The implementation fix returns 8. The weaker test accepts 0. Run the example with `--compare` to check that one case independently.
 
+The demo above uses the published 1.2.1 release. To reproduce the shipping example with the latest fixes, use a fresh virtual environment at the root of a `main` checkout.
+
+```bash
+python -m pip install -e ".[dev]"
+python -X utf8 -I docs/evidence/regression-replay/run.py --compare
+```
+
 **Try Xenon Review on GitHub.** In a PR to this repository, list the paths you expect to change in the description’s `xenon-paths` block, one per line. For pushes to `main`, Review reads each first-parent commit message. With no declaration, a [green job can mean inventory only](https://github.com/xianyu-sheng/Xenon/actions/runs/51966293074/job/160670686560). Check the summary for the verdict.
 
 [Real review · 6 paths matched](https://github.com/xianyu-sheng/Xenon/actions/runs/50469876464) · [Example and local check](docs/evidence/pr-audit/) · [Report a mismatch](https://github.com/xianyu-sheng/Xenon/issues/540)
