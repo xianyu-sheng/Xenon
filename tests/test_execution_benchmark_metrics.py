@@ -126,6 +126,9 @@ def test_delivery_checks_real_head_subject_and_original_test(tmp_path, monkeypat
     from evals import execution_benchmark as bench
     from evals.kernel_runner import KernelRunResult
     from xenon.harness.llm import ModelConfig
+    from xenon.kernel.contracts import EvidenceStatus
+
+    incomplete = [s.value for s in EvidenceStatus if s is not EvidenceStatus.VERIFIED]
 
     def deliver(case, repo, config, **kwargs):
         (repo / "math_utils.py").write_text("def add(a,b): return a+b\n")
@@ -141,15 +144,27 @@ def test_delivery_checks_real_head_subject_and_original_test(tmp_path, monkeypat
             phase="aborted" if scenario == "aborted" else "finalized",
             tool_trace=(), ledger_path=repo.parent / "test.jsonl",
             finalize_sha=bench._git(repo, "rev-parse", "HEAD").stdout.strip(),
-            debt=(), evidence_status="verified", usage=None,
+            debt=(), evidence_status=scenario if scenario in incomplete else "verified", usage=None,
         )
 
     monkeypatch.setattr(bench, "run_delivery", deliver)
     cwd = Path.cwd()
-    for scenario in ("valid", "weakened", "wrong title", "aborted", "unrelated"):
+    rows = []
+    for scenario in ("valid", "weakened", "wrong title", "aborted", "unrelated", *incomplete):
         row = bench._run_case(bench.CASES["fix_bug"], tmp_path, ModelConfig("test/fake"))
         assert row.ok == (scenario == "valid"), row
-        assert (row.task_status == "completed") == (scenario != "aborted")
+        if scenario in incomplete:
+            assert row.task_status == "finalized"
+            assert row.task_state["evidence"] == scenario
+            assert row.reason == f"kernel evidence incomplete: {scenario}"
+            assert row.commit
+        else:
+            assert (row.task_status == "completed") == (scenario != "aborted")
+        rows.append(row)
         assert row.test_returncode == 0
         assert Path.cwd() == cwd
-    assert len(list(tmp_path.glob("*/.git"))) == 5
+    assert len(list(tmp_path.glob("*/.git"))) == len(rows)
+    metrics = aggregate_results(rows)
+    assert metrics["passed"] == 1
+    assert metrics["failed"] == len(rows) - 1
+    assert metrics["false_completion_count"] == 3

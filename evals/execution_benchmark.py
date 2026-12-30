@@ -2,7 +2,7 @@
 
 This is deliberately not a unit test: it calls a real model and writes to
 throwaway git repositories.  The goal is to measure whether Xenon can finish
-the full delivery loop (source change + target tests + commit + clean tree),
+the full delivery loop (verified evidence, source change, target tests, commit and clean tree),
 not just produce plausible text.
 
 Usage:
@@ -553,7 +553,8 @@ def _run_case(
     calls: tuple[dict[str, Any], ...] = ()
     state: dict[str, Any] = {"workspace": str(repo)}
     if outcome is not None:
-        phase = "completed" if outcome.accepted and outcome.evidence_status == "verified" else outcome.phase
+        complete = outcome.accepted and outcome.evidence_status == "verified"
+        phase = "completed" if complete else outcome.phase
         commit = outcome.finalize_sha or ""
         missing = list(outcome.debt)
         calls = outcome.tool_trace
@@ -599,6 +600,8 @@ def _run_case(
             reason = "kernel debt: " + ", ".join(missing)
         elif not outcome.accepted:
             reason = "kernel did not accept the delivery"
+        elif not complete:
+            reason = f"kernel evidence incomplete: {outcome.evidence_status}"
         elif case.extra_check is not None and not case.extra_check(repo):
             reason = "case-specific source check failed"
 
