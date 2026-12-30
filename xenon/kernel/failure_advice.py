@@ -246,8 +246,19 @@ def advice_for_failure(receipt: Mapping[str, Any]) -> str:
     if status not in {"failed", "denied", "timeout", "timed_out"}:
         return ""
     text = _error_text(receipt)
+    # pytest output includes plugin names (e.g. timeout) and arbitrary
+    # assertion text. Prefer the structured result over incidental words.
+    match_text = text
+    if status in {"timeout", "timed_out"}:
+        match_text = "timeout"
+    elif status == "failed" and any(
+        isinstance(effect, Mapping) and effect.get("type") == "test_run"
+        and isinstance(effect.get("failed"), int) and effect["failed"] > 0
+        for effect in receipt.get("effects") or ()
+    ):
+        match_text = "tests failed"
     for pattern, advice in _RULES:
-        if pattern.search(text):
+        if pattern.search(match_text):
             exc = _exception_summary(text)
             if exc:
                 return f"{advice} The specific error was: {exc}."

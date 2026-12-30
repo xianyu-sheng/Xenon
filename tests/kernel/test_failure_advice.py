@@ -340,3 +340,14 @@ def test_a_run_failure_without_an_envelope_still_gets_one_sentence() -> None:
 
     assert "ledger" in advice_for_run_failure(None)
     assert "ledger" in advice_for_run_failure({})
+
+
+def test_pytest_plugin_name_does_not_turn_an_assertion_into_a_timeout():
+    receipt = {
+        "status": "failed",
+        "error": "plugins: timeout-2.4.0\nE       assert 6 == 5\ntest_add.py:4: AssertionError",
+        "effects": [{"type": "test_run", "failed": 1, "tests_run": 1}],
+    }
+    advice = advice_for_failure(receipt)
+    assert "edit" in advice and "timed out" not in advice
+    assert "timed out" in advice_for_failure(dict(receipt, status="timeout"))

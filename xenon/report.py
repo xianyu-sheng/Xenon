@@ -18,6 +18,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from xenon.kernel.claim_recovery import recovered_tests
 from xenon.kernel.contracts import (
     DELIVERY_ROLLBACK_OBLIGATION,
     Claim,
@@ -466,7 +467,8 @@ def build_report(
         id_counts[claim_id] = id_counts.get(claim_id, 0) + 1
     resolved_claims: list[dict[str, Any]] = []
     contradictions: list[dict[str, Any]] = []
-    for claim, resolution in bindings:
+    recovered = set(recovered_tests(events).values())
+    for index, (claim, resolution) in enumerate(bindings):
         claim_id = str(claim.get("claim_id") or claim.get("id") or "")
         resolution = resolution or {}
         status = str(resolution.get("status") or "unresolved")
@@ -484,7 +486,9 @@ def build_report(
             "fact_ids": list(resolution.get("fact_ids") or ()),
         }
         resolved_claims.append(row)
-        if status != "bound":
+        if index in recovered and status == "unresolved":
+            row["recovered"] = True
+        elif status != "bound":
             contradictions.append(
                 {
                     "kind": "claim_not_bound",
@@ -710,7 +714,8 @@ def render_comment(report: Mapping[str, Any]) -> str:
     contradictions = list(report.get("contradictions") or ())
     gaps = list(report.get("gaps") or ())
     claims = list(report.get("claims") or ())
-    unbound = [item for item in claims if item.get("status") != "bound"]
+    unbound = [item for item in claims if item.get("status") != "bound" and not item.get("recovered")]
+    recovered = [item for item in claims if item.get("recovered")]
     tests = list(tools.get("tests") or ())
 
     problem = _blocking_problem(report)
@@ -751,6 +756,8 @@ def render_comment(report: Mapping[str, Any]) -> str:
         lines.append(
             f"**声明 {len(claims)} 条，绑定失败 {len(unbound)} 条**"
         )
+        if recovered:
+            lines.append(f"历史测试声明中有 {len(recovered)} 条已在后续计划中重新验证通过。")
         for claim in unbound[:5]:
             lines.append(
                 f"- `{claim.get('kind')}` `{claim.get('target')}` → "
@@ -876,7 +883,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         for claim in claims:
             lines.append(
                 f"| `{claim.get('kind')}` | `{claim.get('target')}` | "
-                f"**{claim.get('status')}** |"
+                f"**{claim.get('status')}**{' (passed on retry)' if claim.get('recovered') else ''} |"
             )
     else:
         lines.append("_No explicit claims. The answer is unverified by design._")

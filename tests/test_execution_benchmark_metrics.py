@@ -183,3 +183,42 @@ def test_alias_task_requires_both_public_functions(tmp_path):
         assert not _check_rename(tmp_path)
     source.write_text("def add(a, b): return a + b\nsum_two = add\n", encoding="utf-8")
     assert _check_rename(tmp_path)
+
+
+def test_real_failed_test_then_verified_repair(tmp_path):
+    from evals.execution_trace import bench, exercise
+
+    row = exercise(bench.CASES["fix_bug"], tmp_path, retry=True)
+    assert row["expected_result"], (row.get("evidence"), row.get("gate"), row.get("error"))
+
+    from dataclasses import replace
+
+    from xenon.kernel.claim_recovery import recovered_tests
+    from xenon.ledger.store import Ledger
+    from xenon.report import build_report, render_comment, render_markdown
+
+    path = tmp_path / "ledger" / "fix_bug.jsonl"
+    report = build_report(path)
+    assert "重新验证通过" in render_comment(report)
+    assert "passed on retry" in render_markdown(report)
+    events = Ledger.open(path).read()
+    assert len(recovered_tests(events)) == 1
+    assert sum(tool == "test" and status == "failed" for _, _, tool, status in row["trace"]) == 2
+
+    def last(kind):
+        return next(e for e in reversed(events)
+                    if e.kind.value == kind and e.payload.get("claim_id") == "t")
+
+    proposed, bound = last("claim_proposed"), last("claim_resolved")
+    for original, changes in [
+        (proposed, dict(target="test_other.py")),
+        (proposed, dict(expect={"min_passed": 2})),
+        (proposed, dict(kind="file_changed")),
+        (bound, dict(fact_ids=["unrelated"])),
+        (bound, dict(status="unresolved")),
+    ]:
+        altered = replace(original, payload={**original.payload, **changes})
+        assert not recovered_tests([altered if e is original else e for e in events])
+    assert not recovered_tests([*events, bound])
+    assert not recovered_tests([e for e in events if e.payload.get("decision") != "start_next_plan_round"])
+    assert not recovered_tests([e for e in events if e.payload.get("receipt", {}).get("tool") != "test"])
