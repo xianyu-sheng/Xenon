@@ -60,6 +60,8 @@ class MCPTransport:
 class StdioTransport(MCPTransport):
     """通过子进程 stdio 通信。"""
 
+    _STDERR_TAIL_BYTES = 64 * 1024
+
     def __init__(
         self,
         command: str,
@@ -77,6 +79,9 @@ class StdioTransport(MCPTransport):
         self._read_buf = bytearray()
         self._line_queue: "queue.Queue[bytes | None]" = queue.Queue()
         self._reader_thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
+        self._stderr_tail = bytearray()
+        self._stderr_lock = threading.Lock()
         self._start()
 
     def _start(self) -> None:
@@ -98,6 +103,16 @@ class StdioTransport(MCPTransport):
                 text=True,
             )
             logger.info(f"MCP 子进程启动: {' '.join(cmd)} (PID: {self._proc.pid})")
+            if self._proc.stderr is not None:
+                # stderr must be drained independently of stdout. A verbose
+                # server can otherwise fill the OS pipe and stop answering
+                # JSON-RPC requests. Keep only a bounded tail for diagnostics.
+                self._stderr_thread = threading.Thread(
+                    target=self._pump_stderr,
+                    name=f"mcp-stderr-{self._proc.pid}",
+                    daemon=True,
+                )
+                self._stderr_thread.start()
             if os.name == "nt" and self._proc.stdout is not None:
                 # Windows select() only supports sockets, not pipe handles.
                 # Pump stdout in a daemon thread so request deadlines still
@@ -113,6 +128,25 @@ class StdioTransport(MCPTransport):
         # broad-ok: wrap the OS error with the command that failed
         except Exception as e:
             raise RuntimeError(f"MCP 子进程启动失败: {e}") from e
+
+    def _pump_stderr(self) -> None:
+        """Drain stderr continuously while retaining a bounded diagnostic tail."""
+        try:
+            stream = self._proc.stderr if self._proc else None
+            if stream is None:
+                return
+            while True:
+                chunk = os.read(stream.fileno(), 4096)
+                if not chunk:
+                    break
+                with self._stderr_lock:
+                    self._stderr_tail.extend(chunk)
+                    overflow = len(self._stderr_tail) - self._STDERR_TAIL_BYTES
+                    if overflow > 0:
+                        del self._stderr_tail[:overflow]
+        # broad-ok: closing or terminating the child ends the drain thread
+        except (OSError, ValueError):
+            return
 
     def send(self, message: dict[str, Any]) -> None:
         """发送 JSON-RPC 消息。"""
@@ -198,29 +232,9 @@ class StdioTransport(MCPTransport):
             self._read_buf += chunk
 
     def _read_stderr_safely(self) -> str:
-        """非阻塞读取 stderr 当前可读内容（仅用于错误诊断）。"""
-        if not self._proc or not self._proc.stderr:
-            return ""
-        if os.name == "nt":
-            # Pipe handles are not selectable on Windows; avoid blocking the
-            # error path.  The child stderr still flows to the pipe for later
-            # diagnostics if the caller captures it separately.
-            return ""
-        try:
-            fd = self._proc.stderr.fileno()
-            chunks: list[bytes] = []
-            while True:
-                ready, _, _ = select.select([fd], [], [], 0)
-                if not ready:
-                    break
-                data = self._proc.stderr.buffer.read1(4096)
-                if not data:
-                    break
-                chunks.append(data)
-            return b"".join(chunks).decode("utf-8", errors="replace")
-        # broad-ok: timeout path: the stream is done, the buffer is all we have
-        except Exception:
-            return ""
+        """Return the bounded stderr tail collected by the drain thread."""
+        with self._stderr_lock:
+            return bytes(self._stderr_tail).decode("utf-8", errors="replace")
 
     def request(
         self,
@@ -314,6 +328,11 @@ class StdioTransport(MCPTransport):
                 and self._reader_thread is not threading.current_thread()
             ):
                 self._reader_thread.join(timeout=2)
+            if (
+                self._stderr_thread is not None
+                and self._stderr_thread is not threading.current_thread()
+            ):
+                self._stderr_thread.join(timeout=2)
             for stream in (proc.stdout, proc.stderr):
                 try:
                     if stream:
@@ -322,6 +341,7 @@ class StdioTransport(MCPTransport):
                 except Exception:
                     pass
             self._proc = None
+            self._stderr_thread = None
 
     def __del__(self) -> None:
         self.close()
