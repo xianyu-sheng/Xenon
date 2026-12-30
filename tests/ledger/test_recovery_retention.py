@@ -256,3 +256,59 @@ def test_reconciliation_is_idempotent(tmp_path: Path) -> None:
 
     assert len(ledger.read()) == after_first
 
+
+
+def test_repeated_call_ids_and_recovery_use_start_occurrences(tmp_path):
+    from xenon.harness.runner import _reconcile_interrupted_calls
+    from xenon.kernel.contracts import ReceiptStatus, ToolReceipt
+    from xenon.replay import _tool_calls
+    from xenon.report import build_report
+
+    for case, starts, unknown in [
+        ("aA", [2], 0), ("aAa", [2, 4], 1), ("aAaA", [2, 4], 0),
+        ("abB", [2, 3], 1), ("abBA", [2, 3], 0), ("aa", [2, 3], 2),
+    ]:
+        p = tmp_path / (case + ".jsonl")
+        ledger = Ledger(p, case)
+        ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"task_id": case})
+        for i, char in enumerate(case):
+            if char.islower():
+                ledger.append(EventKind.TOOL_STARTED, EventSource.RUNTIME, {"call_id": char, "tool": "edit"})
+            else:
+                ledger.append_receipt(ToolReceipt(
+                    receipt_id=str(i), call_id=char.lower(), task_id=case,
+                    tool="edit", status=ReceiptStatus.OK,
+                ))
+        before = p.read_bytes()
+        rows = _tool_calls(ledger.read())
+        assert [row["start_seq"] for row in rows] == starts
+        assert sum(r["receipt"] is None for r in rows) == unknown
+        assert len(build_report(p)["unknown_calls"]) == unknown
+        assert p.read_bytes() == before
+        _reconcile_interrupted_calls(Ledger.open(p))
+        once = p.read_bytes()
+        for _ in range(2):
+            _reconcile_interrupted_calls(Ledger.open(p))
+            assert p.read_bytes() == once
+        saved = Ledger.open(p)
+        assert len(saved.read(EventKind.DEBT_OPENED)) == unknown
+        assert len(saved.read(EventKind.TOOL_INTERRUPTED)) == unknown
+        assert len(build_report(p)["unknown_calls"]) == unknown
+        assert saved.verify().valid
+
+
+def test_recovery_is_scoped_and_legacy_receipts_are_not_proof(tmp_path):
+    from xenon.harness.runner import _reconcile_interrupted_calls
+    from xenon.kernel.contracts import ReceiptStatus, ToolReceipt
+    from xenon.report import build_report
+
+    ledger = _started_call(tmp_path)
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "new"})
+    ledger.append(EventKind.TOOL_STARTED, EventSource.RUNTIME, {"call_id": "new", "tool": "test"})
+    ledger.append_receipt(ToolReceipt(
+        receipt_id="r", call_id="gateway-id", task_id="t", tool="test", status=ReceiptStatus.OK,
+    ))
+    before = ledger.read()
+    _reconcile_interrupted_calls(ledger)
+    assert ledger.read() == before
+    assert [c["call_id"] for c in build_report(tmp_path / "t.jsonl")["unknown_calls"]] == ["new"]

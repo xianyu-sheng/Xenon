@@ -32,6 +32,7 @@ from xenon.ledger.projections import (
     delivery_record,
     latest_run_events,
     open_debt_events,
+    tool_call_rows,
 )
 from xenon.ledger.store import Ledger
 from xenon.replay import resolve_ledger
@@ -445,24 +446,15 @@ def build_report(
     )
     # A start without a receipt is the one thing the record says about a crash:
     # some call may have run and nobody knows.  Surface it; never infer success.
-    receipt_calls = {
-        str((item.get("receipt") or {}).get("call_id") or "")
-        for item in receipts
-    }
-    interrupted_by_id = {
-        str(item.get("call_id") or ""): item
-        for item in _all(events, "tool_interrupted")
-    }
     unknown_calls: list[dict[str, Any]] = []
-    for start in _all(events, "tool_started"):
-        call_id = str(start.get("call_id") or "")
-        if not call_id or call_id in receipt_calls:
+    for row in tool_call_rows(events):
+        if not row["started"] or row["receipt"] is not None:
             continue
-        note = interrupted_by_id.get(call_id) or {}
+        note = row["interrupted"][1] if row["interrupted"] else {}
         unknown_calls.append(
             {
-                "call_id": call_id,
-                "tool": str(start.get("tool") or ""),
+                "call_id": row["call_id"],
+                "tool": row["tool"],
                 "outcome": str(note.get("outcome") or "unknown"),
                 "reason": str(note.get("reason") or "no receipt"),
             }

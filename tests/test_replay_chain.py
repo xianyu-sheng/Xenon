@@ -514,3 +514,28 @@ def test_the_cli_stats_command_says_when_the_window_is_empty(
 
     assert main_mod._cmd_stats(_Args()) == 2
     assert "没有账本" in capsys.readouterr().out
+
+
+def test_reused_call_id_preserves_occurrences_and_run_boundaries(tmp_path):
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    _receipt(ledger)
+    _start(ledger)
+    rows = tool_chain(ledger.read(), call_id="c1")["rows"]
+    assert [(r["call"]["seq"], r["call"]["status"]) for r in rows] == [(2, "ok"), (5, "unknown")]
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"objective": "next"})
+    _receipt(ledger)
+    rows = tool_chain(ledger.read(), call_id="c1")["rows"]
+    assert [(r["call"]["seq"], r["call"]["status"]) for r in rows] == [
+        (2, "ok"), (5, "unknown"), (7, "ok")
+    ]
+
+
+def test_ambiguous_same_id_receipt_cannot_pick_a_winner(tmp_path):
+    ledger = _ledger(tmp_path)
+    _start(ledger)
+    _start(ledger)
+    _receipt(ledger)
+    rows = tool_chain(ledger.read(), call_id="c1")["rows"]
+    assert [r["call"]["seq"] for r in rows] == [2, 4, 5]
+    assert all(r["call"]["outcome_unknown"] for r in rows[:2])
