@@ -10,6 +10,7 @@ opens debt and blocks delivery until a fact exists or the user accepts the gap.
 
 from __future__ import annotations
 
+import re
 import shlex
 from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
@@ -134,16 +135,24 @@ def _test_target_match(actual: str, target: str) -> bool:
     )
 
 
-def _limited_test_run(run: TestRun, target: str, *, whole_suite: bool = False) -> bool:
+def _limited_test_run(
+    run: TestRun, target: str, *, whole_suite: bool = False, minimum: int = 1,
+) -> bool:
     """A subset can contradict a broader pass but cannot establish one."""
     try:
         tokens = shlex.split(run.command)
     except ValueError:
         return True
     # Skip the interpreter's module selector, not pytest's marker filter.
+    pytest_command = False
     if len(tokens) >= 3 and tokens[1] == "-m" and tokens[2] in ("pytest", "unittest"):
+        interpreter = tokens[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+        pytest_command = tokens[2] == "pytest" and bool(
+            re.fullmatch(r"python(?:[0-9]+(?:\.[0-9]+)?)?(?:\.exe)?", interpreter)
+        )
         tokens = tokens[3:]
     elif tokens and tokens[0].replace("\\", "/").rsplit("/", 1)[-1] in ("pytest", "py.test", "pytest.exe"):
+        pytest_command = True
         tokens = tokens[1:]
     if whole_suite:
         # Empty target alone is insufficient: a command may name a directory
@@ -167,7 +176,23 @@ def _limited_test_run(run: TestRun, target: str, *, whole_suite: bool = False) -
         return True
     if not target or (not run.target and target == run.framework):
         return False
-    return target not in scopes
+    if target in scopes:
+        return False
+    # A complete file run can prove an individual recorded node. Never infer
+    # a class, an unparameterized group or a per-node count from file totals.
+    path, _, node = target.partition("::")
+    if (
+        not node or minimum != 1 or run.framework != "pytest" or not pytest_command
+        or not path.endswith(".py") or scopes != (path,) or run.target != path
+        or run.case_coverage != "complete" or len(run.cases) != run.tests_run
+        or run.tests_run != run.passed or tokens.count(path) != 1
+        or any(t not in {path, "-q", "-qq", "--quiet", "-v", "-vv", "--verbose", "-s", "-x"}
+               for t in tokens)
+    ):
+        return True
+    passed_nodes = {name for name, status in run.cases
+                    if status == "passed" and name.startswith(path + "::")}
+    return len(passed_nodes) != run.tests_run or target not in passed_nodes
 
 
 def _test_scopes(run: TestRun) -> tuple[str, ...]:
@@ -360,7 +385,9 @@ class ClaimResolver:
                 if not isinstance(run, TestRun) or not _test_matches(run, claim.target):
                     continue
                 incomplete = run.skipped or run.deselected or run.xfailed or run.xpassed
-                limited = _limited_test_run(run, claim.target, whole_suite=whole_suite)
+                limited = _limited_test_run(
+                    run, claim.target, whole_suite=whole_suite, minimum=minimum,
+                )
                 passed = (
                     fact.receipt_status is ReceiptStatus.OK and run.tests_run > 0
                     and run.passed > 0 and not (run.failed or run.errors or run.exit_code)
@@ -385,7 +412,12 @@ class ClaimResolver:
                     elif not limited:
                         pending.discard(scope)
                 if incomplete or limited:
-                    if not passed:
+                    # A new full run of the same file supersedes earlier node
+                    # evidence even when totals agree but the node disappeared.
+                    file, _, node = claim.target.partition("::")
+                    if not passed or (
+                        node and selectors == (file,) and not _limited_test_run(run, file)
+                    ):
                         latest.clear()
                     if not latest:
                         missing = (

@@ -681,3 +681,45 @@ def test_an_edit_step_with_no_change_fact_is_violated(monkeypatch) -> None:
 
     assert verdicts and verdicts[0].status is VerdictStatus.VIOLATED
     assert "no changed file fact" in verdicts[0].reason
+
+
+def test_full_file_proves_only_a_uniquely_observed_node():
+    from dataclasses import replace
+
+    path = "tests/test_cost.py"
+    node = path + "::test_fee[1,2]"
+    peer = path + "::test_fee[2,3]"
+    trace = TestRun(
+        target=path, command=f"python -m pytest {path} -q", tests_run=2, passed=2,
+        cases=((node, "passed"), (peer, "passed")), case_coverage="complete",
+    )
+    resolver = ClaimResolver()
+    claim = _claim(PropositionKind.TEST_PASSED, node)
+    ledger = _ledger()
+    _append(ledger, (trace,))
+    assert resolver.resolve(claim, ledger).status.value == "bound"
+    assert resolver.resolve(
+        _claim(PropositionKind.TEST_PASSED, node, min_passed=2), ledger
+    ).status.value == "unresolved"
+    for target in (path + "::test_fee", node + "_other", "other/" + node):
+        assert resolver.resolve(_claim(PropositionKind.TEST_PASSED, target), ledger).status.value == "unresolved"
+
+    _append(ledger, (FsWrite(paths=("fee.py",)),))
+    assert resolver.resolve(claim, ledger).status.value == "unresolved"
+    for change in (
+        dict(case_coverage="partial"), dict(case_coverage="unavailable"), dict(cases=()),
+        dict(command=f"pytest {path} -k fee"), dict(command=f"pytest {path} --lf"),
+        dict(command=f"pytest --unknown {path}"), dict(command="pytest tests"),
+        dict(command=""), dict(framework="unittest"), dict(target="other.py"),
+        dict(command=f"custom -m pytest {path}"),
+        dict(command=f"custom {path}"), dict(command=f"pytest --unknown=1 {path}"),
+        dict(cases=((node, "passed"), (node, "passed"))),
+        dict(cases=((node, "passed"), (peer, "failed"))),
+        dict(cases=((peer, "passed"),)), dict(tests_run=3), dict(passed=1),
+        dict(exit_code=1), dict(skipped=1), dict(deselected=1),
+    ):
+        ledger = _ledger()
+        _append(ledger, (replace(trace, **change),))
+        assert resolver.resolve(claim, ledger).status.value == "unresolved", change
+    _append(ledger, (trace,), status=ReceiptStatus.TIMEOUT)
+    assert resolver.resolve(claim, ledger).status.value == "unresolved"
