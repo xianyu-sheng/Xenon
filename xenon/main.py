@@ -870,7 +870,13 @@ def _cmd_audit_external(target: str, args: argparse.Namespace) -> int:
 
     import json as _json
 
-    from xenon.external import audit, redact_paths, render_audit, to_report
+    from xenon.external import (
+        TranscriptUnreadable,
+        audit,
+        redact_paths,
+        render_audit,
+        to_report,
+    )
 
     transcript = Path(target).expanduser()
     if not transcript.is_file():
@@ -891,7 +897,7 @@ def _cmd_audit_external(target: str, args: argparse.Namespace) -> int:
             agent=getattr(args, "agent", None) or "",
             confirm_path_scope=redact,
         )
-    except FileNotFoundError as exc:
+    except (OSError, TranscriptUnreadable) as exc:
         console.print(f"[red]{exc}[/red]")
         return 2
     if redact:

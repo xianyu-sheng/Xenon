@@ -24,6 +24,7 @@ file being dirty proves an edit reached disk, never that the edit was right.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import ntpath
 import os
@@ -308,7 +309,7 @@ class TranscriptUnreadable(RuntimeError):
 
 
 def _zstd_decode(raw: bytes, path: Path) -> bytes:
-    """Decompress a zstd frame with whatever this interpreter has.
+    """Decompress a zstd stream with whatever this interpreter has.
 
     Three sources, in order of preference: the 3.14 stdlib
     (``compression.zstd``), the ``zstandard`` package, then the ``zstd``
@@ -316,18 +317,35 @@ def _zstd_decode(raw: bytes, path: Path) -> bytes:
     a compressed log would read as "the agent did nothing".
     """
 
+    invalid = f"{path.name}: incomplete or invalid zstd stream. Export the full session as JSONL."
     try:
-        from compression.zstd import decompress  # type: ignore[import-not-found]
-
-        return decompress(raw)
+        from compression.zstd import ZstdError, decompress  # type: ignore[import-not-found]
     except ImportError:
         pass
+    else:
+        try:
+            return decompress(raw)
+        except (ZstdError, EOFError, ValueError) as exc:
+            raise TranscriptUnreadable(invalid) from exc
     try:
         import zstandard  # type: ignore[import-not-found]
-
-        return zstandard.ZstdDecompressor().decompressobj().decompress(raw)
     except ImportError:
         pass
+    else:
+        # decompressobj stops at a frame boundary. Appended sessions can
+        # contain several frames, including one still being written.
+        chunks = []
+        context = zstandard.ZstdDecompressor()
+        while raw:
+            decoder = context.decompressobj()
+            try:
+                chunks.append(decoder.decompress(raw))
+            except zstandard.ZstdError as exc:
+                raise TranscriptUnreadable(invalid) from exc
+            if not decoder.eof:
+                raise TranscriptUnreadable(invalid)
+            raw = decoder.unused_data
+        return b"".join(chunks)
     binary = shutil.which("zstd")
     if binary:
         done = subprocess.run(  # noqa: S603 - fixed argv, no shell
@@ -346,27 +364,38 @@ def _no_decoder_message(path: Path) -> str:
     )
 
 
+@dataclass(frozen=True)
+class _DecodedTranscript:
+    """An audit-local, in-memory source for adapters that reopen a log."""
+
+    stem: str
+    data: bytes = field(repr=False)
+
+    def open(self, mode: str, *, encoding: str, errors: str) -> io.TextIOWrapper:
+        return io.TextIOWrapper(io.BytesIO(self.data), encoding=encoding, errors=errors)
+
+    def read_text(self, *, encoding: str, errors: str) -> str:
+        return self.data.decode(encoding, errors)
+
+
+def _transcript_source(path: Path | _DecodedTranscript) -> Path | _DecodedTranscript:
+    if isinstance(path, _DecodedTranscript):
+        return path
+    with path.open("rb") as handle:
+        head = handle.read(4)
+        if head != _ZSTD_MAGIC:
+            return path
+        return _DecodedTranscript(path.stem, _zstd_decode(head + handle.read(), path))
+
+
 def _iter_transcript_lines(path: Path) -> Iterator[str]:
-    """Yield the transcript's lines, transparently decompressing zstd.
-
-    Adapters read records, not bytes, so compression is one thing this module
-    owns instead of one thing every adapter re-implements.
-    """
-
+    """Standalone adapter reads also accept zstd, without a second decode."""
     try:
-        with path.open("rb") as handle:
-            head = handle.read(4)
-            if head != _ZSTD_MAGIC:
-                handle.seek(0)
-                for line in handle.read().decode("utf-8", "replace").splitlines():
-                    yield line
-                return
-            raw = head + handle.read()
+        source = _transcript_source(path)
+        with source.open("r", encoding="utf-8", errors="replace") as stream:
+            yield from stream
     except OSError:
         return
-    body = _zstd_decode(raw, path)
-    for line in body.decode("utf-8", "replace").splitlines():
-        yield line
 
 
 def _iter_records(path: Path) -> Iterator[Mapping[str, Any]]:
@@ -711,6 +740,7 @@ def audit(
     # here rather than at module level (which would be circular).
     from xenon.adapters import resolve_adapter
 
+    transcript = _transcript_source(transcript)
     adapter = resolve_adapter(transcript, agent)
     workspace, workspace_source = _resolve_workspace(
         transcript, workspace=workspace, adapter=adapter

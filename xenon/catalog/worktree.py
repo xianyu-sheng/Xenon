@@ -190,7 +190,7 @@ class GitWorktreeProbe:
 
         if not base:
             return self._status_changes()
-        tracked = self._run("diff", "--no-renames", "--name-only", "-z", base, "--")
+        tracked = self._run("diff", "--relative", "--no-renames", "--name-only", "-z", base, "--", ".")
         if tracked is None or tracked.returncode != 0:
             return None
         entries = self._status_entries()
@@ -303,19 +303,27 @@ class GitWorktreeProbe:
     def _status_entries(self) -> tuple[tuple[str, str], ...] | None:
         """(status code, path) for every change, including ``??`` new files."""
 
-        result = self._run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+        result = self._run(
+            "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", "."
+        )
         if result is None or result.returncode != 0:
             return None
-        entries = result.stdout.decode("utf-8", errors="replace").split("\0")
-        pairs: list[tuple[str, str]] = []
-        index = 0
-        while index < len(entries):
-            entry = entries[index]
-            index += 1
-            if len(entry) < 3:
+        if not result.stdout:
+            return ()
+        # Porcelain v1 emits repository-root names even with a pathspec.
+        # Remove exactly Git's cwd prefix before matching or fingerprinting.
+        prefix = self._run("rev-parse", "--show-prefix")
+        if prefix is None or prefix.returncode != 0:
+            return None
+        root = prefix.stdout.removesuffix(b"\n").decode("utf-8", errors="replace")
+        pairs = []
+        for entry in result.stdout.decode("utf-8", errors="replace").split("\0"):
+            if not entry:
                 continue
-            code = entry[:2]
-            pairs.append((code, entry[3:]))
+            path = entry[3:]
+            if not path.startswith(root) or len(path) == len(root):
+                return None
+            pairs.append((entry[:2], path[len(root):]))
         return tuple(pairs)
 
     def _head(self) -> str:

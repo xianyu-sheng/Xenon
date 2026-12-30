@@ -96,3 +96,42 @@ def test_git_rename_delete_recreate_and_restore(tmp_path):
     assert probe.changed_since(base) == ("a",)
     original.write_text("before")
     assert probe.changed_since(base) == ()
+
+
+def test_subdirectory_git_paths_are_workspace_relative(tmp_path):
+    init_git(tmp_path)
+    sub = tmp_path / "pkg"
+    sub.mkdir()
+    (tmp_path / "pkg2").mkdir()
+    for path in ("a.py", "pkg/a.py", "pkg2/a.py"):
+        (tmp_path / path).write_text("old")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "base")
+    base = git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+    probe = GitWorktreeProbe(sub)
+    server = McpServer(workspace=str(sub))
+
+    def verify():
+        return json.loads(server.dispatch(
+            "xenon_verify", {"base": base, "claims": [{"target": "a.py"}]}
+        ))["verdict"]
+
+    for path in ("a.py", "pkg2/a.py"):
+        (tmp_path / path).write_text("outside")
+    assert probe.probe().dirty_paths == probe.changed_since(base) == ()
+    assert verify() == "contradicted"
+    (sub / "a.py").write_text("inside")
+    assert probe.probe().dirty_paths == probe.changed_since(base) == ("a.py",)
+    assert verify() == "verified"
+    (sub / "new").write_text("untracked")
+    assert set(probe.probe().created_paths) == {"new"}
+    git(sub, "mv", "a.py", "b.py")
+    assert set(probe.changed_since(base)) == {"a.py", "b.py", "new"}
+    git(sub, "commit", "-qm", "rename", "--", ".")
+    assert probe.changed_since("") == ("new",)
+    assert set(probe.changed_since(base)) == {"a.py", "b.py", "new"}
+    assert probe.known_paths(["a.py", "b.py", "new", "pkg2/a.py"], base=base) == {
+        "a.py", "b.py", "new"
+    }
+    git(sub, "rm", "-q", "b.py")
+    assert set(probe.probe().dirty_paths) == {"b.py", "new"}
