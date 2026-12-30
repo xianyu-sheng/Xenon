@@ -110,3 +110,30 @@ def test_missing_or_broken_sidecar_is_not_evidence(tmp_path):
     for data in ('{"cases":', '{"cases":[["t","forged"]]}', '{"cases":[5]}'):
         path.write_text(data)
         assert _read_case_report(path) == {}
+
+
+def test_file_run_can_confirm_the_requested_node_but_not_its_neighbour(tmp_path):
+    from xenon.kernel.contracts import Claim, ClaimSource, PropositionKind
+    from xenon.kernel.controller import ClaimResolver
+
+    path = tmp_path / "test_cart.py"
+    path.write_text("def test_threshold(): pass\ndef test_free(): pass\n")
+    ledger = Ledger.in_memory("t1")
+    ledger.append_receipt(run(tmp_path, "-q"))
+
+    def status(target):
+        claim = Claim(id="test", kind=PropositionKind.TEST_PASSED,
+                      target=target, source=ClaimSource.LLM)
+        return ClaimResolver().resolve(claim, ledger).status.value
+
+    assert status("test_cart.py::test_threshold") == "bound"
+    assert status("test_cart.py::test_threshold_other") == "unresolved"
+    assert status("test_cart.py") == "bound"
+    # A second full run with identical totals no longer contains this node.
+    path.write_text("def test_new(): pass\ndef test_free(): pass\n")
+    ledger.append_receipt(run(tmp_path, "-q"))
+    assert status("test_cart.py::test_threshold") == "unresolved"
+    assert status("test_cart.py::test_new") == "bound"
+    path.write_text("def test_threshold(): assert False\ndef test_free(): pass\n")
+    ledger.append_receipt(run(tmp_path, "-q"))
+    assert status("test_cart.py::test_threshold") == "unresolved"

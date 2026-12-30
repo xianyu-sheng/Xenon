@@ -870,8 +870,9 @@ Rules:
   file, and the predicate was already satisfied.
 - Use expects only for claims a deterministic receipt can prove; otherwise leave
   them empty and let V2 audit report the gap.
-- A `test_passed` target MUST be one specific test file (e.g.
-  `tests/test_x.py`), never a directory such as `tests`: a directory-wide pass
+- A `test_passed` target MUST name a specific test file or pytest node.
+  Preserve an explicitly requested node such as `tests/test_x.py::test_add`
+  in both test_paths and the target. Never use a directory: a directory-wide pass
   only proves the pre-existing suite still passes, not that this run's change
   works.
 - For a feature or bugfix, use the requested regression test if supplied.
@@ -906,8 +907,8 @@ Rules:
   delimiter, quotes, explanation or Markdown. For example, for color=blue
   and a request for the value alone, use "answer":"blue".
 - Do not claim file_changed/test_passed/commit_created unless a receipt proves it.
-- A `test_passed` claim must name the specific test file that passed; a
-  directory (e.g. `tests`) proves nothing new and must not be claimed.
+- Name the specific test file or exact pytest node supported by the receipt
+  in a `test_passed` claim. Never promote one node to a file or directory pass.
 - Never claim a commit or push; the finalizer owns delivery commits.
 - If the working set is insufficient, say what is missing instead of guessing.
 """
