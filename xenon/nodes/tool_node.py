@@ -1050,7 +1050,7 @@ class ToolNode(
             # Match complete credential directories as well as legacy suffixes.
             name_lower = resolved.name.lower()
             for sensitive in _USER_SENSITIVE:
-                if f"/{sensitive}/" in resolved_normalized or name_lower.endswith(sensitive):
+                if f"/{sensitive}/" in resolved_normalized or sensitive in name_lower:
                     raise SecurityError(f"禁止写入敏感文件: {resolved}")
         else:
             # A13: 读取操作也禁止凭证等高敏感文件，防 prompt 注入诱导泄露凭证

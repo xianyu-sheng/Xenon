@@ -72,11 +72,26 @@ class TestSymlinkFenceEscape:
             result = node._refactor(AgentContext())
             assert not result["success"] and "路径越界" in result["error"]
             assert source.read_text(encoding="utf-8") == original
-        for path in (".config/gh/hosts.yml", ".docker/config.json", ".ssh/config"):
+        for path in (
+            ".config/gh/hosts.yml",
+            ".docker/config.json",
+            ".ssh/config",
+            "credentials.yaml",
+            "credentials.yml",
+            "credentials.json",
+            "nested/credentials.yaml",
+            "CrEdEnTiAlS.YaMl",
+            "my-credentials.yaml",
+            "user-credentials-template.yaml",
+            "credentials-notes.txt",
+        ):
             with pytest.raises(SecurityError):
                 node._validate_path(path, for_write=True)
         assert node._validate_path(".config/ghost/test", for_write=True) == (
             workspace / ".config/ghost/test"
+        ).resolve()
+        assert node._validate_path("user-config.yaml", for_write=True) == (
+            workspace / "user-config.yaml"
         ).resolve()
 
     def test_write_through_symlink_is_blocked(self, fenced):
