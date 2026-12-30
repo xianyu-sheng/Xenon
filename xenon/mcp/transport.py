@@ -17,11 +17,13 @@ import socket
 import subprocess
 import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 import httpx
 
+from xenon.nodes.network_security import build_pinned_request
 from xenon.utils.llm_client import _create_http_client
 
 logger = logging.getLogger(__name__)
@@ -590,8 +592,16 @@ class SSETransport(MCPTransport):
             "Cache-Control": "no-store",
         }
         stream_timeout = httpx.Timeout(self.connect_timeout, read=None)
-        with self._client.stream(
-            "GET", self.url, headers=headers, timeout=stream_timeout, follow_redirects=False
+        request = build_pinned_request(
+            self._client,
+            "GET",
+            self.url,
+            headers=headers,
+            timeout=stream_timeout,
+            allow_loopback=True,
+        )
+        with closing(
+            self._client.send(request, stream=True, follow_redirects=False)
         ) as resp:
             resp.raise_for_status()
             stream = resp.extensions.get("network_stream")
@@ -737,13 +747,16 @@ class SSETransport(MCPTransport):
             "Content-Type": "application/json",
         }
         try:
-            resp = self._client.post(
+            request = build_pinned_request(
+                self._client,
+                "POST",
                 self._post_url,
-                follow_redirects=False,
-                json=dict(message),
                 headers=headers,
+                json=dict(message),
                 timeout=self.timeout,
+                allow_loopback=True,
             )
+            resp = self._client.send(request, follow_redirects=False)
             resp.raise_for_status()
         except Exception as exc:  # noqa: BLE001 — one error type for callers
             self._last_error = f"MCP SSE 发送失败：{exc}"

@@ -119,7 +119,9 @@ def ssrf_check_url(url: str) -> tuple[bool, str]:
     return address is not None, reason
 
 
-def _validated_connection_address(host: str) -> tuple[str | None, str]:
+def _validated_connection_address(
+    host: str, *, allow_loopback: bool = False
+) -> tuple[str | None, str]:
     """Resolve a host once and return an address safe to use for this hop."""
     ips = resolve_host_ips(host)
     if not ips:
@@ -131,11 +133,16 @@ def _validated_connection_address(host: str) -> tuple[str | None, str]:
         except ValueError:
             continue
         public_ip = getattr(ip, "ipv4_mapped", None) or ip
+        if allow_loopback and ip.is_loopback:
+            parsed_ips.append(ip)
+            continue
         if is_internal_ip(ip) or not public_ip.is_global:
             return None, f"禁止访问内网/保留地址: {host} -> {ip_string}"
         parsed_ips.append(ip)
     if not parsed_ips:
         return None, f"无法解析 host: {host}"
+    if allow_loopback and any(not ip.is_loopback for ip in parsed_ips):
+        return None, f"本地 MCP 地址解析到了非 loopback 地址: {host}"
     # Resolve and validate the full answer set, then use one exact validated
     # address. HTTPX must never resolve the original hostname a second time.
     return str(parsed_ips[0]), ""
@@ -150,6 +157,55 @@ def _host_header(url) -> str:
     if port is not None and port != default_port:
         return f"{host}:{port}"
     return host
+
+
+def _is_explicit_loopback_host(host: str) -> bool:
+    if host.casefold() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def build_pinned_request(
+    client,
+    method: str,
+    url: str,
+    headers: dict | None = None,
+    *,
+    allow_loopback: bool = False,
+    **request_kwargs,
+):
+    """Build a request whose socket target is the address validated for its URL.
+
+    Callers that explicitly configured a local loopback MCP server may opt in
+    to loopback addresses. A hostname that happens to resolve to loopback does
+    not receive that exception unless its configured URL is itself localhost.
+    """
+    import httpx
+
+    original_url = httpx.URL(url)
+    host = original_url.host or ""
+    address, reason = _validated_connection_address(
+        host,
+        allow_loopback=allow_loopback and _is_explicit_loopback_host(host),
+    )
+    if address is None:
+        raise SSRFRedirectError(f"{url}: {reason}")
+    target_url = original_url.copy_with(host=address)
+    pinned_headers = dict(headers) if headers else {}
+    pinned_headers["Host"] = _host_header(original_url)
+    extensions = dict(request_kwargs.pop("extensions", {}) or {})
+    if original_url.scheme == "https":
+        extensions["sni_hostname"] = host
+    return client.build_request(
+        method,
+        target_url,
+        headers=pinned_headers,
+        extensions=extensions,
+        **request_kwargs,
+    )
 
 
 def fetch_with_redirect_check(
@@ -183,18 +239,7 @@ def fetch_with_redirect_check(
             ok, reason = checker(current)
             if not ok:
                 raise SSRFRedirectError(f"{current}: {reason}")
-        address, reason = _validated_connection_address(current_url.host or "")
-        if address is None:
-            raise SSRFRedirectError(f"{current}: {reason}")
-        target_url = current_url.copy_with(host=address)
-        pinned_headers = dict(request_headers)
-        pinned_headers["Host"] = _host_header(current_url)
-        extensions = (
-            {"sni_hostname": current_url.host} if current_url.scheme == "https" else {}
-        )
-        request = client.build_request(
-            "GET", target_url, headers=pinned_headers, extensions=extensions
-        )
+        request = build_pinned_request(client, "GET", current, request_headers)
         response = client.send(request, stream=max_body_bytes is not None)
         # Keep public response metadata in the requested URL coordinate system
         # even though the socket target is the validated IP.

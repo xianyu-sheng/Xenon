@@ -17,8 +17,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 import pytest
 
+import xenon.mcp.transport as transport_module
 from xenon.mcp.transport import SSETransport
 
 pytestmark = pytest.mark.usefixtures("loopback_only")
@@ -295,9 +297,18 @@ def test_a_replay_with_the_same_event_id_is_dropped(sse_server: _SSEServer) -> N
         transport.close()
 
 
-def test_a_dropped_stream_reconnects_and_keeps_working(sse_server: _SSEServer) -> None:
+def test_a_dropped_stream_reconnects_and_keeps_working(
+    sse_server: _SSEServer, monkeypatch
+) -> None:
     """The server closes the stream after one answer; the next call still works."""
 
+    resolved_hosts: list[str] = []
+
+    def resolve(host: str) -> list[str]:
+        resolved_hosts.append(host)
+        return ["127.0.0.1"]
+
+    monkeypatch.setattr("xenon.nodes.network_security.resolve_host_ips", resolve)
     sse_server.die_after_responses = 1
     transport = SSETransport(
         sse_server.url, timeout=5, connect_timeout=5, max_reconnects=3
@@ -335,6 +346,8 @@ def test_a_dropped_stream_reconnects_and_keeps_working(sse_server: _SSEServer) -
         thread2.join(timeout=6)
         assert second["result"]["result"] == {"content": "ok"}
         assert len(sse_server.sessions) >= 2, "重连必须重新握手"
+        assert len(resolved_hosts) >= 4, "每次 GET/POST 连接都必须重新解析"
+        assert set(resolved_hosts) == {"127.0.0.1"}
     finally:
         transport.close()
 
@@ -651,3 +664,106 @@ def test_client_transport_status_degrades_safely() -> None:
 
     broken = MCPClient(_BrokenStatus())  # type: ignore[arg-type]
     assert broken.transport_status()["transport"] == "unknown"
+
+
+class _EndpointStream(httpx.SyncByteStream):
+    def __init__(self) -> None:
+        self.closed = threading.Event()
+
+    def __iter__(self):
+        yield b"event: endpoint\ndata: /messages\n\n"
+        self.closed.wait(timeout=5)
+
+    def close(self) -> None:
+        self.closed.set()
+
+
+def _mock_sse_client(calls: list[httpx.Request]) -> httpx.Client:
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=_EndpointStream(),
+                request=request,
+            )
+        return httpx.Response(202, request=request)
+
+    return httpx.Client(
+        transport=httpx.MockTransport(respond),
+        trust_env=False,
+        timeout=None,
+    )
+
+
+def test_post_revalidates_dns_after_sse_endpoint_discovery(monkeypatch) -> None:
+    calls: list[httpx.Request] = []
+    resolutions: list[str] = []
+
+    def resolve(host: str) -> list[str]:
+        resolutions.append(host)
+        return ["93.184.216.34"] if len(resolutions) == 1 else ["127.0.0.1"]
+
+    monkeypatch.setattr(
+        transport_module,
+        "_create_http_client",
+        lambda **_: _mock_sse_client(calls),
+    )
+    monkeypatch.setattr("xenon.nodes.network_security.resolve_host_ips", resolve)
+    transport = SSETransport(
+        "https://mcp.example/sse",
+        headers={"Authorization": "Bearer secret"},
+        timeout=2,
+    )
+    try:
+        with pytest.raises(RuntimeError, match="MCP SSE 发送失败"):
+            transport.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        assert resolutions == ["mcp.example", "mcp.example"]
+        assert len(calls) == 1
+        assert calls[0].url.host == "93.184.216.34"
+        assert calls[0].headers["host"] == "mcp.example"
+        assert calls[0].extensions["sni_hostname"] == "mcp.example"
+    finally:
+        transport.close()
+
+
+def test_non_loopback_hostname_resolving_to_loopback_is_rejected(monkeypatch) -> None:
+    calls: list[httpx.Request] = []
+    monkeypatch.setattr(
+        transport_module, "_create_http_client", lambda **_: _mock_sse_client(calls)
+    )
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["127.0.0.1"],
+    )
+    transport = SSETransport(
+        "https://attacker.example/sse", connect_timeout=0.1, max_reconnects=0
+    )
+    try:
+        with pytest.raises(RuntimeError, match="MCP SSE 握手失败"):
+            transport._ensure_ready()
+        assert not calls
+    finally:
+        transport.close()
+
+
+def test_non_loopback_sse_post_pins_the_validated_address(monkeypatch) -> None:
+    calls: list[httpx.Request] = []
+    monkeypatch.setattr(
+        transport_module, "_create_http_client", lambda **_: _mock_sse_client(calls)
+    )
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
+    transport = SSETransport("https://mcp.example/sse", timeout=2)
+    try:
+        transport.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        assert len(calls) == 2
+        for request in calls:
+            assert request.url.host == "93.184.216.34"
+            assert request.headers["host"] == "mcp.example"
+            assert request.extensions["sni_hostname"] == "mcp.example"
+    finally:
+        transport.close()
