@@ -69,7 +69,7 @@ def check_mcp(path, result, integrity, calls, broken):
     print("CLI and MCP agree", status["evidence_status"], dict(calls), file=sys.stderr)
 
 
-def exercise(root, broken):
+def exercise(root, broken, *, instrument=None):
     repo = root / "workspace"
     for name in ("calc", "tests"):
         (repo / name).mkdir(parents=True)
@@ -101,8 +101,9 @@ def exercise(root, broken):
     cli = (sys.executable, "-m", "xenon.main")
     profile = root / "exec.prof"
     flags = ("-m", "cProfile", "-o", profile) if "--profile" in sys.argv else ()
+    command = (cli[0], *flags, *cli[1:]) if instrument is None else instrument
     run(
-        cli[0], *flags, *cli[1:],
+        *command,
         "exec",
         "--plan",
         path,

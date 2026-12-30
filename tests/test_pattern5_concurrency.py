@@ -398,22 +398,14 @@ def test_lock_prevents_race_condition():
     """验证 ContextManager 的锁真正防止了数据竞争。"""
     ctx_mgr = ContextManager(max_tokens=128000)
 
-    # 创建一个计数器来检测竞态条件
-    # 如果没有锁保护，并发修改会导致丢失更新
-    read_counts = []
+    # 两次无锁读取之间允许其他线程写入。只检查所有写入完成后的内容和轮次顺序。
     errors = []
     barrier = threading.Barrier(10)
 
     def worker(i):
         try:
             barrier.wait(timeout=2.0)
-            # 读取当前长度
-            before = len(ctx_mgr.history)
-            # 添加消息
             ctx_mgr.add_message("user", f"Test {i}")
-            # 再次读取
-            after = len(ctx_mgr.history)
-            read_counts.append((before, after))
         except Exception as e:
             errors.append(e)
 
@@ -423,9 +415,7 @@ def test_lock_prevents_race_condition():
     for t in threads:
         t.join(timeout=5.0)
 
+    assert not any(t.is_alive() for t in threads)
     assert not errors, f"竞态条件测试有错误: {errors}"
-    assert len(ctx_mgr.history) == 10, f"期望10条消息，实际 {len(ctx_mgr.history)}"
-
-    # 验证每次读取都是一致的（after = before + 1）
-    for before, after in read_counts:
-        assert after == before + 1, f"检测到不一致: before={before}, after={after}"
+    assert sorted(turn.content for turn in ctx_mgr.history) == [f"Test {i}" for i in range(10)]
+    assert [turn.turn_index for turn in ctx_mgr.history] == list(range(1, 11))
