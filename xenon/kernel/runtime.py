@@ -69,8 +69,8 @@ from xenon.kernel.contracts import (
     has_written_payload,
     written_paths,
 )
+from xenon.kernel.controller import Fact, implied_obligations, index_facts
 from xenon.kernel.controller import VerificationController as DefaultController
-from xenon.kernel.controller import implied_obligations, index_facts
 from xenon.kernel.finalize import FinalizeDecision, FinalizeGuard
 from xenon.kernel.lookup import answer_fact
 from xenon.kernel.lookup import request as lookup_request
@@ -2069,11 +2069,13 @@ class LoopRuntime:
     def _task_id(self) -> str:
         return self._spec.task_id if self._spec is not None else ""
 
-    def _verified_paths(self) -> tuple[str, ...]:
+    def _verified_paths(self, facts: tuple[Fact, ...] | None = None) -> tuple[str, ...]:
         if self._spec is None:
             return ()
         paths: set[str] = set()
-        for fact in index_facts(self._ledger):
+        if facts is None:
+            facts = index_facts(self._ledger)
+        for fact in facts:
             if fact.seq <= self._run_start_seq:
                 continue
             effect = fact.effect
@@ -2489,20 +2491,28 @@ class LoopRuntime:
         if not self._preflight_delivery(claims):
             return None
         existing = self._last_commit_sha()
-        verified = self._verified_paths()
+        # One staging attempt, one fact tuple. Never retain it across attempts.
+        tip = self._readonly.watermark()
+        facts = index_facts(self._readonly)
+        verified = self._verified_paths(facts)
         baseline = self._baseline_paths()
         attributed = self._attributed_paths()
         if not verified and not existing:
             return None
         # Do not stage files whose last write/delete facts are already stale.
         # The normal postflight check still owns the final verdict.
-        precheck = self._finalize.check(
-            self._readonly,
+        guard = self._finalize
+        if type(guard) is FinalizeGuard:
+            check, source = guard._check_facts, facts
+        else:
+            check, source = guard.check, self._readonly
+        precheck = check(
+            source,
             since_seq=self._run_start_seq,
             workspace=self._spec.workspace,
             allow_push=self._spec.allow_push,
         )
-        if not precheck.accepted:
+        if not precheck.accepted or self._readonly.watermark() != tip:
             return None
         self._append(
             EventKind.DELIVERY_ATTEMPTED,
