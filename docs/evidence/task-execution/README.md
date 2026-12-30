@@ -171,3 +171,22 @@ intake_recorded 的 protected_paths 是否包含 `<test-files>`，再核对只�
 ```sh
 python -m pytest -q tests/e2e/test_execution_trace.py tests/test_execution_benchmark_metrics.py tests/test_execution_policy.py
 ```
+
+## 多个 pytest 目标（#616）
+
+在 21e2223 上，以独立 Codex 子代理只回答 Xenon 消息的方式执行跨文件账单任务。
+源码修改和两个原测试均已正确完成，但第 10 条计划记录把两个测试路径追加成
+一个逗号拼接目标。第 94 条回执有两个通过节点，第 99 条仍拒绝该拼接目标。
+重复测试与重规划后，试验在 19 次回答的预算处停止，没有提交。
+
+运行时现在为每个计划目标单独补齐必需预期，保留已有的严格预期。不拆分目标中的
+逗号，不改变控制器的证据规则。真实 Gateway、pytest 和 Git 对照中，两个文件
+都通过时可以交付，漏跑第二个或第二个失败时仍不交付。原测试字节保持不变。
+
+```sh
+python -m pytest -q tests/kernel/test_plan_runtime.py tests/e2e/test_multiple_test_targets.py
+```
+
+Windows、Python 3.12.4 上 66 项通过。该修复只解决计划目标的组合。
+相同账单提案随后暴露了另一个问题，用户请求的 pytest tests 被需求提取层记成
+泛化的 pytest 验收，仍需另行修复。不能把本次专项通过计为账单任务已交付。
