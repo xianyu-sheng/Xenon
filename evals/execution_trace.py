@@ -189,8 +189,8 @@ def exercise(case, root, *, omitted=None, retry=False):
     )
 
 
-def main():
-    ok = True
+def delivery_cases():
+    """Shared inputs for the CLI and the offline end-to-end CI job."""
     cases = [(case, None) for case in bench.CASES.values()]
     original = bench.CASES["rename_function"]
     for missing in ("test_utils.py", "other.py"):
@@ -199,7 +199,12 @@ def main():
             + original.objective
         )
         cases.append((replace(original, objective=objective), missing))
-    for case, missing in cases:
+    return cases
+
+
+def main():
+    ok = True
+    for case, missing in delivery_cases():
         with tempfile.TemporaryDirectory() as root:
             result = exercise(case, Path(root), omitted=missing)
             print(json.dumps(result), flush=True)

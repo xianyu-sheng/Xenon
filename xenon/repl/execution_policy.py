@@ -166,9 +166,15 @@ _MUTATION_VERBS = (
     r"|改(?:代码|文件|脚本|模块|配置|项目|仓库|README|readme|这个|该|当前|"
     r"任何|所有|它|其))"
 )
+# Keep the extra negations local to tests. A general "不能" may describe
+# a bug. The English noun must end the clause, not start tests/foo or tests.py.
 _NO_TEST_WRITE = re.compile(
-    _NEG_WORDS + r"(?:再)?(?:修改|改动|改|动|碰|删掉|删除|重写|覆盖)\s*"
+    r"(?:" + _NEG_WORDS + r"|不能|不允许)(?:再)?(?:修改|编辑|改动|改|动|碰|删掉|删除|重写|覆盖)\s*"
     r"(?:单元)?测试(?:文件|用例|代码)?(?=$|[\s，。；、！？,;.!?]|但|并|然后|来绕过)"
+    r"|\b(?:do\s+not|don't|never|must\s+not)\s+(?:edit|modify|change|touch|update|delete|remove)\s+"
+    r"(?:(?:any|the)\s+)?(?:unit\s+)?(?:tests|test\s+(?:files?|cases?))"
+    r"(?=\s*(?:$|[，。；、！？,;!?]|\.(?:\s|$)))",
+    re.IGNORECASE,
 )
 # A standalone remote constraint has no local file target. Keep the negated
 # verb in _NO_WRITE so it cannot contribute a positive creation signal.
