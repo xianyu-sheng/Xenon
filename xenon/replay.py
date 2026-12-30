@@ -27,6 +27,7 @@ from xenon.ledger.projections import (
     delivery_record,
     latest_run_events,
     open_debt_events,
+    tool_call_rows,
 )
 from xenon.mcp.checkpoints import MATCH_LINE_CAP
 
@@ -996,57 +997,8 @@ def _kind_of(event: Any) -> str:
 
 
 def _tool_calls(events: Sequence[Any]) -> list[dict[str, Any]]:
-    """Every dispatched call, paired with its receipt or marked unknown."""
-
-    started: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for event in events:
-        kind = _kind_of(event)
-        payload = _payload(event)
-        if kind == "tool_started":
-            call = str(payload.get("call_id") or "")
-            if not call:
-                continue
-            started[call] = {
-                "call_id": call,
-                "tool": str(payload.get("tool") or ""),
-                "params": payload.get("params") or {},
-                "start_seq": int(getattr(event, "seq", 0) or 0),
-                "step_id": getattr(event, "step_id", None) or "",
-                "receipt": None,
-                "interrupted": None,
-            }
-            order.append(call)
-        else:
-            # A receipt nests its identity: {"receipt": {...}, "fact_ids": [...]}.
-            receipt_body = payload.get("receipt") if kind == "tool_receipt" else None
-            raw_call = (
-                (receipt_body or {}).get("call_id")
-                if kind == "tool_receipt"
-                else payload.get("call_id")
-            )
-            if kind not in {"tool_receipt", "tool_interrupted"} or not raw_call:
-                continue
-            call = str(raw_call)
-            row = started.get(call)
-            if row is None:  # a receipt whose start was compacted away
-                row = {
-                    "call_id": call,
-                    "tool": str(payload.get("tool") or ""),
-                    "params": {},
-                    "start_seq": int(getattr(event, "seq", 0) or 0),
-                    "step_id": getattr(event, "step_id", None) or "",
-                    "receipt": None,
-                    "interrupted": None,
-                }
-                started[call] = row
-                order.append(call)
-            slot = int(getattr(event, "seq", 0) or 0), payload
-            if kind == "tool_receipt":
-                row["receipt"] = slot
-            else:
-                row["interrupted"] = slot
-    return [started[call] for call in order]
+    """Preserve every occurrence, including receipt-only legacy records."""
+    return tool_call_rows(events)
 
 
 def _vetoed_attempts(

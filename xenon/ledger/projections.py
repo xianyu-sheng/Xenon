@@ -52,6 +52,69 @@ def latest_run_events(events: tuple[Event, ...]) -> tuple[Event, ...]:
     return events
 
 
+def tool_call_rows(events: Iterable[Event]) -> list[dict[str, Any]]:
+    """Pair each start with at most one later terminal event in its run.
+
+    Preserve orphan receipts for historical replay. Overlapping starts with the
+    same ID have ambiguous ownership, so do not infer a successful pairing.
+    A recovery record can identify a particular start by its ledger sequence.
+    """
+    rows: list[dict[str, Any]] = []
+    pending: dict[str, dict[int, dict[str, Any]]] = {}
+    seen: set[str] = set()
+    for event in events:
+        kind = event.kind
+        if kind == EventKind.TASK_STARTED:
+            pending.clear()
+            seen.clear()
+            continue
+        if kind not in (EventKind.TOOL_STARTED, EventKind.TOOL_RECEIPT, EventKind.TOOL_INTERRUPTED):
+            continue
+        payload = event.payload
+        receipt = kind == EventKind.TOOL_RECEIPT
+        info = payload.get("receipt") if receipt else payload
+        if not isinstance(info, Mapping):
+            continue
+        call = str(info.get("call_id") or "")
+        if not call:
+            continue
+        tool = str(info.get("tool") or "")
+        started = kind == EventKind.TOOL_STARTED
+        if not started:
+            bucket = pending.get(call, {})
+            start_seq = None if receipt else payload.get("start_seq")
+            if start_seq is None and len(bucket) == 1:
+                start_seq = next(iter(bucket))
+            match = bucket.get(start_seq) if type(start_seq) is int else None
+            if match is not None and (not tool or not match["tool"] or tool == match["tool"]):
+                match["receipt" if receipt else "interrupted"] = (event.seq, payload)
+                del bucket[start_seq]
+                if not bucket:
+                    del pending[call]
+                continue
+            # Old serial gateways could mint a different receipt ID. Avoid
+            # inventing an interruption, but give no verification credit.
+            if receipt and call not in seen and len(pending) == 1:
+                only = next(iter(pending.values()))
+                if len(only) == 1:
+                    prior = next(iter(only.values()))
+                    if tool and prior["tool"] == tool:
+                        prior["legacy_receipt"] = True
+        row = {
+            "call_id": call, "tool": tool,
+            "params": (payload.get("params") or {}) if started else {},
+            "start_seq": event.seq, "step_id": getattr(event, "step_id", None) or "",
+            "started": started, "legacy_receipt": False,
+            "receipt": (event.seq, payload) if receipt else None,
+            "interrupted": (event.seq, payload) if kind == EventKind.TOOL_INTERRUPTED else None,
+        }
+        rows.append(row)
+        seen.add(call)
+        if started:
+            pending.setdefault(call, {})[event.seq] = row
+    return rows
+
+
 def open_debt_events(events: Iterable[Event]) -> list[Event]:
     """Current obligations in opening order, retaining the actual source events.
 

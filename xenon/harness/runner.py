@@ -36,6 +36,7 @@ from xenon.kernel.runtime import LoopRuntime
 from xenon.kernel.strategies import LoopProfile
 from xenon.ledger.events import EventKind, EventSource, canonical_json
 from xenon.ledger.paths import ledger_root
+from xenon.ledger.projections import latest_run_events, tool_call_rows
 from xenon.ledger.store import Ledger, open_shared
 
 # Steps are the last-resort brake, not the primary one: the deterministic loop
@@ -111,32 +112,12 @@ def _reconcile_interrupted_calls(ledger: Ledger) -> None:
     plan awaiting approval are both no-ops.
     """
 
-    events = ledger.read()
-    pending: dict[str, Any] | None = None
-    unmatched: list[dict[str, Any]] = []
-
-    # Calls are dispatched serially: a start is closed by the next receipt (or
-    # by an explicit interrupted record).  Pairing by position is exact here and
-    # also tolerates a gateway that mints its own call id instead of using the
-    # one it was given.
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if event.kind is EventKind.TOOL_STARTED:
-            if pending is not None:
-                unmatched.append(pending)
-            pending = payload
-        elif event.kind is EventKind.TOOL_RECEIPT:
-            pending = None
-        elif event.kind is EventKind.TOOL_INTERRUPTED:
-            pending = None
-    if pending is not None:
-        unmatched.append(pending)
-
-    for payload in unmatched:
-        call_id = str(payload.get("call_id") or "")
-        if not call_id:
+    events = latest_run_events(tuple(ledger.read()))
+    for row in tool_call_rows(events):
+        if not row["started"] or row["receipt"] or row["interrupted"] or row["legacy_receipt"]:
             continue
-        tool = str(payload.get("tool") or "")
+        call_id = row["call_id"]
+        tool = row["tool"]
         ledger.append(
             EventKind.TOOL_INTERRUPTED,
             EventSource.RUNTIME,
@@ -146,6 +127,7 @@ def _reconcile_interrupted_calls(ledger: Ledger) -> None:
                 "outcome": "unknown",
                 "reason": "process ended before a receipt was written",
                 "reconciled": True,
+                "start_seq": row["start_seq"],
             },
         )
         ledger.append(

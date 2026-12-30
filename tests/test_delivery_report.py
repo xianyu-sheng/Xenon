@@ -848,3 +848,13 @@ def test_second_report_sees_events_appended_after_the_first(tmp_path: Path) -> N
     second = build_report(path)
     assert second["integrity"]["events"] == first["integrity"]["events"] + 1
     assert second["integrity"]["valid"]
+
+
+def test_an_earlier_receipt_does_not_prove_a_later_start(tmp_path):
+    path = _bound_delivery(tmp_path, "verified", before_delivery=(
+        EventKind.TOOL_STARTED, EventSource.RUNTIME, {"call_id": "c", "tool": "edit"},
+    ))
+    report = build_report(path)
+    assert report["status"]["delivered"]
+    assert not report["status"]["answer_verified"]
+    assert [call["call_id"] for call in report["unknown_calls"]] == ["c"]
