@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from collections import deque
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -339,10 +340,30 @@ def _failed_paths(delivery: Mapping[str, Any]) -> list[str]:
     return sorted({item["path"] for item in delivery.get("failed_file_effects", ())})
 
 
-def _check_bindings(events: Sequence[Any]) -> dict[str, Mapping[str, Any]]:
-    """Replay each recorded binding against facts available at resolution time."""
-    proposals: dict[str, Mapping[str, Any]] = {}
-    resolutions: dict[str, Mapping[str, Any]] = {}
+def _check_bindings(
+    events: Sequence[Any],
+) -> list[tuple[Mapping[str, Any], Mapping[str, Any] | None]]:
+    """Pair each proposal with its own resolution, then replay that binding.
+
+    The runtime records a batch of proposals first and then one resolution per
+    proposal, in the same order.  A claim id may repeat within a run, so
+    resolutions are matched by occurrence (the oldest unpaired proposal with
+    that id), never by id alone: an id-keyed map let the last row win for every
+    claim sharing the id.  Each bound row is re-derived against its own
+    proposal's target, so a fact can only ever back the claim it matches.
+
+    A resolution left over after every proposal with its id has been paired is
+    a conflict: the id is held as unresolved, in either order, rather than
+    letting the extra record quietly pass or fail a claim.
+
+    Returns ``(proposal, resolution)`` in proposal order; ``resolution`` is
+    ``None`` when nothing was recorded for that proposal.
+    """
+    proposals: list[Mapping[str, Any]] = []
+    outcomes: list[Mapping[str, Any] | None] = []
+    keys: list[str] = []
+    waiting: dict[str, deque[int]] = {}
+    conflicted: set[str] = set()
     facts = None
     for event in events:
         kind = _kind(event)
@@ -351,13 +372,24 @@ def _check_bindings(events: Sequence[Any]) -> dict[str, Mapping[str, Any]]:
         row = _payload(event)
         key = str(row.get("claim_id") or row.get("id") or "")
         if kind == "claim_proposed":
-            proposals[key] = row
-            resolutions.pop(key, None)
+            waiting.setdefault(key, deque()).append(len(proposals))
+            proposals.append(row)
+            outcomes.append(None)
+            keys.append(key)
             continue
+        if key not in waiting:
+            continue  # a resolution with no proposal at all backs no claim
+        if not waiting[key]:
+            # More resolutions than proposals for this id.  The extra one cannot
+            # be assigned to a proposal, so it must not be dropped: every claim
+            # sharing the id is held as unresolved below.
+            conflicted.add(key)
+            continue
+        index = waiting[key].popleft()
         if row.get("status") != "bound":
-            resolutions[key] = row
+            outcomes[index] = row
             continue
-        proposal = proposals.get(key, {})
+        proposal = proposals[index]
         try:
             if facts is None:
                 facts = facts_from_events(events)
@@ -377,11 +409,17 @@ def _check_bindings(events: Sequence[Any]) -> dict[str, Mapping[str, Any]]:
             )
         except (KeyError, TypeError, ValueError, AttributeError):
             valid = False
-        resolutions[key] = row if valid else {
+        outcomes[index] = row if valid else {
             "status": "unresolved",
             "reason": "recorded binding is not supported by this run's facts",
         }
-    return resolutions
+    for index, key in enumerate(keys):
+        if key in conflicted:
+            outcomes[index] = {
+                "status": "unresolved",
+                "reason": "conflicting resolutions are recorded for this claim id",
+            }
+    return list(zip(proposals, outcomes, strict=True))
 
 
 def build_report(
@@ -429,20 +467,28 @@ def build_report(
                 "reason": str(note.get("reason") or "no receipt"),
             }
         )
-    claims = _all(events, "claim_proposed")
-    resolutions = _check_bindings(events)
+    bindings = _check_bindings(events)
+    id_counts: dict[str, int] = {}
+    for claim, _ in bindings:
+        claim_id = str(claim.get("claim_id") or claim.get("id") or "")
+        id_counts[claim_id] = id_counts.get(claim_id, 0) + 1
     resolved_claims: list[dict[str, Any]] = []
     contradictions: list[dict[str, Any]] = []
-    for claim in claims:
+    for claim, resolution in bindings:
         claim_id = str(claim.get("claim_id") or claim.get("id") or "")
-        resolution = resolutions.get(claim_id, {})
+        resolution = resolution or {}
         status = str(resolution.get("status") or "unresolved")
+        reason = str(resolution.get("reason") or "")
+        if id_counts[claim_id] > 1:
+            reason = "; ".join(
+                part for part in (reason, "claim id is reused in this run") if part
+            )
         row = {
             "id": claim_id,
             "kind": str(claim.get("kind") or ""),
             "target": str(claim.get("target") or ""),
             "status": status,
-            "reason": str(resolution.get("reason") or ""),
+            "reason": reason,
             "fact_ids": list(resolution.get("fact_ids") or ()),
         }
         resolved_claims.append(row)
@@ -522,7 +568,7 @@ def build_report(
             # can have verified tool receipts and still make no checkable claim
             # (a research summary is the common case).  Team readers need both.
             "lookup_fact_id": lookup_fact,
-            "answer_verified": bool(claims or lookup_fact)
+            "answer_verified": bool(bindings or lookup_fact)
             and not view_problems
             and not unknown_calls
             and not gaps

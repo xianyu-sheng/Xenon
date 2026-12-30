@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Sequence
 
 import pytest
 
@@ -454,6 +455,187 @@ def _bound_delivery(
         {"commit": None, "evidence_status": status},
     )
     return path
+
+
+def test_repeated_claim_id_keeps_each_claim_its_own_binding(tmp_path: Path) -> None:
+    from xenon.kernel.contracts import FsWrite, ReceiptStatus, ToolReceipt
+
+    path = tmp_path / "dup.jsonl"
+    ledger = Ledger(path, "dup")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"task_id": "dup"})
+    ledger.append_receipt(ToolReceipt(
+        receipt_id="r", call_id="c", task_id="dup", tool="edit",
+        status=ReceiptStatus.OK, effects=(FsWrite(paths=("calc.py",)),),
+    ))
+    facts = ledger.read(EventKind.TOOL_RECEIPT)[-1].payload["fact_ids"]
+    # The runtime proposes the whole batch first, then resolves it in order.
+    for target in ("never.py", "calc.py"):
+        ledger.append(
+            EventKind.CLAIM_PROPOSED, EventSource.LLM,
+            {"claim_id": "c1", "kind": "file_changed", "target": target},
+        )
+    ledger.append(
+        EventKind.CLAIM_RESOLVED, EventSource.GATE,
+        {"claim_id": "c1", "status": "unresolved", "fact_ids": []},
+    )
+    ledger.append(
+        EventKind.CLAIM_RESOLVED, EventSource.GATE,
+        {"claim_id": "c1", "status": "bound", "fact_ids": facts},
+    )
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "both"})
+    ledger.append(
+        EventKind.FINALIZED, EventSource.RUNTIME,
+        {"commit": None, "evidence_status": "verified"},
+    )
+
+    report = build_report(path)
+    rows = [(item["target"], item["status"]) for item in report["claims"]]
+    assert rows == [("never.py", "unresolved"), ("calc.py", "bound")], rows
+    assert report["gate"]["decision"] == "block"
+
+
+def _shared_id_run(
+    ledger: Ledger, targets: Sequence[str], statuses: Sequence[str]
+) -> None:
+    """Propose a batch under one claim id, then record resolutions in order."""
+    from xenon.kernel.contracts import FsWrite, ReceiptStatus, ToolReceipt
+
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"task_id": "dup"})
+    ledger.append_receipt(ToolReceipt(
+        receipt_id="r", call_id="c", task_id="dup", tool="edit",
+        status=ReceiptStatus.OK, effects=(FsWrite(paths=("calc.py",)),),
+    ))
+    facts = ledger.read(EventKind.TOOL_RECEIPT)[-1].payload["fact_ids"]
+    for target in targets:
+        ledger.append(
+            EventKind.CLAIM_PROPOSED, EventSource.LLM,
+            {"claim_id": "c1", "kind": "file_changed", "target": target},
+        )
+    for status in statuses:
+        ledger.append(
+            EventKind.CLAIM_RESOLVED, EventSource.GATE,
+            {"claim_id": "c1", "status": status,
+             "fact_ids": facts if status == "bound" else []},
+        )
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "both"})
+    ledger.append(
+        EventKind.FINALIZED, EventSource.RUNTIME,
+        {"commit": None, "evidence_status": "verified"},
+    )
+
+
+def _shared_id_ledger(
+    tmp_path: Path, targets: Sequence[str], statuses: Sequence[str]
+) -> Path:
+    path = tmp_path / "dup.jsonl"
+    _shared_id_run(Ledger(path, "dup"), targets, statuses)
+    return path
+
+
+def test_repeated_claim_id_calc_first_binds_only_calc(tmp_path: Path) -> None:
+    path = _shared_id_ledger(
+        tmp_path, ["calc.py", "never.py"], ["bound", "unresolved"]
+    )
+    report = build_report(path)
+    rows = [(item["target"], item["status"]) for item in report["claims"]]
+    assert rows == [("calc.py", "bound"), ("never.py", "unresolved")], rows
+    assert report["claims"][0]["fact_ids"]
+    assert not report["claims"][1]["fact_ids"]
+    assert report["gate"]["decision"] == "block"
+
+
+def test_repeated_claim_id_reports_the_ambiguity(tmp_path: Path) -> None:
+    path = _shared_id_ledger(
+        tmp_path, ["never.py", "calc.py"], ["unresolved", "bound"]
+    )
+    report = build_report(path)
+    assert all("claim id is reused" in item["reason"] for item in report["claims"])
+    assert report["gate"]["decision"] == "block"
+
+
+def test_old_ledger_later_bound_cannot_backfill_missing_evidence(
+    tmp_path: Path,
+) -> None:
+    # Recorded as unresolved, then "bound" for the same proposal.  The first
+    # resolution decides the proposal; a later success must not replace it.
+    path = _shared_id_ledger(tmp_path, ["calc.py"], ["unresolved", "bound"])
+    report = build_report(path)
+    rows = [(item["target"], item["status"]) for item in report["claims"]]
+    assert rows == [("calc.py", "unresolved")], rows
+    assert report["gate"]["decision"] == "block"
+
+
+def test_extra_later_bound_after_bound_is_a_conflict_not_ignored(
+    tmp_path: Path,
+) -> None:
+    # The reverse order: a proposal is bound first, then a second resolution
+    # arrives with no proposal left to pair with.  It must not be dropped
+    # silently, and the claim must not stay verified.
+    path = _shared_id_ledger(tmp_path, ["calc.py"], ["bound", "unresolved"])
+    report = build_report(path)
+    rows = [(item["target"], item["status"]) for item in report["claims"]]
+    assert rows == [("calc.py", "unresolved")], rows
+    assert report["gate"]["decision"] == "block"
+    assert report["status"]["answer_verified"] is False
+
+
+def test_claim_id_reused_across_runs_is_scoped_to_the_latest_run(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "multi.jsonl"
+    earlier = Ledger(path, "dup")
+    earlier.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"task_id": "dup"})
+    earlier.append(
+        EventKind.CLAIM_PROPOSED, EventSource.LLM,
+        {"claim_id": "c1", "kind": "file_changed", "target": "never.py"},
+    )
+    earlier.append(
+        EventKind.CLAIM_RESOLVED, EventSource.GATE,
+        {"claim_id": "c1", "status": "unresolved", "fact_ids": []},
+    )
+    _shared_id_run(Ledger(path, "dup"), ["calc.py"], ["bound"])
+    report = build_report(path)
+    rows = [(item["target"], item["status"]) for item in report["claims"]]
+    assert rows == [("calc.py", "bound")], rows
+    assert "claim id is reused" not in json.dumps(report["claims"])
+    assert report["gate"]["decision"] == "pass"
+
+
+def test_repeated_claim_id_blocks_in_cli_and_mcp_for_both_orders(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from xenon.main import _cmd_report
+    from xenon.mcp.server import McpServer
+
+    for order, statuses in (
+        (["never.py", "calc.py"], ["unresolved", "bound"]),
+        (["calc.py", "never.py"], ["bound", "unresolved"]),
+    ):
+        case = tmp_path / "-".join(order)
+        case.mkdir()
+        path = _shared_id_ledger(case, order, statuses)
+        recorded = [
+            e.payload["status"]
+            for e in Ledger.open(path).read()
+            if e.kind == EventKind.CLAIM_RESOLVED
+        ]
+        assert recorded == statuses
+        assert _cmd_report(
+            str(path), SimpleNamespace(json=False, out=str(tmp_path / "out"))
+        ) == 0
+        text = (tmp_path / "out" / f"{path.stem}.report.md").read_text(
+            encoding="utf-8"
+        )
+        assert "never.py" in text
+        remote = json.loads(
+            McpServer(workspace=str(tmp_path)).dispatch(
+                "xenon_evidence", {"ledger": str(path)}
+            )
+        )
+        assert remote["gate"]["decision"] == "block"
+        assert build_report(path)["gate"]["decision"] == "block"
 
 
 def test_snapshot_cannot_promote_partial_delivery(tmp_path: Path) -> None:
