@@ -264,11 +264,12 @@ def test_repeated_call_ids_and_recovery_use_start_occurrences(tmp_path):
     from xenon.replay import _tool_calls
     from xenon.report import build_report
 
-    for case, starts, unknown in [
+    for n, (case, starts, unknown) in enumerate([
         ("aA", [2], 0), ("aAa", [2, 4], 1), ("aAaA", [2, 4], 0),
         ("abB", [2, 3], 1), ("abBA", [2, 3], 0), ("aa", [2, 3], 2),
-    ]:
-        p = tmp_path / (case + ".jsonl")
+    ]):
+        # The traces aA and aa alias on case-insensitive filesystems.
+        p = tmp_path / f"{n}-{case}.jsonl"
         ledger = Ledger(p, case)
         ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"task_id": case})
         for i, char in enumerate(case):

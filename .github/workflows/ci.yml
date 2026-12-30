@@ -322,6 +322,7 @@ jobs:
         run: >-
           python -m pytest tests/test_public_api.py tests/test_b1_command_quoted.py
           tests/test_turn_routing.py tests/test_child_runtime.py
+          tests/ledger/test_recovery_retention.py::test_repeated_call_ids_and_recovery_use_start_occurrences
           tests/test_symlink_escape_fix.py tests/test_atomic_tool_writes.py
           tests/test_document_tools.py tests/test_credentials_io.py
           tests/test_run_tests_adapter.py tests/test_git_tool_commands.py
