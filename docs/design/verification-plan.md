@@ -12,14 +12,13 @@
 错误放行、越权、数据损坏或核心任务受阻可插队。其他发现记录影响和复现条件，
 不自动挤占下一轮。展示问题仅在导致用户误判时升级。
 
-- **本次**。从 [Discussion #143 的一屏样例](https://github.com/xianyu-sheng/Xenon/discussions/143#discussioncomment-20872100)
-  反查报告能证明什么。[五态实测](../evidence/finish-runtime/README.md#brief-audit)
-  表明历史结论不能保证当前文件仍通过，单独的链尾哈希也不能标识完整判定。
-- **下一步**。先验收 #585。损坏同一份已交付账本时，任何读取入口还能否把它计为成功？
-  用正常、损坏、恢复三态核对，保持账本只读。再核对 #586 的运行归属。
-- **并行对照**。#581 继续独立复现业务修复与放宽断言。内置执行线保留未见工单，
-  见留出测试前冻结验收，固定模型和预算，独立检查文件、测试与提交。与外部验证分开计分。
-  授权脱敏真实样本和合成样本分开报告误放行、误拒、弃判、耗时与模型调用数。
+- **本次**。在 #591、#594、#595、#596 合入后复核外部路径、压缩日志、运行归属与重复恢复。
+  #600 修复跨平台测试样本冲突。#602 修正了 #601 中执行基准将部分证据计入成功的问题。
+- **下一步**。按 [#593](https://github.com/xianyu-sheng/Xenon/issues/593) 的[试用记录表](../evidence/pr-audit/pilot.md)
+  检验补充报告能否让维护者更快做对复核决定。未收到独立结果时不声称提效。
+- **并行对照**。保留 #581 的冻结验收样本。内置执行线在看到候选前固定测试、模型和预算，
+  独立检查文件、测试与提交。与外部复核分开计分。#582 按现有分工复核离线依赖。
+  真实任务和合成样本分开报告误放行、误拒、弃判、耗时与模型调用数。
 
 ## 持续维护约定
 
@@ -765,3 +764,32 @@ pytest 选项值的独立复跑分别通过 35、45、167、45 项。历史任�
 简报只允许固定枚举、可信计数、安全版本别名及模板动作。分别保留任务交付、证据门禁、回答核验、
 当前适用性和通知送达。无新观察时写“仅代表当时，当前版本未核对”。未固定验收集合、未能唯一确定
 各项末态时省略比例。最后两行给出待核类别和下一步，不透传任务原文、原始 ID、路径、日志或自由文本原因。
+
+### 第二次联合复核 · d321999
+
+1. **架构**。复查外部日志到 Git、内部事件到报告及回放、前端和集成的消费边界。
+   运行历史校验、最新运行切片与调用配对应留在账本及其投影。报告和回放仍经
+   `MATCH_LINE_CAP` 引入 MCP 采集端，见 #582。导入模块数不等于耗时或网络请求数。
+2. **阻塞点**。恢复测试用 aA 和 aa 表示不同的调用序列，在大小写不敏感的目录却共用账本。
+   #600 按场景编号隔离，保留所有断言，并将该节点加入三平台冒烟。#601 的反例在独立
+   pytest 和 Git 检查通过后仍有 partial 证据。执行基准的成功分子须单独检查证据等级。
+3. **优化**。#597 的正确和错误计划各有 15 次索引、10 个前缀，重复解析分别为 9 和 8 次。
+   保留暂存前和提交后检查。只在同一轮内复用相同前缀，文件系统仍须重查。此数据不能推出耗时改善。
+4. **产品定位**。维护者要决定还需复核什么。PR #565 的绿色作业只生成清单。#597、#598、
+   #600 的 Git 清单与只读 MCP 匹配，范围均为 file_path，回答仍未核验。相同 Git 数据
+   不能证明行为。运费对照两次均只有实现修复得到 fixed_for_scenario。
+5. **复核成本**。Windows 3.12.4 在 #600 的分支提交上离线 5219 通过、81 跳过、
+   38 未选、2 条警告。另在装有 zstandard 的环境单跑压缩日志测试。十个样本的机器回归
+   不计作 #521 的独立人类标注。未调用模型，未收集私人会话。
+6. **决策**。用相同底层材料比较审查决策。出现新增误放行先复现并停止推广。没有复用
+   或没有时间收益时，优先改善独立验收示例。暂缓新面板、通知和工具。
+
+在仓库根目录使用已安装当前源码、pytest 与 zstandard 的环境。固定计划仅在临时目录执行，
+细节见[运行说明](../evidence/finish-runtime/README.md)和[运费对照](../evidence/regression-replay/README.md)。
+
+```sh
+python -m pytest -q tests/test_path_identity.py tests/test_external_deepseek.py tests/test_external_pi.py tests/ledger/test_recovery_retention.py tests/test_delivery_report.py tests/test_replay_chain.py tests/kernel/test_recall.py tests/kernel/test_session_history.py tests/test_mcp_server.py tests/test_verdict_samples.py
+python -X utf8 -I docs/evidence/finish-runtime/index_cost.py
+python -X utf8 -I docs/evidence/finish-runtime/brief_audit.py
+python -X utf8 -I docs/evidence/regression-replay/run.py --compare
+```

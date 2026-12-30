@@ -13,7 +13,7 @@
 
 <h3 align="center">Your agent says it's done. Xenon checks.</h3>
 
-Use **Audit** to compare a session log with Git, or call **MCP** to check file changes before an agent answers.
+**Xenon is an independent verification layer for AI coding agents.** It compares claimed changes with Git and flags what still needs review. Use **Audit** after a session or **MCP** before an agent answers.
 Works with Claude Code, Codex, DeepSeek Harness, Pi, OpenHands and SWE-agent.
 
 **Try an offline audit** with Python 3.10+ and Git. No API key or session log required.
@@ -28,7 +28,9 @@ The log mentions `pytest -q` without independent evidence that it ran. Use `xeno
 
 **Scope** · Audit and default MCP verification check changed paths. Optional checkpoints can track [literal text](docs/evidence/codex-checkpoints/) or [Python symbols](docs/evidence/pi-checkpoints/). These checks run without a model call and do not establish behavior.
 
-**Try Xenon Review on GitHub.** In a PR to this repository, list the paths you expect to change in the description’s `xenon-paths` block, one per line. For pushes to `main`, Review reads each first-parent commit message. With no declaration, a green job can mean inventory only. Check the summary for the verdict.
+**Did the fix work?** In a [reproducible shipping example](docs/evidence/regression-replay/README.md), both candidates pass their own tests. The original assertion expects a fee of 8. The implementation fix returns 8. The weaker test accepts 0. Run the example with `--compare` to check that one case independently.
+
+**Try Xenon Review on GitHub.** In a PR to this repository, list the paths you expect to change in the description’s `xenon-paths` block, one per line. For pushes to `main`, Review reads each first-parent commit message. With no declaration, a [green job can mean inventory only](https://github.com/xianyu-sheng/Xenon/actions/runs/51966293074/job/160670686560). Check the summary for the verdict.
 
 [Real review · 6 paths matched](https://github.com/xianyu-sheng/Xenon/actions/runs/50469876464) · [Example and local check](docs/evidence/pr-audit/) · [Report a mismatch](https://github.com/xianyu-sheng/Xenon/issues/540)
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "xenon-harness"
 dynamic = ["version"]
-description = "Xenon: Agent Harness for running, constraining, and evaluating AI coding agents"
+description = "Independent verification for AI coding agents. Compare claimed changes with Git and flag what still needs review."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
