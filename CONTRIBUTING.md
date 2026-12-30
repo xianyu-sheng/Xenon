@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你关注 Xenon。Xenon 是一个面向终端和编程任务的开源 AI Agent 工作区，欢迎提交问题、文档改进和代码贡献。
+感谢你关注 Xenon。Xenon 帮助审查者核对编程助手的声明和实际改动，欢迎提交问题、文档改进和代码贡献。
 
 ## 先弄清改动该落在哪（贡献者地图）
 
@@ -69,17 +69,13 @@ Windows 上 `tests/test_startup_performance.py::test_cached_startup_is_fast` 偶
 - **mock 不是真实证据**：mock 证明接线，不证明行为；声称「真的跑过」的结论要附真实命令与输出；
 - **LLM judge 不是判定**：判定要么是确定性代码，要么留给用户裁——不要让模型给自己的输出打分当结论。
 
-### 三个现在就能认领的任务
+### 参与验证
 
-| Issue | 要什么 | 第一步 |
+| 入口 | 适合谁 | 第一步 |
 | --- | --- | --- |
-| [#461](https://github.com/xianyu-sheng/Xenon/issues/461) | `audit-external --redact`：报告要能公开发布 | 在 `external.py` 加纯函数 `redact_paths(result, *, home)`，只在渲染前变换一次 |
-| [#462](https://github.com/xianyu-sheng/Xenon/issues/462) | 用会话日志里的 `cwd` 作默认工作区 | 给 adapter 加可选 `workspace_hint()`，没实现的返回 `None` |
-| [#464](https://github.com/xianyu-sheng/Xenon/issues/464) | 第三方独立标注 10 条裁决样本（**不用写代码**，30–45 分钟） | 按 [VERDICT_PROTOCOL](docs/eval/VERDICT_PROTOCOL.md) 自己判，先别看答案 |
-
-认领方式：在 issue 下回一句「认领」——GitHub 只允许把 issue 分配给在该 issue 评论过的人，
-那一句是必需的，不是流程表演。完整清单见置顶的[贡献者入口 #144](https://github.com/xianyu-sheng/Xenon/issues/144)。
-#463（失败调用不算声明）已有人在做。
+| [#593 维护者试用](https://github.com/xianyu-sheng/Xenon/issues/593) | 评审 AI 改动的维护者 | 在工单留言报名，先别看主持人答案。无需上传日志 |
+| [#521 独立标注](https://github.com/xianyu-sheng/Xenon/issues/521) | 愿意独立判断 10 条样本的读者 | 按 [VERDICT_PROTOCOL](docs/eval/VERDICT_PROTOCOL.md) 自己判，先别看答案 |
+| [#526 架构验证](https://github.com/xianyu-sheng/Xenon/issues/526) | 代码和测试贡献者 | 先看[当前里程碑](docs/design/verification-plan.md#current-milestone)，在具体工单确认分工 |
 
 ## 反馈渠道
 

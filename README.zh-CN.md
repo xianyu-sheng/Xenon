@@ -30,6 +30,13 @@ xenon demo
 
 **原来的问题解决了吗？** 在[可复跑的运费示例](docs/evidence/regression-replay/README.md)里，两个候选都通过了自己的测试。原断言要求运费为 8。改对实现的版本返回 8，只放宽断言的版本仍返回 0。加上 `--compare` 可独立复核这个场景。
 
+上方演示使用已发布的 1.2.1。在 `main` 源码根目录新建并激活虚拟环境后，可用当前代码复核运费示例。
+
+```bash
+python -m pip install -e ".[dev]"
+python -X utf8 -I docs/evidence/regression-replay/run.py --compare
+```
+
 **在 GitHub 上试用 Xenon Review**　向本仓库提交 PR 时，在描述的 `xenon-paths` 区块中每行填写一个预计修改的路径。直接推送到 `main` 时，Review 逐条读取第一父链上的提交说明。未声明时只列出变动，[检查亮绿灯也可能代表未核验](https://github.com/xianyu-sheng/Xenon/actions/runs/51966293074/job/160670686560)。
 
 [真实核验记录 · 6 个路径匹配](https://github.com/xianyu-sheng/Xenon/actions/runs/50469876464) · [声明示例与本地复核](docs/evidence/pr-audit/) · [反馈与误判报告](https://github.com/xianyu-sheng/Xenon/issues/540)

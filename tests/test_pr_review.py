@@ -109,3 +109,26 @@ def test_commit_review_reads_each_message_against_first_parent(tmp_path):
     assert commit("c.py", "```xenon-paths\nb.py\n```", 1, True)["missing"] == ["b.py"]
     assert commit("d.py", "", 0, True)["paths_agree"] is None
     assert summary.read_text(encoding="utf-8").count("## Xenon Review") == 2
+
+
+def test_pilot_shows_only_one_assigned_card():
+    """Check all twelve displays against the published assignment, without any answers."""
+    script = ROOT / "docs/evidence/pr-audit/pilot_card.py"
+    materials = (script.parent / "pilot.md").read_text(encoding="utf-8")
+    for participant, order, summaries in [
+        (1, "1234", "23"), (2, "4321", "14"), (3, "1234", "23")
+    ]:
+        for step, question in enumerate(order, 1):
+            result = subprocess.run(
+                [sys.executable, "-X", "utf8", "-I", script, str(participant), str(step)],
+                timeout=10, capture_output=True, text=True, encoding="utf-8", check=True,
+            )
+            rows = [line for line in materials.splitlines() if line.startswith(f"| {question} |")]
+            assert len(rows) == 1
+            _, common, summary = [cell.strip() for cell in rows[0].strip("|").split("|")]
+            expected = [common]
+            if question in summaries:
+                expected.append(summary)
+            choices = [line for line in materials.splitlines() if line.startswith(("- A", "- B", "- C", "- D"))]
+            assert len(choices) == 4
+            assert result.stdout.splitlines() == [*expected, "", *choices]

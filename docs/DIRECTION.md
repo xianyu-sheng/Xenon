@@ -4,8 +4,8 @@
 
 ## 一、一句话定位
 
-> 模型可以提案，**只有证据才能交付**。
-> Xenon 是 **agent 的验证层**：它决定「做完」算不算数——包括**别的 agent 自己说做完了**。
+> Xenon 是 AI 编程助手的验证层。审查者可以对照助手的声明和 Git 记录，找出还需要人工验证的部分。
+> 路径匹配只回答哪些文件发生变化。行为结论需要独立的验收条件和结果。
 
 ## 二、底色与底座（两者都要，但纪律不同）
 
@@ -14,8 +14,7 @@
 | **底色 A：验证层** | 账本 / 回执 / 裁决 / 事后复核 / 审计别的 agent | 这是定位，对外只讲这一件事 |
 | **底座 B：主力编码 agent** | 能跑真活、能自己产出证据的那台机器 | **能力继续投，表面冻结**（不再加命令、面板、工具面） |
 
-B 存在的理由不是「比 Claude Code 强」，而是「**它是唯一一台自己能出证据的机器**」。
-没有 B，A 就没有可信的样本来源。
+内置执行器为验证层提供可重复的工具调用与交付样本。外部审计可以单独使用。
 
 ## 三、三个接缝（按成本排，只有一个在承诺范围内）
 
@@ -34,7 +33,7 @@ Claude Code / Codex / DeepSeek Harness / Pi / OpenHands / SWE-agent / 第 N 个 
 | 接缝 | 机制 | 成本 | 状态 |
 | --- | --- | --- | --- |
 | **S2 事后审计** | `ClaimAdapter`：读它的会话日志，把「它说做了什么」拿去和工作区对账 | 一个读取器 + 一张表 | **已通**：Claude Code / Codex / DeepSeek Harness / Pi / OpenHands / SWE-agent |
-| **S1 事中裁决** | `xenon mcp-serve`：它把工具调用交给 Xenon，回执与债当场产生 | 把对外工具面收口到 4 个 | **已收口**：`xenon_verify` / `xenon_evidence` / `xenon_blocking_reason` / `xenon_audit` |
+| **S1 事中裁决** | `xenon mcp-serve` 提供 4 个核对工具，另可主动调用 `xenon_run_task` 执行任务 | 共 5 个工具，默认只读权限 | `xenon_verify` / `xenon_evidence` / `xenon_blocking_reason` / `xenon_audit` |
 | **S3 原生插件** | 挂进它的工具管线（例如 Cordis 插件） | 大，跟随上游版本 | **不承诺时间** |
 
 **S2 与 S1 的区别是「事后 / 事中」**：事后只能出报告，事中才能「带领它改好」——
@@ -80,7 +79,12 @@ Claude Code / Codex / DeepSeek Harness / Pi / OpenHands / SWE-agent / 第 N 个 
   逐行人工确认正是最容易漏的一环；
 - 每条对外结论都必须能指回**一个可复跑的命令**，否则不写。
 
-## 九、现在的位置（2026-12-01）
+## 九、下一步
+
+在[维护者试用](https://github.com/xianyu-sheng/Xenon/issues/593)中比较同等材料下的审查决定。
+当前目标、停止条件和复跑命令见[验证计划](design/verification-plan.md#current-milestone)。
+
+### 2026-12-01 快照
 
 | 已落地 | 在 1.2 里 | 之后 |
 | --- | --- | --- |
