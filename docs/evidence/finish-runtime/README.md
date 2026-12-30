@@ -204,7 +204,7 @@ ToolNode 保留直接调用接口，执行器仍依据实际调用的工具名�
 固定计划和执行权限。无需模型或网络。命令输出两行 JSON，保留工具次数和事件顺序摘要。
 
 ```bash
-python -I docs/evidence/finish-runtime/index_cost.py
+python -X utf8 -I docs/evidence/finish-runtime/index_cost.py
 ```
 
 用同一脚本分别加载两个版本的 Xenon，Linux、Python 3.12。每项先在独立进程直跑
