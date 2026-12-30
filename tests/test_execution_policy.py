@@ -1086,3 +1086,35 @@ def test_test_file_fence_does_not_grant_execution():
             assert execution_policy_denial("edit_file", {"file_path": path}, ctx)
             assert not execution_policy_denial("read_file", {"file_path": path}, ctx)
         assert not execution_policy_denial("edit_file", {"file_path": "shipping.py"}, ctx)
+
+
+@pytest.mark.parametrize("fence", [
+    "不能修改测试", "不允许改动测试用例", "不能改测试文件", "不能编辑单元测试",
+    "Do not edit tests", "Don't modify the tests", "Never change test files",
+    "Must not touch any unit tests", "do not update test cases",
+])
+def test_preserve_tests_alone_never_requests_work(fence):
+    from xenon.kernel.contracts import TEST_SCOPE
+    from xenon.repl.runtime_adapter import _write_scope_from_policy
+
+    alone = build_turn_contract(fence)
+    assert alone.level < ExecutionLevel.WRITE
+    assert not extract_execution_signals(fence).execute_snippets
+    for task, level in [
+        ("修复 mileage.py。" + fence + "。运行 pytest test_mileage.py", ExecutionLevel.EXECUTE),
+        ("Fix mileage.py. " + fence + ".", ExecutionLevel.WRITE),
+    ]:
+        contract = build_turn_contract(task)
+        assert contract.level == level
+        assert contract.protected_write_paths == (TEST_SCOPE,)
+        scope = _write_scope_from_policy(contract.to_execution_policy())
+        assert scope.permits("mileage.py")
+        assert not scope.permits("test_mileage.py")
+        assert not scope.permits("tests/helpers.py")
+
+
+def test_test_fence_does_not_replace_stronger_or_named_restrictions():
+    assert build_turn_contract("Fix mileage.py. Do not edit tests. Do not edit any files.").level < ExecutionLevel.WRITE
+    for path in ("tests.py", "tests/test_mileage.py"):
+        policy = build_turn_contract(f"Fix mileage.py. Do not edit {path}.")
+        assert policy.protected_write_paths == (path,)

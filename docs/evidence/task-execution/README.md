@@ -157,3 +157,17 @@ python -m pytest -q tests/ledger/test_case_history.py tests/kernel/test_controll
 结构化失败优先于日志中出现的 timeout 插件名。原始失败的声明仍然显示为
 unresolved。只有新计划中同一测试声明获得新回执且交付时仍有效，才能标注 recovered。
 同轮重复、换目标、换判据、缺少回执或绑定错误都不能解除阻塞。
+
+## 保护原测试与持续回归（#614）
+
+里程题要求跳过缺失读数、处理仪表归零，同时“不能修改测试”。复跑时先检查
+intake_recorded 的 protected_paths 是否包含 `<test-files>`，再核对只有源码发生变化。
+输入取 None、0、2、9，长度从 0 到 6。独立算法按读数下降处分段，首段从首个有效
+读数起算，其后各段从零起算。5,461 组输入与逐项累加实现一致，原有三个用例通过。
+
+每次 CI 的离线端到端测试都会执行上述十个编码任务和两个漏改对照。先失败后修复
+的任务在普通离线测试中运行。可在仓库根目录单独复跑这两组和写入范围检查。
+
+```sh
+python -m pytest -q tests/e2e/test_execution_trace.py tests/test_execution_benchmark_metrics.py tests/test_execution_policy.py
+```
