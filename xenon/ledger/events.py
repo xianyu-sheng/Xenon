@@ -37,6 +37,8 @@ from xenon.kernel.contracts import (
 )
 
 SCHEMA_VERSION = "ledger/v1"
+# Content checkpoints retain at most this many hit positions per claim.
+MATCH_LINE_CAP = 32
 
 
 class EventKind(str, Enum):

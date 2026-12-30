@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import xenon.kernel  # noqa: F401 — initialize kernel before ledger
+from xenon.ledger.events import MATCH_LINE_CAP as MATCH_LINE_CAP
 from xenon.ledger.events import EventKind, EventSource
 from xenon.ledger.store import Ledger
 from xenon.mcp.checkpoint_history import (
@@ -19,8 +20,6 @@ from xenon.mcp.checkpoint_history import (
 from xenon.mcp.symbols import sample_symbol, symbol_diff
 
 MAX_BYTES = 2 * 1024 * 1024
-# Upper bound on hit positions reported per file; beyond it, `truncated` is set.
-MATCH_LINE_CAP = 32
 MAX_PATHS = 16
 MAX_EVENTS = 64
 MAX_DURABLE_EVENTS = 512
