@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from xenon.engine.context import AgentContext
@@ -39,9 +40,16 @@ class _FakeClient:
     def __exit__(self, *args) -> bool:
         return False
 
-    def get(self, url: str, headers=None, **kwargs) -> _FakeResponse:
-        type(self).last_get = url
-        return _FakeResponse(200, {"default_branch": type(self).default_branch})
+    def build_request(self, method, url, headers=None, extensions=None):
+        return httpx.Request(method, url, headers=headers, extensions=extensions)
+
+    def send(self, request, *, stream=False):
+        type(self).last_get = str(request.url.copy_with(host=request.headers["host"]))
+        return httpx.Response(
+            200,
+            json={"default_branch": type(self).default_branch},
+            request=request,
+        )
 
     def post(self, url: str, headers=None, json=None, **kwargs) -> _FakeResponse:
         type(self).last_post = {"url": url, "headers": headers, "json": json}
@@ -50,13 +58,15 @@ class _FakeClient:
 
 @pytest.fixture
 def fake_httpx(monkeypatch):
-    import httpx
-
     _FakeClient.last_post = None
     _FakeClient.last_get = None
     monkeypatch.delenv("XENON_ATTRIBUTION", raising=False)
     _FakeClient.response = _FakeResponse(
         201, {"number": 7, "html_url": "https://github.com/o/r/pull/7"}
+    )
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
     )
     monkeypatch.setattr(httpx, "Client", _FakeClient)
     return _FakeClient

@@ -44,6 +44,13 @@ def _tool_node_module():
     return tool_module
 
 
+def _github_api_get(client: Any, url: str, headers: dict[str, str]):
+    """Read an API URL through the shared validated-and-pinned boundary."""
+    return _tool_node_module()._fetch_with_redirect_check(
+        client, url, headers=headers
+    )
+
+
 class GitHubToolsMixin:
     """Fetch GitHub resources and clone/analyse repositories."""
 
@@ -135,7 +142,7 @@ class GitHubToolsMixin:
                         f"https://api.github.com/repos/{repo}/git/trees/"
                         f"{branch}?recursive=1"
                     )
-                    resp = client.get(api_url, headers=headers)
+                    resp = _github_api_get(client, api_url, headers)
                     resp.raise_for_status()
                     data = resp.json()
                     prefix = path_value.rstrip("/") + "/" if path_value else ""
@@ -182,7 +189,7 @@ class GitHubToolsMixin:
                         f"https://api.github.com/repos/{repo}/contents/"
                         f"{github_path}?ref={branch}"
                     )
-                    resp = client.get(api_url, headers=headers)
+                    resp = _github_api_get(client, api_url, headers)
                     resp.raise_for_status()
                     data = resp.json()
                     text = self._decode_github_content(data)
@@ -202,7 +209,7 @@ class GitHubToolsMixin:
 
                 if action == "fetch_readme":
                     api_url = f"https://api.github.com/repos/{repo}/readme?ref={branch}"
-                    resp = client.get(api_url, headers=headers)
+                    resp = _github_api_get(client, api_url, headers)
                     resp.raise_for_status()
                     data = resp.json()
                     text = self._decode_github_content(data)
@@ -238,7 +245,7 @@ class GitHubToolsMixin:
                         )
                     endpoint = "issues" if action == "fetch_issue" else "pulls"
                     api_url = f"https://api.github.com/repos/{repo}/{endpoint}/{number}"
-                    resp = client.get(api_url, headers=headers)
+                    resp = _github_api_get(client, api_url, headers)
                     resp.raise_for_status()
                     data = resp.json()
                     content = self._format_github_discussion(data, action, number)
@@ -339,7 +346,7 @@ class GitHubToolsMixin:
             f"https://api.github.com/repos/{repo}/issues"
             f"?state=open&per_page={per_page}&sort=created&direction=desc"
         )
-        resp = client.get(api_url, headers=headers)
+        resp = _github_api_get(client, api_url, headers)
         resp.raise_for_status()
         data = resp.json()
         items = [d for d in data if isinstance(d, dict)]
@@ -380,13 +387,16 @@ class GitHubToolsMixin:
         from datetime import datetime, timezone
         from statistics import median
 
-        repo_resp = client.get(f"https://api.github.com/repos/{repo}", headers=headers)
+        repo_resp = _github_api_get(
+            client, f"https://api.github.com/repos/{repo}", headers
+        )
         repo_resp.raise_for_status()
         repo_data = repo_resp.json()
-        pulls_resp = client.get(
+        pulls_resp = _github_api_get(
+            client,
             f"https://api.github.com/repos/{repo}/pulls"
             "?state=all&sort=updated&direction=desc&per_page=30",
-            headers=headers,
+            headers,
         )
         pulls_resp.raise_for_status()
         pulls = pulls_resp.json()
@@ -569,7 +579,9 @@ class GitHubToolsMixin:
         cached = _tool_node_module()._GITHUB_DEFAULT_BRANCH_CACHE.get(repo)
         if cached:
             return cached
-        resp = client.get(f"https://api.github.com/repos/{repo}", headers=headers)
+        resp = _github_api_get(
+            client, f"https://api.github.com/repos/{repo}", headers
+        )
         resp.raise_for_status()
         branch = str(resp.json().get("default_branch") or "")
         if not branch:

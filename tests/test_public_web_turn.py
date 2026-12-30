@@ -37,7 +37,14 @@ def server(monkeypatch):
         return state.ips
 
     def send(request):
-        state.requests.append(request)
+        state.requests.append(
+            httpx.Request(
+                request.method,
+                request.url,
+                headers=request.headers,
+                extensions=request.extensions,
+            )
+        )
         if isinstance(state.body, Exception):
             raise state.body
         return httpx.Response(
@@ -51,7 +58,7 @@ def server(monkeypatch):
         assert kwargs.pop("proxy") is None
         return real_client(transport=httpx.MockTransport(send), **kwargs)
 
-    monkeypatch.setattr(public_read, "resolve_host_ips", resolve)
+    monkeypatch.setattr("xenon.nodes.network_security.resolve_host_ips", resolve)
     monkeypatch.setattr(public_read, "getproxies_environment", lambda: {})
     monkeypatch.setattr(httpx, "Client", client)
     return state
@@ -168,6 +175,15 @@ def test_mixed_dns(server, ip):
         (200, "application/json", b"{", "JSON"),
         (200, "text/plain", b"x" * 524289, "512"),
         (200, "text/plain", httpx.ReadTimeout("timeout"), "timed out"),
+    ],
+    ids=[
+        "redirect",
+        "rate-limit",
+        "unsupported-mime",
+        "empty-text",
+        "invalid-json",
+        "over-limit",
+        "timeout",
     ],
 )
 def test_fail_once(tmp_path, server, status, mime, body, reason):

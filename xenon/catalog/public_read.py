@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import ssl
-import time
 from urllib.request import getproxies_environment, proxy_bypass
 
 import httpx
@@ -24,7 +22,10 @@ from xenon.kernel.contracts import (
     ToolIntent,
     ToolSpec,
 )
-from xenon.nodes.network_security import is_internal_ip, resolve_host_ips
+from xenon.nodes.network_security import (
+    SSRFRedirectError,
+    fetch_with_redirect_check,
+)
 from xenon.nodes.tool_executor import ToolExecuteResult
 from xenon.nodes.tool_families.web_tools import WebToolsMixin
 
@@ -117,14 +118,13 @@ def needs_summary(text: str) -> bool:
     return bool(_SUMMARY.search(_LINK.sub("", text)))
 
 
-def _read(endpoint: httpx.URL, address: str, name: str) -> ToolExecuteResult:
+def _read(endpoint: httpx.URL, name: str) -> ToolExecuteResult:
     host = endpoint.host
     # Pin direct connections to the validated IP, retaining the TLS name.
     # An explicitly configured HTTPS proxy owns DNS and egress policy for its hop.
     proxies = getproxies_environment()
     proxy = None if proxy_bypass(host) else proxies.get("https")
-    target = endpoint if proxy else endpoint.copy_with(host=address)
-    headers = {"Host": host, "Accept-Encoding": "identity"}
+    headers = {"Accept-Encoding": "identity"}
     with (
         httpx.Client(
             proxy=proxy,
@@ -133,10 +133,15 @@ def _read(endpoint: httpx.URL, address: str, name: str) -> ToolExecuteResult:
             timeout=12,
             follow_redirects=False,
         ) as client,
-        client.stream(
-            "GET", target, headers=headers, extensions={"sni_hostname": host}
-        ) as response,
     ):
+        response = fetch_with_redirect_check(
+            client,
+            str(endpoint),
+            headers=headers,
+            max_body_bytes=_LIMIT,
+            max_elapsed_seconds=15,
+            max_redirects=0,
+        )
         code = response.status_code
         if code != 200:
             return ToolExecuteResult(
@@ -153,19 +158,14 @@ def _read(endpoint: httpx.URL, address: str, name: str) -> ToolExecuteResult:
             "text/csv",
         }:
             return ToolExecuteResult(name, False, "", error="Unsupported document type")
-        if response.headers.get("content-encoding", "identity").lower() != "identity":
+        if response.extensions.get("xenon_truncated"):
             return ToolExecuteResult(
-                name, False, "", error="Unsupported content encoding"
+                name,
+                False,
+                "",
+                error="Document exceeds 512 KiB or time limit",
             )
-        data = bytearray()
-        start = time.monotonic()
-        for chunk in response.iter_raw():
-            if len(data) + len(chunk) > _LIMIT or time.monotonic() - start > 15:
-                return ToolExecuteResult(
-                    name, False, "", error="Document exceeds 512 KiB or time limit"
-                )
-            data.extend(chunk)
-        text = data.decode("utf-8-sig")
+        text = response.content.decode("utf-8-sig")
         if name == WEATHER:
             from xenon.utils.weather import current_weather_text
 
@@ -198,16 +198,17 @@ def fetch(url: str, *, name: str = NAME) -> ToolExecuteResult:
     if not endpoint:
         return ToolExecuteResult(name, False, "", error="Invalid public HTTPS endpoint")
     try:
-        addresses = [ipaddress.ip_address(ip) for ip in resolve_host_ips(endpoint.host)]
-        if not addresses or any(
-            not ip.is_global or is_internal_ip(ip) or getattr(ip, "ipv4_mapped", None)
-            for ip in addresses
-        ):
-            return ToolExecuteResult(name, False, "", error="No safe public address")
-        return _read(endpoint, str(min(addresses, key=lambda ip: ip.version)), name)
+        return _read(endpoint, name)
     except httpx.TimeoutException:
         return ToolExecuteResult(name, False, "", error="HTTPS request timed out")
-    except (OSError, httpx.HTTPError, httpx.InvalidURL, ValueError, RecursionError):
+    except (
+        SSRFRedirectError,
+        OSError,
+        httpx.HTTPError,
+        httpx.InvalidURL,
+        ValueError,
+        RecursionError,
+    ):
         return ToolExecuteResult(
             name, False, "", error="Unable to read UTF-8 text or JSON over HTTPS"
         )

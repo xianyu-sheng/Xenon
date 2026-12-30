@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 import xenon.nodes.tool_node as tool_module
@@ -53,10 +54,15 @@ class _FakeClient:
     def __exit__(self, *args) -> bool:
         return False
 
-    def get(self, url: str, headers=None, **kwargs) -> _FakeResponse:
-        type(self).requested.append(url)
-        return _FakeResponse(
-            {
+    def build_request(self, method: str, url: str, headers=None, extensions=None):
+        return httpx.Request(method, url, headers=headers, extensions=extensions)
+
+    def send(self, request: httpx.Request, *, stream: bool = False):
+        type(self).requested.append(
+            f"{request.url.scheme}://{request.headers['host']}"
+            f"{request.url.raw_path.decode('ascii')}"
+        )
+        payload = {
                 "number": 27,
                 "title": "Source-unit metadata is zero",
                 "state": "open",
@@ -64,13 +70,21 @@ class _FakeClient:
                 "user": {"login": "xianyu-sheng"},
                 "created_at": "2026-10-01T00:00:00Z",
                 "updated_at": "2026-10-02T00:00:00Z",
-            }
+        }
+        return httpx.Response(
+            200,
+            json=payload,
+            request=request,
         )
 
 
 @pytest.fixture
 def fake_client(monkeypatch):
     _FakeClient.requested = []
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
     monkeypatch.setattr(
         tool_module, "_create_http_client", lambda *a, **k: _FakeClient()
     )
@@ -86,7 +100,7 @@ def test_fetch_issue_uses_github_path_number(fake_client) -> None:
         github_path="27",
     ).execute(AgentContext({}))
 
-    assert result["success"] is True
+    assert result["success"] is True, result
     assert result["number"] == 27
     assert "Source-unit metadata is zero" in result["content"]
     assert fake_client.requested[-1].endswith("/repos/xianyu-sheng/SmartBench/issues/27")

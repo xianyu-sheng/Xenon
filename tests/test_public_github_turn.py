@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from xenon.catalog import github_public
 from xenon.catalog.github_public import fetch, overview
 from xenon.frontend.host import _targets_for
 from xenon.ledger.store import Ledger
@@ -23,19 +24,35 @@ def run(tmp_path, monkeypatch, reply, task=TASK, approve=True):
     registry.add_model("test/fake", "fake")
     prompts = []
     calls = []
+    wire_targets = []
 
     def confirm(tool, params, risk, **kwargs):
         prompts.append(_targets_for(tool, params))
         return approve, "" if approve else "denied"
 
-    def get(url, **kwargs):
-        calls.append(url)
-        assert kwargs == {"timeout": 12, "follow_redirects": False}
+    def respond(request):
+        wire_targets.append((request.url.host, request.headers.get("host")))
+        calls.append(f"https://{request.headers['host']}{request.url.path}")
         if isinstance(reply, Exception):
             raise reply
-        return reply
+        return httpx.Response(
+            reply.status_code,
+            headers=reply.headers,
+            stream=httpx.ByteStream(reply.content),
+            request=request,
+        )
 
-    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(
+        github_public,
+        "_create_http_client",
+        lambda **kwargs: httpx.Client(
+            transport=httpx.MockTransport(respond), trust_env=False, **kwargs
+        ),
+    )
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
     repl = SimpleNamespace(
         registry=registry,
         project_ctx=SimpleNamespace(root=tmp_path),
@@ -51,6 +68,7 @@ def run(tmp_path, monkeypatch, reply, task=TASK, approve=True):
     r = adapter.run(task)
     assert len(prompts) == 1
     assert calls == (prompts[0] if approve else [])
+    assert wire_targets == ([("93.184.216.34", "api.github.com")] if approve else [])
     receipts = [
         e.payload["receipt"]
         for e in Ledger.open(r.ledger_path).read()
@@ -143,7 +161,9 @@ def test_does_not_replace_other_tasks(text):
 
 def test_endpoint_bound(monkeypatch):
     monkeypatch.setattr(
-        httpx, "get", lambda *a, **kw: pytest.fail("unexpected request")
+        github_public,
+        "_create_http_client",
+        lambda **_kwargs: pytest.fail("unexpected request"),
     )
     assert not fetch("https://example.com/users/test").success
 
@@ -155,7 +175,11 @@ def test_chinese_without_spaces():
 def test_without_approval_channel(tmp_path, monkeypatch):
     from xenon.repl.runtime_adapter import ModelConfig, PermissionMode
 
-    monkeypatch.setattr(httpx, "get", lambda *a, **kw: pytest.fail("unapproved read"))
+    monkeypatch.setattr(
+        github_public,
+        "_create_http_client",
+        lambda **_kwargs: pytest.fail("unapproved read"),
+    )
     adapter = RuntimeAdapter(
         workspace=tmp_path,
         ledger_dir=tmp_path / "ledger",

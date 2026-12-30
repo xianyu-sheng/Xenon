@@ -106,19 +106,16 @@ def test_web_fetch_uses_saved_token_for_github_api(tmp_path, monkeypatch):
     )
     requests = []
 
-    class Client:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def get(self, url, *, headers):
-            requests.append((url, dict(headers)))
-            return response
-
-    monkeypatch.setattr(tool_module, "_create_http_client", lambda **kwargs: Client())
+    monkeypatch.setattr(
+        tool_module,
+        "_create_http_client",
+        lambda **_kwargs: _mock_network_client([response], requests),
+    )
     monkeypatch.setattr(tool_module, "_ssrf_check_url", lambda _url: (True, ""))
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
 
     result = ToolNode(
         "web",
@@ -127,7 +124,7 @@ def test_web_fetch_uses_saved_token_for_github_api(tmp_path, monkeypatch):
     ).execute(AgentContext())
 
     assert result["success"] is True
-    assert requests[0][1]["Authorization"] == "Bearer saved-token"
+    assert requests[0][1]["authorization"] == "Bearer saved-token"
     assert "saved-token" not in str(result)
 
 
@@ -188,6 +185,20 @@ def _ok_response(url: str) -> httpx.Response:
     )
 
 
+def _mock_network_client(responses, seen):
+    def respond(request):
+        seen.append((request.headers.get("host", ""), dict(request.headers)))
+        response = responses.pop(0)
+        return httpx.Response(
+            response.status_code,
+            headers=response.headers,
+            stream=httpx.ByteStream(response.content),
+            request=request,
+        )
+
+    return httpx.Client(transport=httpx.MockTransport(respond), trust_env=False)
+
+
 def test_web_fetch_strips_github_token_on_cross_origin_redirect(tmp_path, monkeypatch):
     credentials = tmp_path / "credentials.yaml"
     credentials.write_text("github:\n  token: saved-token\n", encoding="utf-8")
@@ -201,19 +212,16 @@ def test_web_fetch_strips_github_token_on_cross_origin_redirect(tmp_path, monkey
     ]
     seen: list[tuple[str, dict[str, str]]] = []
 
-    class Client:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def get(self, url, *, headers):
-            seen.append((url, dict(headers)))
-            return responses.pop(0)
-
-    monkeypatch.setattr(tool_module, "_create_http_client", lambda **kwargs: Client())
+    monkeypatch.setattr(
+        tool_module,
+        "_create_http_client",
+        lambda **_kwargs: _mock_network_client(responses, seen),
+    )
     monkeypatch.setattr(tool_module, "_ssrf_check_url", lambda _url: (True, ""))
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
 
     result = ToolNode(
         "web",
@@ -222,8 +230,8 @@ def test_web_fetch_strips_github_token_on_cross_origin_redirect(tmp_path, monkey
     ).execute(AgentContext())
 
     assert result["success"] is True
-    assert seen[0][1]["Authorization"] == "Bearer saved-token"
-    assert "Authorization" not in seen[1][1]
+    assert seen[0][1]["authorization"] == "Bearer saved-token"
+    assert "authorization" not in seen[1][1]
 
 
 @pytest.mark.parametrize(
@@ -232,12 +240,12 @@ def test_web_fetch_strips_github_token_on_cross_origin_redirect(tmp_path, monkey
         ("https://api.github.com/a", "https://other.example.com/b"),
         ("https://api.github.com/a", "http://api.github.com/b"),
         ("https://api.github.com/a", "https://api.github.com:8443/b"),
-        ("http://[::1]:8000/a", "http://[::1]:9000/b"),
+        ("http://example.net:8000/a", "http://example.net:9000/b"),
         ("https://api.github.com/a", "https://api.github.com./b"),
     ],
 )
 def test_fetch_with_redirect_check_strips_sensitive_headers_cross_origin(
-    start_url, location
+    start_url, location, monkeypatch
 ):
     from xenon.nodes.network_security import fetch_with_redirect_check
 
@@ -245,10 +253,10 @@ def test_fetch_with_redirect_check_strips_sensitive_headers_cross_origin(
     responses = [_redirect_response(start_url, location), _ok_response(target)]
     seen: list[tuple[str, dict[str, str]]] = []
 
-    class Client:
-        def get(self, url, *, headers):
-            seen.append((url, dict(headers)))
-            return responses.pop(0)
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
 
     caller_headers = {
         "authorization": "Bearer secret",
@@ -258,7 +266,7 @@ def test_fetch_with_redirect_check_strips_sensitive_headers_cross_origin(
     }
 
     resp = fetch_with_redirect_check(
-        Client(),
+        _mock_network_client(responses, seen),
         start_url,
         headers=caller_headers,
         check_url=lambda _url: (True, ""),
@@ -266,8 +274,14 @@ def test_fetch_with_redirect_check_strips_sensitive_headers_cross_origin(
 
     assert resp.status_code == 200
     assert len(seen) == 2
-    assert seen[0][1] == caller_headers
-    assert seen[1][1] == {"User-Agent": "Xenon/test"}
+    first_headers = {key.lower(): value for key, value in seen[0][1].items()}
+    second_headers = {key.lower(): value for key, value in seen[1][1].items()}
+    for key, value in caller_headers.items():
+        assert first_headers[key.lower()] == value
+    assert second_headers["user-agent"] == "Xenon/test"
+    assert "authorization" not in second_headers
+    assert "proxy-authorization" not in second_headers
+    assert "cookie" not in second_headers
     # Must not mutate the caller's dict.
     assert "authorization" in caller_headers
     assert "Proxy-Authorization" in caller_headers
@@ -281,11 +295,11 @@ def test_fetch_with_redirect_check_strips_sensitive_headers_cross_origin(
         ("https://api.github.com/a", "https://api.github.com:443/b"),
         ("https://api.github.com:443/a", "HTTPS://API.GITHUB.COM/b"),
         ("http://example.com/a", "http://example.com:80/b"),
-        ("http://[::1]:8000/a", "/b"),
+        ("http://example.net:8000/a", "/b"),
     ],
 )
 def test_fetch_with_redirect_check_preserves_sensitive_headers_same_origin(
-    start_url, location
+    start_url, location, monkeypatch
 ):
     from xenon.nodes.network_security import fetch_with_redirect_check
 
@@ -293,10 +307,10 @@ def test_fetch_with_redirect_check_preserves_sensitive_headers_same_origin(
     responses = [_redirect_response(start_url, location), _ok_response(target)]
     seen: list[tuple[str, dict[str, str]]] = []
 
-    class Client:
-        def get(self, url, *, headers):
-            seen.append((url, dict(headers)))
-            return responses.pop(0)
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
 
     headers = {
         "Authorization": "Bearer secret",
@@ -306,17 +320,18 @@ def test_fetch_with_redirect_check_preserves_sensitive_headers_same_origin(
     }
 
     resp = fetch_with_redirect_check(
-        Client(),
+        _mock_network_client(responses, seen),
         start_url,
         headers=headers,
         check_url=lambda _url: (True, ""),
     )
 
     assert resp.status_code == 200
-    assert seen[1][1] == headers
+    same_origin_headers = {k.lower(): v for k, v in seen[1][1].items()}
+    assert all(same_origin_headers[k.lower()] == v for k, v in headers.items())
 
 
-def test_fetch_with_redirect_check_does_not_restore_headers_on_bounce_back():
+def test_fetch_with_redirect_check_does_not_restore_headers_on_bounce_back(monkeypatch):
     from xenon.nodes.network_security import fetch_with_redirect_check
 
     responses = [
@@ -327,10 +342,10 @@ def test_fetch_with_redirect_check_does_not_restore_headers_on_bounce_back():
     ]
     seen: list[tuple[str, dict[str, str]]] = []
 
-    class Client:
-        def get(self, url, *, headers):
-            seen.append((url, dict(headers)))
-            return responses.pop(0)
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
 
     headers = {
         "Authorization": "Bearer secret",
@@ -339,14 +354,14 @@ def test_fetch_with_redirect_check_does_not_restore_headers_on_bounce_back():
     }
 
     resp = fetch_with_redirect_check(
-        Client(),
+        _mock_network_client(responses, seen),
         "https://api.github.com/a",
         headers=headers,
         check_url=lambda _url: (True, ""),
     )
 
     assert resp.status_code == 200
-    assert seen[0][1] == headers
-    assert seen[1][1] == headers  # same-origin hop keeps credentials
-    assert seen[2][1] == {"Accept": "application/json"}  # cross-origin strips
-    assert seen[3][1] == {"Accept": "application/json"}  # bounce-back stays stripped
+    assert "authorization" in seen[0][1] and "cookie" in seen[0][1]
+    assert "authorization" in seen[1][1] and "cookie" in seen[1][1]
+    assert "authorization" not in seen[2][1] and "cookie" not in seen[2][1]
+    assert "authorization" not in seen[3][1] and "cookie" not in seen[3][1]

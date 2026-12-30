@@ -88,6 +88,8 @@ def resolve_host_ips(host: str) -> list[str]:
     return resolved
 
 
+# Kept as a compatibility export for existing callers. An allowlisted hostname
+# still has to resolve to safe addresses before a request can be sent.
 SSRF_DOMAIN_ALLOWLIST: frozenset[str] = frozenset(
     {
         "wttr.in",
@@ -113,23 +115,41 @@ def ssrf_check_url(url: str) -> tuple[bool, str]:
     if not host:
         return False, "URL 缺少 host"
 
-    host_lower = host.lower()
-    if host_lower in SSRF_DOMAIN_ALLOWLIST or any(
-        host_lower.endswith("." + allowed) for allowed in SSRF_DOMAIN_ALLOWLIST
-    ):
-        return True, ""
+    address, reason = _validated_connection_address(host)
+    return address is not None, reason
 
+
+def _validated_connection_address(host: str) -> tuple[str | None, str]:
+    """Resolve a host once and return an address safe to use for this hop."""
     ips = resolve_host_ips(host)
     if not ips:
-        return False, f"无法解析 host: {host}"
+        return None, f"无法解析 host: {host}"
+    parsed_ips: list[ipaddress._BaseAddress] = []
     for ip_string in ips:
         try:
             ip = ipaddress.ip_address(ip_string)
         except ValueError:
             continue
-        if is_internal_ip(ip):
-            return False, f"禁止访问内网/保留地址: {host} -> {ip_string}"
-    return True, ""
+        public_ip = getattr(ip, "ipv4_mapped", None) or ip
+        if is_internal_ip(ip) or not public_ip.is_global:
+            return None, f"禁止访问内网/保留地址: {host} -> {ip_string}"
+        parsed_ips.append(ip)
+    if not parsed_ips:
+        return None, f"无法解析 host: {host}"
+    # Resolve and validate the full answer set, then use one exact validated
+    # address. HTTPX must never resolve the original hostname a second time.
+    return str(parsed_ips[0]), ""
+
+
+def _host_header(url) -> str:
+    host = url.host or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    port = url.port
+    default_port = 80 if url.scheme == "http" else 443
+    if port is not None and port != default_port:
+        return f"{host}:{port}"
+    return host
 
 
 def fetch_with_redirect_check(
@@ -139,6 +159,8 @@ def fetch_with_redirect_check(
     *,
     check_url=None,
     max_body_bytes: int | None = None,
+    max_elapsed_seconds: float | None = None,
+    max_redirects: int = MAX_REDIRECTS,
 ):
     """Follow redirects one hop at a time, validating every Location target.
 
@@ -153,17 +175,38 @@ def fetch_with_redirect_check(
     if max_body_bytes is not None:
         request_headers.setdefault("Accept-Encoding", "identity")
     checker = check_url or ssrf_check_url
-    for _ in range(MAX_REDIRECTS + 1):
-        if max_body_bytes is None or not hasattr(client, "send"):
-            response = client.get(current, headers=request_headers)
-        else:
-            request = client.build_request("GET", current, headers=request_headers)
-            response = client.send(request, stream=True)
+    httpx_client = hasattr(client, "build_request") and hasattr(client, "send")
+    if not httpx_client:
+        raise TypeError("SSRF-safe fetches require an HTTPX Client")
+    for redirect_count in range(max_redirects + 1):
+        if checker is not ssrf_check_url:
+            ok, reason = checker(current)
+            if not ok:
+                raise SSRFRedirectError(f"{current}: {reason}")
+        address, reason = _validated_connection_address(current_url.host or "")
+        if address is None:
+            raise SSRFRedirectError(f"{current}: {reason}")
+        target_url = current_url.copy_with(host=address)
+        pinned_headers = dict(request_headers)
+        pinned_headers["Host"] = _host_header(current_url)
+        extensions = (
+            {"sni_hostname": current_url.host} if current_url.scheme == "https" else {}
+        )
+        request = client.build_request(
+            "GET", target_url, headers=pinned_headers, extensions=extensions
+        )
+        response = client.send(request, stream=max_body_bytes is not None)
+        # Keep public response metadata in the requested URL coordinate system
+        # even though the socket target is the validated IP.
+        response.request.url = current_url
         if not response.is_redirect:
-            if max_body_bytes is not None and hasattr(client, "send"):
+            if max_body_bytes is not None:
                 chunks: list[bytes] = []
                 total = 0
                 truncated = False
+                import time
+
+                started = time.monotonic()
                 try:
                     encoding = response.headers.get("content-encoding", "identity")
                     if encoding.casefold() not in {"", "identity"}:
@@ -173,6 +216,14 @@ def fetch_with_redirect_check(
                     for chunk in response.iter_raw(
                         chunk_size=min(64 * 1024, max_body_bytes + 1)
                     ):
+                        if (
+                            max_elapsed_seconds is not None
+                            and time.monotonic() - started > max_elapsed_seconds
+                        ):
+                            raise httpx.TimeoutException(
+                                "HTTP response exceeded its time budget",
+                                request=response.request,
+                            )
                         remaining = max_body_bytes - total
                         if len(chunk) > remaining:
                             if remaining > 0:
@@ -203,13 +254,14 @@ def fetch_with_redirect_check(
             if hasattr(response, "close"):
                 response.close()
             return response
-        next_parsed = current_url.join(location)
-        next_url = str(next_parsed)
-        ok, reason = checker(next_url)
-        if not ok:
+        if redirect_count >= max_redirects:
+            if max_redirects == 0:
+                return response
             if hasattr(response, "close"):
                 response.close()
-            raise SSRFRedirectError(f"{next_url}: {reason}")
+            raise SSRFRedirectError(f"重定向次数超过上限 ({max_redirects})")
+        next_parsed = current_url.join(location)
+        next_url = str(next_parsed)
         if _url_origin(next_parsed) != _url_origin(current_url):
             request_headers = {
                 k: v
@@ -220,4 +272,4 @@ def fetch_with_redirect_check(
         current_url = next_parsed
         if hasattr(response, "close"):
             response.close()
-    raise SSRFRedirectError(f"重定向次数超过上限 ({MAX_REDIRECTS})")
+    raise SSRFRedirectError(f"重定向次数超过上限 ({max_redirects})")
