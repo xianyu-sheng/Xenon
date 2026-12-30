@@ -894,7 +894,7 @@ def _stub_run(
     class _Run:
         ledger_path = ledger
         result = types.SimpleNamespace(
-            task_id="t-1",
+            task_id="t",
             phase=types.SimpleNamespace(value=phase),
             accepted=accepted,
             evidence_status=types.SimpleNamespace(value=evidence),
@@ -1506,3 +1506,42 @@ def test_delivery_requires_a_nonempty_unrejected_record(tmp_path, delivery, fina
     assert not task["status"]["answer_verified"]
     assert main([str(path), "--strict", "--json"]) == 1
     assert path.read_bytes() == original
+
+
+def test_invalid_history_is_not_a_success_in_read_only_views(tmp_path, capsys):
+    from types import SimpleNamespace
+
+    from xenon.main import _cmd_replay
+    from xenon.observability import aggregate, collect
+
+    p = _ledger_with(tmp_path, "old.jsonl", delivered=True)
+    _ledger_with(tmp_path, "good.jsonl", delivered=True)
+    renamed = p.with_name("export.jsonl")
+    p.rename(renamed)
+    raw = renamed.read_bytes()
+    server = _server(workspace=str(tmp_path))
+    args = SimpleNamespace(why=True, json=True)
+    for data in (raw, raw.replace(b'"done"', b'"different"'), raw + b'{"kind":',
+                 raw + b'{bad}\n', raw + b'\n', raw):
+        renamed.write_bytes(data)
+        valid = data == raw
+        response = _call(server, "xenon_evidence", {"scope": "session", "ledger_dir": str(p.parent)})
+        rows = {r["ledger"]: r for r in json.loads(_text(response))["turns"]}
+        assert rows["good.jsonl"]["evidence"] == "verified"
+        row = rows[renamed.name]
+        assert row["readable"] is valid
+        if not valid:
+            assert row["code"] == "invalid_ledger"
+            assert "evidence" not in row and "delivered" not in row
+        why = _call(server, "xenon_blocking_reason", {"ledger": str(renamed)})
+        assert why["result"]["isError"] is not valid
+        stats = aggregate(collect(p.parent))
+        assert stats["turns"]["delivered"] == (2 if valid else 1)
+        assert stats["window"]["unreadable"] == ([] if valid else [renamed.name])
+        for command in ("metrics", "replay"):
+            assert _cmd_replay(command, str(renamed), args) == (0 if valid else 2)
+            if not valid:
+                assert "verified" not in capsys.readouterr().out
+            else:
+                capsys.readouterr()
+        assert renamed.read_bytes() == data

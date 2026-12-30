@@ -18,26 +18,24 @@ workspace is the fallback boundary: one global ledger directory holds tasks
 from every project the user opened, and a project's history would otherwise be
 polluted by another's.
 
-Reading is bounded: a task ledger is append-only and can be large, so the head
-is read for the objective and the tail for the outcome.  A line that cannot be
-parsed is skipped rather than guessed at.
+Read a bounded window, verifying each full ledger before selecting the latest
+run. Never join an old header to a new answer or promote an unverified prefix.
 """
 
 from __future__ import annotations
 
-import json
 import os
+from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
+from typing import Iterator
 
 from xenon.kernel.contracts import SessionTaskRecord
-from xenon.ledger.events import EventKind
+from xenon.ledger.events import Event, EventKind
 
 #: How many earlier tasks a session keeps for the model to read back.
 DEFAULT_SESSION_HISTORY = 5
 
-_HEAD_BYTES = 8 * 1024
-_TAIL_BYTES = 64 * 1024
-_FULL_READ_LIMIT = _HEAD_BYTES + _TAIL_BYTES
 _CLIP = 160
 #: How much of an earlier answer the structured projection keeps.  The prompt
 #: renders a shorter excerpt; ``get_state what="task"`` renders up to this.
@@ -50,91 +48,60 @@ ANSWER_CLIP = 4000
 _SCAN_LIMIT = 40
 
 
-def _records(path: Path, *, head: bool, tail: bool) -> list[dict]:
-    """Parse the head and/or tail records of a JSONL ledger, tolerating junk."""
-
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return []
-    blocks: list[str] = []
-    try:
-        with path.open("rb") as stream:
-            if size <= _FULL_READ_LIMIT:
-                blocks.append(stream.read().decode("utf-8", errors="replace"))
-            else:
-                if head:
-                    blocks.append(
-                        stream.read(_HEAD_BYTES).decode("utf-8", errors="replace")
-                    )
-                if tail:
-                    stream.seek(max(0, size - _TAIL_BYTES))
-                    blocks.append(stream.read().decode("utf-8", errors="replace"))
-    except OSError:
-        return []
-    out: list[dict] = []
-    for block in blocks:
-        for line in block.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue  # a split or truncated line is not a claim
-            if isinstance(record, dict):
-                out.append(record)
-    return out
+# Pool the previous head + tail budget across candidates. A large ledger
+# must fit in the remaining window to be verified, never sample its edges.
+_READ_BUDGET = _SCAN_LIMIT * (8 + 64) * 1024
 
 
-def _objective(path: Path) -> tuple[str, str, str]:
-    """(objective, workspace, session_id) from the task's opening record."""
+@dataclass(frozen=True)
+class _Turn:
+    path: Path
+    events: tuple[Event, ...]
+    objective: str
+    mode: str
+    status: str
+    answer: str
 
-    for record in _records(path, head=True, tail=False):
-        if record.get("kind") != EventKind.TASK_STARTED.value:
-            continue
-        payload = record.get("payload")
-        if not isinstance(payload, dict):
-            break
-        objective = str(
-            payload.get("user_objective") or payload.get("objective") or ""
-        ).strip()
-        return (
-            objective,
-            str(payload.get("workspace") or ""),
-            str(payload.get("session_id") or ""),
+    def record(self) -> SessionTaskRecord:
+        return SessionTaskRecord(
+            task_id=self.path.stem, objective=self.objective, status=self.status,
+            answer=_clip_answer(self.answer), ledger=str(self.path),
         )
-    return "", "", ""
 
 
-def _mode(path: Path) -> str:
-    """The turn's mode from its opening record: ``chat`` vs a task mode."""
+def _turns(
+    paths: list[Path], *, workspace: str = "", session_id: str = ""
+) -> Iterator[_Turn]:
+    """One verified snapshot per candidate, newest run only."""
+    from xenon.ledger.projections import delivery_record, latest_run_events
+    from xenon.ledger.store import LedgerError, read_events
 
-    for record in _records(path, head=True, tail=False):
-        if record.get("kind") != EventKind.TASK_STARTED.value:
+    remaining = _READ_BUDGET
+    for path in paths:
+        try:
+            size = path.stat().st_size
+            if size > remaining:
+                continue
+            remaining -= size
+            events = latest_run_events(tuple(read_events(path)))
+        except (LedgerError, OSError):
             continue
-        payload = record.get("payload")
-        if not isinstance(payload, dict):
-            break
-        return str(payload.get("mode") or "")
-    return ""
-
-
-def _outcome(path: Path) -> tuple[str, str]:
-    """(evidence_status, answer) from the task's closing records."""
-
-    status = ""
-    answer = ""
-    for record in _records(path, head=False, tail=True):
-        kind = record.get("kind")
-        payload = record.get("payload")
-        if not isinstance(payload, dict):
+        start = next((e.payload for e in events if e.kind is EventKind.TASK_STARTED), {})
+        objective = str(start.get("user_objective") or start.get("objective") or "").strip()
+        if not objective:
             continue
-        if kind == EventKind.FINALIZED.value:
-            status = str(payload.get("evidence_status") or "") or status
-        elif kind == EventKind.DELIVERED.value and not answer:
-            answer = str(payload.get("answer") or "").strip()
-    return status, answer
+        if session_id:
+            if start.get("session_id") != session_id:
+                continue
+        elif workspace and not _same_workspace(workspace, str(start.get("workspace") or "")):
+            continue
+        delivered = delivery_record(events)
+        final = next((e.payload for e in reversed(events) if e.kind is EventKind.FINALIZED), {})
+        yield _Turn(
+            path, events, objective, str(start.get("mode") or ""),
+            str(final.get("evidence_status") or "") if delivered else "",
+            str(delivered.get("answer") or "").strip(),
+        )
 
 
 def _clip(text: str, limit: int = _CLIP) -> str:
@@ -204,24 +171,6 @@ def _candidates(
     return current, candidates
 
 
-def _belongs_to(
-    path: Path,
-    *,
-    workspace: str,
-    session_id: str,
-) -> tuple[bool, str]:
-    objective, task_workspace, task_session = _objective(path)
-    if not objective:
-        return False, ""
-    if session_id:
-        return task_session == session_id, objective
-    if workspace and task_workspace and not _same_workspace(
-        workspace, task_workspace
-    ):
-        return False, objective
-    return True, objective
-
-
 def recent_tasks(
     ledger_path: Path | str | None,
     *,
@@ -241,26 +190,8 @@ def recent_tasks(
     """
 
     _, candidates = _candidates(ledger_path)
-    records: list[SessionTaskRecord] = []
-    for candidate in candidates[:_SCAN_LIMIT]:
-        if len(records) >= limit:
-            break
-        belongs, objective = _belongs_to(
-            candidate, workspace=workspace, session_id=session_id
-        )
-        if not belongs:
-            continue
-        status, answer = _outcome(candidate)
-        records.append(
-            SessionTaskRecord(
-                task_id=candidate.stem,
-                objective=objective,
-                status=status,
-                answer=_clip_answer(answer),
-                ledger=str(candidate),
-            )
-        )
-    return tuple(records)
+    turns = _turns(candidates[:_SCAN_LIMIT], workspace=workspace, session_id=session_id)
+    return tuple(turn.record() for turn in islice(turns, max(0, limit)))
 
 
 def _clip_answer(answer: str) -> str:
@@ -292,41 +223,22 @@ def active_goal(
     current, candidates = _candidates(ledger_path)
     # Newest first, including the passed ledger (the current turn has not been
     # recorded yet, so the "most recent" is the ledger it is looking back from).
-    for candidate in [current] + candidates[:_SCAN_LIMIT]:
-        belongs, objective = _belongs_to(
-            candidate, workspace=workspace, session_id=session_id
-        )
-        if not belongs:
-            continue
-        if _mode(candidate) == "chat":
-            continue
-        return objective
+    for turn in _turns([current, *candidates[:_SCAN_LIMIT]], workspace=workspace, session_id=session_id):
+        if turn.mode != "chat":
+            return turn.objective
     return None
 
 
-def _session_ledgers(
-    ledger_path: Path | str | None,
-    *,
-    workspace: str = "",
-    session_id: str = "",
-) -> list[Path]:
-    """This session's ledgers, oldest first, bounded by ``_SCAN_LIMIT``."""
-
+def _session_turns(
+    ledger_path: Path | str | None, *, workspace: str = "", session_id: str = ""
+) -> list[_Turn]:
+    """Verified session snapshots, oldest first."""
     if ledger_path is None:
         return []
     current, candidates = _candidates(ledger_path)
-    # Newest first, including the passed ledger.  Filter to this session, then
-    # reverse to oldest-first so a position indexes the same user turn the
-    # REPL's context manager counts (the n-th user turn).
-    session_ledgers: list[Path] = []
-    for candidate in [current] + candidates[:_SCAN_LIMIT]:
-        belongs, _ = _belongs_to(
-            candidate, workspace=workspace, session_id=session_id
-        )
-        if belongs:
-            session_ledgers.append(candidate)
-    session_ledgers.reverse()
-    return session_ledgers
+    turns = list(_turns([current, *candidates[:_SCAN_LIMIT]], workspace=workspace, session_id=session_id))
+    turns.reverse()
+    return turns
 
 
 def artifacts_after_turn(
@@ -348,15 +260,13 @@ def artifacts_after_turn(
     if ledger_path is None or turn < 0:
         return []
     from xenon.ledger.projections import project_task_state
-    from xenon.ledger.store import Ledger
-
     out: list[str] = []
     seen: set[str] = set()
-    for candidate in _session_ledgers(
+    for snapshot in _session_turns(
         ledger_path, workspace=workspace, session_id=session_id
     )[turn:]:
         try:
-            artifacts = project_task_state(Ledger.open(candidate).read()).get(
+            artifacts = project_task_state(snapshot.events).get(
                 "artifacts"
             )
         except Exception:  # noqa: BLE001 — a locked/corrupt sibling must not fail the listing
@@ -368,25 +278,18 @@ def artifacts_after_turn(
     return out
 
 
-def _fold_ledger(path: Path) -> dict | None:
+def _fold_ledger(turn: _Turn) -> dict | None:
     """One turn's structured archive from its ledger's projection."""
-
     from xenon.ledger.projections import project_task_state
-    from xenon.ledger.store import Ledger
 
     try:
-        state = project_task_state(Ledger.open(path).read())
-    except Exception:  # noqa: BLE001 — a locked/corrupt sibling folds to nothing
+        state = project_task_state(turn.events)
+    except Exception:  # noqa: BLE001 — a malformed effect cannot blank the archive
         return None
-    objective = (state.get("user_objective") or state.get("objective") or "").strip()
-    if not objective:
-        return None
-    delivered = state.get("delivered") or {}
-    finalized = state.get("finalized") or {}
     return {
-        "objective": objective[:80],
-        "outcome": str(delivered.get("answer") or "")[:120],
-        "status": str(finalized.get("evidence_status") or ""),
+        "objective": turn.objective[:80],
+        "outcome": turn.answer[:120],
+        "status": turn.status,
         "artifacts": list(state.get("artifacts") or ())[:8],
         "tests": state.get("tests") or [],
         "commits": state.get("commits") or [],
@@ -411,13 +314,13 @@ def build_turn_archives(
     up to ``max_turns``, become one record each, oldest first.
     """
 
-    ledgers = _session_ledgers(
+    ledgers = _session_turns(
         ledger_path, workspace=workspace, session_id=session_id
     )
     older = ledgers[:-keep_last] if keep_last > 0 else ledgers
     records: list[dict] = []
-    for path in older[:max_turns]:
-        record = _fold_ledger(path)
+    for turn in older[:max_turns]:
+        record = _fold_ledger(turn)
         if record:
             records.append(record)
     return records
@@ -480,17 +383,8 @@ def task_record(
             continue
     if candidate is None:
         return None
-    objective, _, _ = _objective(candidate)
-    if not objective:
-        return None
-    status, answer = _outcome(candidate)
-    return SessionTaskRecord(
-        task_id=task_id,
-        objective=objective,
-        status=status,
-        answer=_clip_answer(answer),
-        ledger=str(candidate),
-    )
+    turn = next(_turns([candidate]), None)
+    return turn.record() if turn else None
 
 
 def record_line(record: SessionTaskRecord) -> str:

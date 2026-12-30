@@ -41,23 +41,17 @@ from xenon.kernel.view.base import session_section
 
 
 def _ledger(
-    path: Path, *, objective: str, session: str, workspace: str, mode: str = "task"
+    path: Path, *, objective: str, session: str, workspace: str, mode: str = "task", answer: str = ""
 ) -> Path:
-    records = [
-        {"kind": "task_started", "payload": {
-            "objective": objective,
-            "user_objective": objective,
-            "workspace": workspace,
-            "session_id": session,
-            "mode": mode,
-        }},
-        {"kind": "delivered", "payload": {"answer": f"done: {objective}"}},
-        {"kind": "finalized", "payload": {"evidence_status": "verified"}},
-    ]
-    path.write_text(
-        "\n".join(json.dumps(item, ensure_ascii=False) for item in records) + "\n",
-        encoding="utf-8",
-    )
+    from xenon.ledger import EventKind, EventSource, Ledger
+
+    ledger = Ledger(path, path.stem)
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {
+        "objective": objective, "user_objective": objective, "workspace": workspace,
+        "session_id": session, "mode": mode,
+    })
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": answer or f"done: {objective}"})
+    ledger.append(EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "verified"})
     return path
 
 
@@ -499,13 +493,8 @@ def test_runtime_puts_the_previous_turn_in_the_system_prompt(tmp_path: Path) -> 
         objective="审阅仓库并列出改进点",
         session="s-42",
         workspace=str(tmp_path),
+        answer="1. 把认证抽成中间件\n2. 补端到端测试",
     )
-    # The prior answer the follow-up refers back to.
-    prev = tmp_path / "prev.jsonl"
-    text = prev.read_text(encoding="utf-8").replace(
-        "done: 审阅仓库并列出改进点", "1. 把认证抽成中间件\\n2. 补端到端测试"
-    )
-    prev.write_text(text, encoding="utf-8")
 
     seen: list[Any] = []
 
@@ -646,3 +635,16 @@ def test_task_started_records_the_session(tmp_path: Path) -> None:
         event.payload for event in ledger.read() if event.kind is EventKind.TASK_STARTED
     ]
     assert started[0]["session_id"] == "s-42"
+
+
+def test_history_skips_oversized_and_unverified_records(tmp_path, monkeypatch):
+    from xenon.kernel import session_history
+
+    good = _ledger(tmp_path / "ok.jsonl", objective="ok", session="s", workspace="/work")
+    _ledger(tmp_path / "oversize.jsonl", objective="x" * 5000, session="s", workspace="/work")
+    (tmp_path / "bare.jsonl").write_text(
+        '{"kind":"task_started","payload":{"objective":"legacy","session_id":"s"}}\n'
+    )
+    monkeypatch.setattr(session_history, "_READ_BUDGET", good.stat().st_size + 256)
+    records = recent_tasks(tmp_path / "cur.jsonl", session_id="s")
+    assert [r.objective for r in records] == ["ok"]

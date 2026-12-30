@@ -135,3 +135,43 @@ def test_recall_is_empty_without_anchors_or_ledgers(tmp_path: Path) -> None:
     )
     # 无账本：同样空。
     assert recall("之前 quicksort.py", ledger_path=None) == ""
+
+
+def test_history_uses_only_the_latest_verified_run(tmp_path):
+    from xenon.kernel.session_history import (
+        artifacts_after_turn,
+        build_turn_archives,
+        recent_tasks,
+    )
+    from xenon.ledger import EventKind, EventSource, Ledger
+
+    old = _turn(tmp_path, "old", session="s", objective="first calc.py", paths=("calc.py",))
+    cur = _turn(tmp_path, "cur", session="s", objective="continue")
+    args = dict(ledger_path=cur, workspace=str(tmp_path), session_id="s")
+    ledger = Ledger.open(old)
+    start = dict(objective="second goal", workspace=str(tmp_path), session_id="s")
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, start)
+    pending = old.read_bytes()
+    record, = recent_tasks(**args)
+    assert (record.objective, record.answer, record.status) == ("second goal", "", "")
+    archive, = build_turn_archives(**args, keep_last=1)
+    assert (archive["objective"], archive["outcome"], archive["artifacts"]) == ("second goal", "", [])
+    assert not artifacts_after_turn(**args, turn=0)
+    assert "calc.py" not in recall("previously calc.py", **args)
+    assert old.read_bytes() == pending
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"answer": "second result"})
+    ledger.append(EventKind.FINALIZED, EventSource.RUNTIME, {"evidence_status": "partial"})
+    record, = recent_tasks(**args)
+    assert (record.objective, record.answer, record.status) == ("second goal", "second result", "partial")
+    ledger.append(EventKind.DELIVERED, EventSource.RUNTIME, {"accepted": False, "answer": "rejected"})
+    record, = recent_tasks(**args)
+    assert (record.answer, record.status) == ("", "")
+    assert "rejected" not in recall("previously second goal", **args)
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {**start, "session_id": "other"})
+    assert not recent_tasks(**args)
+    assert not build_turn_archives(**args, keep_last=1)
+    ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, start)
+    old.write_bytes(old.read_bytes().replace(b"first calc", b"bad calc"))
+    assert not recent_tasks(**args)
+    assert not build_turn_archives(**args, keep_last=1)
+    assert "second goal" not in recall("previously second goal", **args)

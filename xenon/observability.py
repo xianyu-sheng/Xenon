@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
 
 WINDOW_UNITS = {"h": 3600.0, "d": 86400.0, "w": 604800.0}
 
@@ -84,8 +84,9 @@ def aggregate(
     """Fold every ledger into the metric set, and say what could not be folded."""
 
     from xenon.ledger.projections import delivery_record, latest_run_events
+    from xenon.ledger.store import read_events
 
-    read = reader or _default_reader()
+    read = reader or read_events
     unreadable: list[str] = []
     producers: dict[str, int] = {}
     turns = {"ledgers": 0, "delivered": 0, "not_delivered": 0, "codes": {}}
@@ -253,15 +254,6 @@ def aggregate(
             "unresolved": gate_unresolved,
         },
     }
-
-
-def _default_reader() -> Any:
-    from xenon.ledger.store import Ledger
-
-    def _read(path: Path) -> Iterable[Any]:
-        return Ledger(path, path.stem).read()
-
-    return _read
 
 
 def _kind(event: Any) -> str:

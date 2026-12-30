@@ -940,7 +940,7 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
 
     import json
 
-    from xenon.ledger.store import Ledger
+    from xenon.ledger.store import LedgerError, read_events
     from xenon.replay import (
         metrics,
         render_chain,
@@ -958,27 +958,19 @@ def _cmd_replay(command: str, target: str, args: argparse.Namespace) -> int:
     except FileNotFoundError as exc:
         console.print(f"[red]{exc}[/red]")
         return 2
-    ledger = Ledger(path, path.stem)
-    events = list(ledger.read())
+    try:
+        events = read_events(path)
+    except (LedgerError, OSError) as exc:
+        print(f"Invalid ledger: {exc}")
+        return 2
     if not events:
         console.print(f"[red]账本为空: {path}[/red]")
         return 2
-    if events[0].kind.value == "content_checkpoint":
-        ledger.task_id = events[0].task_id  # Exported files can be renamed.
-        check = ledger.verify()
-        if not check.valid:
-            print(f"Invalid checkpoint ledger: {check.reason}")
-            return 2
     if getattr(args, "test_cases", False):
         from xenon.ledger.case_history import case_history
 
         if command != "replay" or getattr(args, "chain", False):
             print("--test-cases requires replay without --chain")
-            return 2
-        ledger.task_id = events[0].task_id
-        check = ledger.verify()
-        if not check.valid:
-            print(f"Invalid test ledger: {check.reason}")
             return 2
         rows = case_history(events, receipt_id=args.receipt_id or "", node_id=args.node_id or "")
         print(json.dumps(rows, ensure_ascii=False, indent=2))
