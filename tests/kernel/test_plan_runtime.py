@@ -1841,6 +1841,78 @@ def _finalizer_rejection() -> Verdict:
     )
 
 
+def test_pre_stage_paths_and_guard_decode_once_but_recheck_disk(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from xenon.kernel import controller
+    from xenon.kernel.contracts import FsWrite
+    from xenon.ledger.events import receipt_event_payload
+
+    finalizer = FakeFinalizer()
+    ledger, runtime = _runtime_with_fs_write(finalizer)
+    runtime._spec = replace(runtime._spec, workspace=str(tmp_path))
+    path = tmp_path / "calc/add.py"
+    path.parent.mkdir()
+    path.write_bytes(b"stale")
+    write = FsWrite(
+        paths=("calc/add.py",), changed=True,
+        hashes={"calc/add.py": hashlib.sha256(b"fixed").hexdigest()},
+    )
+    receipt = ToolReceipt(
+        receipt_id="r2", call_id="c2", task_id="task-1", tool="apply_patch",
+        status=ReceiptStatus.OK, effects=(write,),
+    )
+    ledger.append(EventKind.TOOL_RECEIPT, EventSource.TOOL, receipt_event_payload(receipt))
+    decode = Mock(wraps=controller.receipt_from_payload)
+    monkeypatch.setattr(controller, "receipt_from_payload", decode)
+    assert runtime._invoke_finalizer(()) is None
+    assert finalizer.calls == 0
+    assert decode.call_count == 2
+
+    # The same ledger tip does not mean the file stayed the same.
+    path.write_bytes(b"fixed")
+    decode.reset_mock()
+    assert runtime._invoke_finalizer(()).accepted
+    assert finalizer.calls == 1
+    assert decode.call_count == 2
+    path.write_bytes(b"changed after staging")
+    post = runtime._run_finalize()
+    assert post.commit_sha == "def5678"
+    assert not post.accepted and post.hash_mismatches == ("calc/add.py",)
+
+
+def test_pre_stage_does_not_mix_paths_from_different_ledger_tips(monkeypatch):
+    finalizer = FakeFinalizer()
+    ledger, runtime = _runtime_with_fs_write(finalizer)
+    original = runtime._attributed_paths
+
+    def start_new_run():
+        ledger.append(EventKind.TASK_STARTED, EventSource.RUNTIME, {"task_id": "task-1"})
+        return original()
+
+    monkeypatch.setattr(runtime, "_attributed_paths", start_new_run)
+    assert runtime._invoke_finalizer(()) is None
+    assert finalizer.calls == 0
+    assert not ledger.read(EventKind.DELIVERY_ATTEMPTED)
+
+
+def test_custom_finalize_guard_still_owns_its_ledger_read():
+    from xenon.kernel.finalize import FinalizeDecision, FinalizeGuard
+
+    class Reject(FinalizeGuard):
+        def check(self, ledger, **kwargs):
+            assert ledger.read(EventKind.TOOL_RECEIPT)
+            self.called = True
+            return FinalizeDecision(False, "custom guard")
+
+    finalizer = FakeFinalizer()
+    _, runtime = _runtime_with_fs_write(finalizer)
+    guard = Reject()
+    runtime._finalize = guard
+    assert runtime._invoke_finalizer(()) is None
+    assert guard.called and finalizer.calls == 0
+
+
 def test_a_rejected_delivery_is_retried_on_the_next_finish() -> None:
     finalizer = FakeFinalizer()
     _ledger, runtime = _runtime_with_fs_write(finalizer)

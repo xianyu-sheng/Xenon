@@ -23,7 +23,7 @@ from xenon.kernel.contracts import (
     VcsCommit,
     VcsPush,
 )
-from xenon.kernel.controller import index_facts
+from xenon.kernel.controller import Fact, index_facts
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +82,18 @@ class FinalizeGuard:
         workspace: str | Path = ".",
         allow_push: bool = False,
     ) -> FinalizeDecision:
+        return self._check_facts(
+            index_facts(ledger), since_seq=since_seq, workspace=workspace, allow_push=allow_push,
+        )
+
+    def _check_facts(
+        self,
+        facts: tuple[Fact, ...],
+        *,
+        since_seq: int,
+        workspace: str | Path,
+        allow_push: bool,
+    ) -> FinalizeDecision:
         root = Path(workspace).resolve()
         # Last successful change per path. None means deleted, "" a write
         # with no usable digest. A recreation supersedes the old deletion.
@@ -95,7 +107,7 @@ class FinalizeGuard:
         commits: list[VcsCommit] = []
         pushes: list[VcsPush] = []
 
-        for fact in index_facts(ledger):
+        for fact in facts:
             if fact.seq <= since_seq:
                 continue
             effect = fact.effect
