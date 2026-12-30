@@ -55,6 +55,11 @@ def is_rfc1918_private(ip: ipaddress._BaseAddress) -> bool:
 
 def is_internal_ip(ip: ipaddress._BaseAddress) -> bool:
     """Return whether an address is not an externally routable destination."""
+    mapped_ipv4 = getattr(ip, "ipv4_mapped", None)
+    if mapped_ipv4 is not None and is_internal_ip(mapped_ipv4):
+        return True
+    if ip.version == 4 and ip in ipaddress.ip_network("0.0.0.0/8"):
+        return True
     return bool(
         ip.is_loopback
         or ip.is_link_local
