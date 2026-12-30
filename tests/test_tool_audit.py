@@ -153,8 +153,12 @@ class TestSSRF:
         assert not ok
         assert "内网" in reason or "private" in reason.lower() or "保留" in reason
 
-    def test_ssrf_check_allows_wttr_in(self):
+    def test_ssrf_check_allows_wttr_in(self, monkeypatch):
         """wttr.in 是合法天气 API。"""
+        monkeypatch.setattr(
+            "xenon.nodes.network_security.resolve_host_ips",
+            lambda _host: ["93.184.216.34"],
+        )
         ok, reason = _ssrf_check_url("https://wttr.in/Beijing?format=j1")
         assert ok, f"wttr.in 不应被拦截: {reason}"
 
@@ -517,17 +521,27 @@ class TestRegisterTool:
         from xenon.nodes import tool_node
 
         config = SimpleNamespace(register_module_allow="")
-        monkeypatch.setattr(tool_node, "get_config", lambda: SimpleNamespace(development=config))
+        monkeypatch.setattr(
+            tool_node, "get_config", lambda: SimpleNamespace(development=config)
+        )
         monkeypatch.setattr(tool_node, "_DYNAMIC_TOOLS", {})
-        for params in ({"python_function": "xenon.utils.redact.redact_text"},
-                       {"command_template": "echo hello"}):
-            node = ToolNode("rt", action_type="register_tool", tool_name="example", **params)
+        for params in (
+            {"python_function": "xenon.utils.redact.redact_text"},
+            {"command_template": "echo hello"},
+        ):
+            node = ToolNode(
+                "rt", action_type="register_tool", tool_name="example", **params
+            )
             assert not node.execute(_ctx())["success"]
             assert not tool_node.list_dynamic_tools()
         config.register_module_allow = "xenon.utils.redact.redact_text"
-        register = ToolNode("rt", action_type="register_tool", tool_name="example",
-                            python_function=config.register_module_allow,
-                            params={"properties": {"text": {}}})
+        register = ToolNode(
+            "rt",
+            action_type="register_tool",
+            tool_name="example",
+            python_function=config.register_module_allow,
+            params={"properties": {"text": {}}},
+        )
         assert register.execute(_ctx())["success"]
         call = ToolNode("call", action_type="example")
         assert call.execute(_ctx(text="hello"))["content"] == "hello"
@@ -650,9 +664,7 @@ class TestSecurityBoundary:
         """#378：普通文件读越界放行。"""
         outside = tmp_path / "outside.txt"
         outside.write_text("plain", encoding="utf-8")
-        node = ToolNode(
-            "s1", action_type="read_file", file_path=str(outside)
-        )
+        node = ToolNode("s1", action_type="read_file", file_path=str(outside))
         result = node.execute(_ctx())
         assert result["success"]
 
@@ -697,26 +709,38 @@ class TestFallback:
         # 主路径成功时 via_fallback 应为 False
         assert info.get("via_fallback") is False
 
-    def test_ssrf_allowlist_wttr_in(self):
+    def test_ssrf_allowlist_wttr_in(self, monkeypatch):
         """wttr.in 在 SSRF 白名单中。"""
         from xenon.nodes.tool_node import _SSRF_DOMAIN_ALLOWLIST, _ssrf_check_url
 
+        monkeypatch.setattr(
+            "xenon.nodes.network_security.resolve_host_ips",
+            lambda _host: ["93.184.216.34"],
+        )
         assert "wttr.in" in _SSRF_DOMAIN_ALLOWLIST
         ok, _ = _ssrf_check_url("https://wttr.in/Suzhou?lang=zh")
         assert ok
 
-    def test_ssrf_allowlist_weather_com_cn(self):
+    def test_ssrf_allowlist_weather_com_cn(self, monkeypatch):
         """weather.com.cn 在 SSRF 白名单中。"""
         from xenon.nodes.tool_node import _SSRF_DOMAIN_ALLOWLIST, _ssrf_check_url
 
+        monkeypatch.setattr(
+            "xenon.nodes.network_security.resolve_host_ips",
+            lambda _host: ["93.184.216.34"],
+        )
         assert "weather.com.cn" in _SSRF_DOMAIN_ALLOWLIST
         ok, _ = _ssrf_check_url("http://www.weather.com.cn/weather1d/101190401.shtml")
         assert ok
 
-    def test_ssrf_allowlist_github(self):
+    def test_ssrf_allowlist_github(self, monkeypatch):
         """GitHub API 域名在 SSRF 白名单中。"""
         from xenon.nodes.tool_node import _ssrf_check_url
 
+        monkeypatch.setattr(
+            "xenon.nodes.network_security.resolve_host_ips",
+            lambda _host: ["93.184.216.34"],
+        )
         ok, _ = _ssrf_check_url("https://api.github.com/repos/python/cpython")
         assert ok
         ok2, _ = _ssrf_check_url(
@@ -724,10 +748,14 @@ class TestFallback:
         )
         assert ok2
 
-    def test_ssrf_allowlist_subdomain(self):
+    def test_ssrf_allowlist_subdomain(self, monkeypatch):
         """白名单也应匹配子域名（如 xxx.api.github.com）。"""
         from xenon.nodes.tool_node import _ssrf_check_url
 
+        monkeypatch.setattr(
+            "xenon.nodes.network_security.resolve_host_ips",
+            lambda _host: ["93.184.216.34"],
+        )
         # api.github.com 的子域名
         ok, _ = _ssrf_check_url("https://api.github.com/meta")
         assert ok

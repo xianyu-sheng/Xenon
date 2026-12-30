@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import httpx
 
 from xenon.engine.context import AgentContext
@@ -54,34 +56,43 @@ class _Response:
             )
 
 
-class _Client:
-    def __init__(self, responses: dict[str, _Response]) -> None:
+class _Client(httpx.Client):
+    def __init__(
+        self, responses: dict[str, _Response], calls: list[str] | None = None
+    ) -> None:
         self.responses = responses
-        self.calls: list[str] = []
+        self.calls = calls if calls is not None else []
 
-    def get(self, url, headers=None):
-        target = str(url)
-        self.calls.append(target)
-        return self.responses.get(target, _Response(target, status=404))
+        def respond(request: httpx.Request) -> httpx.Response:
+            target = f"{request.url.scheme}://{request.headers['host']}"
+            target += request.url.raw_path.decode("ascii")
+            self.calls.append(target)
+            result = self.responses.get(target, _Response(target, status=404))
+            return httpx.Response(
+                result.status_code,
+                headers=result.headers,
+                stream=httpx.ByteStream(result.text.encode("utf-8")),
+                request=request,
+            )
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
+        super().__init__(transport=httpx.MockTransport(respond), trust_env=False)
 
 
 def _patch_http(monkeypatch, responses: dict[str, _Response]) -> _Client:
-    client = _Client(responses)
+    calls: list[str] = []
     monkeypatch.setattr(
         "xenon.nodes.tool_node._create_http_client",
-        lambda **kwargs: client,
+        lambda **kwargs: _Client(responses, calls),
     )
     monkeypatch.setattr(
         "xenon.nodes.tool_node._ssrf_check_url",
         lambda url: (True, ""),
     )
-    return client
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
+    return SimpleNamespace(calls=calls)
 
 
 def test_parse_spec_sections_relative_links_and_optional() -> None:
@@ -299,6 +310,10 @@ def test_private_link_from_index_is_blocked_before_request(monkeypatch) -> None:
             if "169.254.169.254" in url
             else (True, "")
         ),
+    )
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
     )
 
     result = ToolNode(

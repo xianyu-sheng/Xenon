@@ -30,25 +30,41 @@ class FakeResponse:
             raise RuntimeError(f"HTTP {self.status_code}")
 
 
-class FakeClient:
+class FakeClient(httpx.Client):
     def __init__(self, responses):
         self.responses = list(responses)
         self.requests: list[tuple[str, dict[str, str]]] = []
+        def respond(request: httpx.Request) -> httpx.Response:
+            target = f"{request.url.scheme}://{request.headers['host']}"
+            target += request.url.raw_path.decode("ascii")
+            headers = {key.title(): value for key, value in request.headers.items()}
+            self.requests.append((target, headers))
+            result = self.responses.pop(0)
+            if isinstance(result, httpx.Response):
+                result.read()
+                return httpx.Response(
+                    result.status_code,
+                    headers=result.headers,
+                stream=httpx.ByteStream(result.content),
+                    request=request,
+                )
+            return httpx.Response(
+                result.status_code,
+                json=result._data,
+                headers=result.headers,
+                request=request,
+            )
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-    def get(self, url, *, headers):
-        self.requests.append((url, dict(headers)))
-        return self.responses.pop(0)
+        super().__init__(transport=httpx.MockTransport(respond), trust_env=False)
 
 
 @pytest.fixture(autouse=True)
-def clear_default_branch_cache():
+def clear_default_branch_cache(monkeypatch):
     tool_module._GITHUB_DEFAULT_BRANCH_CACHE.clear()
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
 
 
 @pytest.mark.parametrize(
@@ -224,6 +240,10 @@ def test_web_fetch_treats_github_organization_as_public_html(monkeypatch, url):
     client = FakeClient([response])
     monkeypatch.setattr(tool_module, "_create_http_client", lambda **kwargs: client)
     monkeypatch.setattr(tool_module, "_ssrf_check_url", lambda _url: (True, ""))
+    monkeypatch.setattr(
+        "xenon.nodes.network_security.resolve_host_ips",
+        lambda _host: ["93.184.216.34"],
+    )
 
     result = ToolNode(
         "web",
@@ -231,7 +251,7 @@ def test_web_fetch_treats_github_organization_as_public_html(monkeypatch, url):
         url=url,
     ).execute(AgentContext())
 
-    assert result["success"] is True
+    assert result["success"] is True, result
     assert result["action_type"] == "web_fetch"
     assert "Zhipu AI" in result["content"]
 
@@ -261,7 +281,7 @@ def test_github_rate_limit_falls_back_to_public_html(monkeypatch):
         github_action="fetch_readme",
     ).execute(AgentContext())
 
-    assert result["success"] is True
+    assert result["success"] is True, result
     assert result["degraded"] is True
     assert result["retryable"] is False
     assert "API 限流" in result["content"]
@@ -449,8 +469,9 @@ def test_clone_detects_default_branch_and_keeps_token_out_of_url(monkeypatch, tm
     assert clone_command[clone_command.index("-b") + 1] == "trunk"
     assert "clone-token" not in " ".join(clone_command)
     assert clone_kwargs["timeout"] >= 300
+    config_index = int(clone_kwargs["env"]["GIT_CONFIG_COUNT"]) - 1
     assert (
-        clone_kwargs["env"]["GIT_CONFIG_VALUE_0"]
+        clone_kwargs["env"][f"GIT_CONFIG_VALUE_{config_index}"]
         == "Authorization: basic "
         + base64.b64encode(b"x-access-token:clone-token").decode("ascii")
     )

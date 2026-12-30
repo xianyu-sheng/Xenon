@@ -13,8 +13,12 @@ from xenon.kernel.contracts import (
     PlanProposal,
     ToolSpec,
 )
-from xenon.nodes.network_security import ssrf_check_url
+from xenon.nodes.network_security import (
+    SSRFRedirectError,
+    fetch_with_redirect_check,
+)
 from xenon.nodes.tool_executor import ToolExecuteResult
+from xenon.utils.llm_transport import _create_http_client
 
 NAME = "github_public_overview"
 _LINK = re.compile(
@@ -95,11 +99,14 @@ def fetch(url: str) -> ToolExecuteResult:
         return ToolExecuteResult(
             NAME, False, "", error="Invalid public GitHub endpoint"
         )
-    ok, reason = ssrf_check_url(url)
-    if not ok:
-        return ToolExecuteResult(NAME, False, "", error=reason)
     try:
-        response = httpx.get(url, timeout=12, follow_redirects=False)
+        with _create_http_client(timeout=12, follow_redirects=False) as client:
+            response = fetch_with_redirect_check(
+                client,
+                url,
+                max_body_bytes=512 * 1024,
+                max_redirects=0,
+            )
         if response.status_code != 200:
             code = response.status_code
             hint = {
@@ -117,7 +124,7 @@ def fetch(url: str) -> ToolExecuteResult:
         data = response.json()
     except httpx.TimeoutException:
         return ToolExecuteResult(NAME, False, "", error="GitHub 请求超时，请稍后重试")
-    except (OSError, ValueError, httpx.HTTPError):
+    except (SSRFRedirectError, OSError, ValueError, httpx.HTTPError):
         return ToolExecuteResult(NAME, False, "", error="无法连接 GitHub 或解析响应")
     profile = "/users/" in url
     fields = _PROFILE if profile else _REPO
