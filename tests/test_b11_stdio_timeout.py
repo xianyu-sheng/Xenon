@@ -8,6 +8,7 @@ RuntimeError，而不是被 ``readline()`` 永久阻塞。
 import inspect
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -64,6 +65,36 @@ class TestStdioTransportB11:
             assert r["result"] == {"ok": True}
         finally:
             t.close()
+
+    def test_large_stderr_does_not_block_json_rpc_response(self):
+        """A verbose child must not fill stderr and deadlock the protocol."""
+        code = (
+            "import sys,json\n"
+            "sys.stderr.write('diagnostic-' * 200000)\n"
+            "sys.stderr.flush()\n"
+            "req=json.loads(sys.stdin.readline())\n"
+            "print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':{'ok':True}}), flush=True)\n"
+        )
+        t = StdioTransport(PY, ["-c", code])
+        try:
+            response = t.request("initialize", timeout=5.0)
+            assert response["result"] == {"ok": True}
+            assert len(t._read_stderr_safely()) <= t._STDERR_TAIL_BYTES
+        finally:
+            t.close()
+
+    def test_stderr_pump_handles_closed_transport_and_pipe(self):
+        t = StdioTransport(PY, ["-c", _echo_server()])
+        t.close()
+        t._pump_stderr()
+
+        class ClosedPipe:
+            def fileno(self):
+                raise OSError("pipe is closed")
+
+        t._proc = SimpleNamespace(stderr=ClosedPipe())
+        t._pump_stderr()
+        t._proc = None
 
     def test_request_skips_notification_then_matches(self):
         t = StdioTransport(PY, ["-c", _notification_then_answer_server()])
