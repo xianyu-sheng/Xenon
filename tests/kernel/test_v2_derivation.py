@@ -43,6 +43,58 @@ def test_pytest_non_requests_do_not_invent_scoped_obligations(task):
     assert not derive_obligations(task)
 
 
+@pytest.mark.parametrize("task", [
+    "Use a targeted pytest node for verification.",
+    "The pytest command uses --basetemp under this workspace.",
+    "The pytest node should use an isolated temporary directory.",
+])
+def test_pytest_prose_does_not_become_positional_test_targets(task):
+    """Mentioning pytest and nearby nouns must not invent file obligations."""
+    assert derive_obligations(task) == ()
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        "pytest reports node failure",
+        "pytest failed yesterday",
+        "CI: pytest tests/test_x.py failed yesterday.",
+        "pytest tests/test_x.py failed yesterday.",
+    ],
+)
+def test_sentence_initial_pytest_incident_prose_does_not_create_obligations(task):
+    assert derive_obligations(task) == ()
+
+
+def test_explicit_pytest_paths_survive_options_before_prose():
+    task = "Run pytest --basetemp .tmp --junitxml report.py tests/test_fee.py -q."
+    assert [(item.kind, item.target) for item in derive_obligations(task)] == [
+        (PropositionKind.TEST_PASSED, "tests/test_fee.py")
+    ]
+
+
+def test_pytest_option_values_do_not_turn_following_prose_into_paths():
+    targets = [
+        item.target
+        for item in derive_obligations("Run pytest --basetemp under this workspace.")
+    ]
+    assert not {"under", "this", "workspace"}.intersection(targets)
+
+
+def test_ambiguous_bare_selectors_can_be_explicitly_quoted_or_path_prefixed():
+    assert [item.target for item in derive_obligations('run pytest "node"')] == ["node"]
+    assert [item.target for item in derive_obligations("run pytest ./node")] == ["node"]
+    assert [item.target for item in derive_obligations("Run pytest node")] == ["node"]
+    assert [item.target for item in derive_obligations("Use pytest test_node")] == ["test_node"]
+
+
+@pytest.mark.parametrize(
+    "task", ["pytest tests", "pytest tests/test_fee.py", "Run pytest"]
+)
+def test_unambiguous_pytest_commands_still_create_obligations(task):
+    assert derive_obligations(task)
+
+
 def test_unknown_pytest_options_cannot_collapse_to_any_passing_test():
     from tests.kernel.test_controller import _append, _ledger
     from xenon.kernel.contracts import Claim, TestRun

@@ -38,10 +38,11 @@ the architecture doc) rather than a second vocabulary:
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 from xenon.kernel.contracts import Obligation, PropositionKind
-from xenon.kernel.paths import python_test_selectors
+from xenon.kernel.paths import PYTEST_OPTIONS_WITH_VALUE, python_test_selectors
 
 __all__ = ["derive_obligations", "filter_obligations_for_scope"]
 
@@ -66,8 +67,16 @@ _TEST_RUNNER = re.compile(r"\b(pytest|npm\s+test|yarn\s+test|go\s+test|ctest|tox
 _PYTEST_TOKEN = re.compile(
     r"""[ \t]+("[^"\n]+"|'[^'\n]+'|(?:\[[^\]\n]*\]|[A-Za-z0-9_./\\:=\-])+)"""
 )
+_PYTEST_COMMAND_VERB = re.compile(
+    r"(?:run|rerun|execute|use|using|running|rerunning|executing|运行|执行|跑|重跑)\s*"
+    r"(?:python3?\s+-m\s+)?$",
+    re.IGNORECASE,
+)
+_PYTEST_DIRECTORY_SELECTORS = frozenset(
+    {"test", "tests", "unit", "unittest", "integration", "e2e"}
+)
 _RUN_COMMAND = re.compile(
-    r"(?:运行|执行|跑|复现|\b(?:run|rerun|execute))\s*(?:python3?\s+-m\s+)?$", re.I
+    r"(?:运行|执行|跑|重跑|复现|\b(?:run|rerun|execute))\s*(?:python3?\s+-m\s+)?$", re.I
 )
 
 
@@ -75,9 +84,22 @@ def _pytest_arguments(text: str) -> list[tuple[int, int, bool, tuple[str, ...]]]
     """Separate command selectors from prose and option values."""
     commands = []
     for runner in re.finditer(r"\bpytest\b", text):
+        # The word can be a topic (“a pytest node”), a package name or part of
+        # an error description. Only parse it as an invocation at a command
+        # boundary or immediately after an execution verb. Otherwise ordinary
+        # prose becomes positional test paths and creates impossible debt.
+        before = text[:runner.start()]
+        command_prefix = re.split(r"[\n;；.!?！？]", before)[-1]
+        at_boundary = not before.strip() or before.rstrip().endswith(
+            ("`", ":", "：", "$", "。", "！", "？", ";", "；", "!", "?")
+        )
+        explicit_verb = _PYTEST_COMMAND_VERB.search(command_prefix) is not None
+        if not at_boundary and not explicit_verb:
+            continue
         requested = _request_context(text, runner.start())
         position = runner.end()
         tokens = []
+        needs_option_value = False
         while match := _PYTEST_TOKEN.match(text, position):
             token = match.group(1)
             if token.lower() in {
@@ -86,10 +108,34 @@ def _pytest_arguments(text: str) -> list[tuple[int, int, bool, tuple[str, ...]]]
                 "to", "for", "so", "if", "when", "which", "that", "with", "without",
             }:
                 break
+            end_sentence = token.endswith(".") and token not in (".", "..")
+            selector_token = token[:-1] if end_sentence else token
+            unquoted = (
+                selector_token[1:-1]
+                if selector_token[:1] in {"\"", "'"}
+                else selector_token
+            )
+            if not needs_option_value and not token.startswith(("\"", "'", "-")):
+                is_selector = (
+                    unquoted in {".", ".."}
+                    or unquoted.lower() in _PYTEST_DIRECTORY_SELECTORS
+                    or unquoted.lower().startswith("test_")
+                    or "::" in unquoted
+                    or "/" in unquoted
+                    or "\\" in unquoted
+                    or Path(unquoted).suffix.lower() in {
+                        ".py", ".pyw", ".txt", ".ini", ".toml", ".yaml", ".yml"
+                    }
+                )
+                if not is_selector and not (explicit_verb and not tokens):
+                    break
             # A sentence-ending dot is outside a selector. Preserve . and ..
             # as directory targets and dots inside filenames.
-            end_sentence = token.endswith(".") and token not in (".", "..")
-            tokens.append(token[:-1] if end_sentence else token)
+            tokens.append(selector_token)
+            if needs_option_value:
+                needs_option_value = False
+            elif token in PYTEST_OPTIONS_WITH_VALUE:
+                needs_option_value = True
             position = match.end()
             if end_sentence:
                 break
@@ -102,10 +148,22 @@ def _pytest_arguments(text: str) -> list[tuple[int, int, bool, tuple[str, ...]]]
         # illustrate an incident. An explicit rerun still binds both files.
         historical = re.match(r"[ \t]+(?:失败|failed\b)", text[position:], re.I)
         explicit = _RUN_COMMAND.search(text[:runner.start()])
-        if historical and not explicit and not any(
-            _looks_like_test(path) for path in paths or ()
-        ):
-            requested = False
+        later_invocation = re.search(r"\bpytest\b", text[runner.end():], re.I)
+        later_rerun = re.search(
+            r"(?:修复|修改|重跑|再次运行|再次执行|rerun|run again)",
+            text[position:],
+            re.I,
+        )
+        # At a sentence boundary, ``pytest`` can introduce either a bare
+        # command or prose such as ``pytest reports node failure``. Without an
+        # explicit execution verb, require a selector or a bare command with
+        # no trailing sentence text before treating it as an invocation.
+        trailing = text[position:].strip()
+        invocation_evidence = explicit_verb or bool(tokens) or not trailing or trailing in {".", "。"}
+        if not invocation_evidence:
+            continue
+        if historical and not explicit:
+            requested = bool(later_rerun and not later_invocation)
         commands.append((runner.start(), position, requested, paths or ()))
     return commands
 
@@ -502,6 +560,8 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
     runner = next(
         (m for m in _TEST_RUNNER.finditer(objective)
          if _request_context(objective, m.start())
+         and (m.group(1).lower() != "pytest"
+              or any(start == m.start() for start, _, _, _ in pytest_commands))
          and not any(start == m.start() and not requested
                      for start, _, requested, _ in pytest_commands)),
         None,

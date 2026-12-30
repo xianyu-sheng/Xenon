@@ -3,6 +3,13 @@
 import shlex
 from pathlib import PurePosixPath, PureWindowsPath
 
+PYTEST_OPTIONS_WITH_VALUE = frozenset({
+    "-c", "-k", "-m", "-o", "-p", "-r", "-W", "-n", "--override-ini",
+    "--rootdir", "--confcutdir", "--basetemp", "--ignore", "--ignore-glob",
+    "--deselect", "--junitxml", "--junit-xml", "--log-file", "--maxfail",
+    "--tb", "--color", "--capture", "--durations", "--import-mode",
+})
+
 
 def path_key(value: str, workspace: str = "") -> str:
     """Keep Git spelling, including case and leading dots. Anchor only to a known root."""
@@ -39,12 +46,7 @@ def python_test_selectors(command: str, fallback: str = "") -> tuple[str, ...] |
             break
         if not token.startswith("-"):
             paths.append(token)
-        elif token in {
-            "-c", "-k", "-m", "-o", "-p", "-r", "-W", "-n", "--override-ini",
-            "--rootdir", "--confcutdir", "--basetemp", "--ignore", "--ignore-glob",
-            "--deselect", "--junitxml", "--junit-xml", "--log-file", "--maxfail",
-            "--tb", "--color", "--capture", "--durations", "--import-mode",
-        }:
+        elif token in PYTEST_OPTIONS_WITH_VALUE:
             if next(args, None) is None:
                 return None
         elif "=" not in token and token not in {
