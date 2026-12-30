@@ -41,6 +41,7 @@ import re
 from typing import Any
 
 from xenon.kernel.contracts import Obligation, PropositionKind
+from xenon.kernel.paths import python_test_selectors
 
 __all__ = ["derive_obligations", "filter_obligations_for_scope"]
 
@@ -62,35 +63,51 @@ _FILE = re.compile(
 
 #: Test entry points.  A concrete file wins; otherwise the runner alone.
 _TEST_RUNNER = re.compile(r"\b(pytest|npm\s+test|yarn\s+test|go\s+test|ctest|tox)\b")
-_PYTEST_FILE = re.compile(
-    r"[ \t]+([A-Za-z0-9_./\\-]+\.py)(?!\w|\.\w)(?:::[\w-]+)*(?:\[[^\]\n]+\])?"
+_PYTEST_TOKEN = re.compile(
+    r"""[ \t]+("[^"\n]+"|'[^'\n]+'|(?:\[[^\]\n]*\]|[A-Za-z0-9_./\\:=\-])+)"""
 )
-_PYTEST_FLAGS = re.compile(r"(?:[ \t]+(?:-[qvsx]+|--quiet|--verbose)(?=[ \t]))*")
 _RUN_COMMAND = re.compile(
     r"(?:运行|执行|跑|复现|\b(?:run|rerun|execute))\s*(?:python3?\s+-m\s+)?$", re.I
 )
 
 
-def _pytest_arguments(text: str) -> dict[int, bool]:
-    """Carry the runner's request context across a contiguous list of paths."""
-    arguments = {}
+def _pytest_arguments(text: str) -> list[tuple[int, int, bool, tuple[str, ...]]]:
+    """Separate command selectors from prose and option values."""
+    commands = []
     for runner in re.finditer(r"\bpytest\b", text):
         requested = _request_context(text, runner.start())
-        position = _PYTEST_FLAGS.match(text, runner.end()).end()
-        paths = []
-        while match := _PYTEST_FILE.match(text, position):
-            paths.append(match)
+        position = runner.end()
+        tokens = []
+        while match := _PYTEST_TOKEN.match(text, position):
+            token = match.group(1)
+            if token.lower() in {
+                "failed", "fails", "passed", "passes", "yesterday", "then", "and",
+                "but", "after", "before", "until", "please", "successfully", "work",
+                "to", "for", "so", "if", "when", "which", "that", "with", "without",
+            }:
+                break
+            # A sentence-ending dot is outside a selector. Preserve . and ..
+            # as directory targets and dots inside filenames.
+            end_sentence = token.endswith(".") and token not in (".", "..")
+            tokens.append(token[:-1] if end_sentence else token)
             position = match.end()
+            if end_sentence:
+                break
+        paths = python_test_selectors("pytest " + " ".join(tokens))
+        if paths is None:
+            # Unknown options may consume a selector. Keep the literal request
+            # unresolved instead of accepting an unrelated default-suite pass.
+            paths = ("pytest " + " ".join(tokens),)
         # In "pytest a.py b.py failed yesterday", a.py and b.py may
         # illustrate an incident. An explicit rerun still binds both files.
         historical = re.match(r"[ \t]+(?:失败|failed\b)", text[position:], re.I)
         explicit = _RUN_COMMAND.search(text[:runner.start()])
-        for path in paths:
-            concrete = _looks_like_test(_normalise(path.group(1)))
-            arguments[path.start(1)] = requested and (
-                not historical or bool(explicit) or concrete
-            )
-    return arguments
+        if historical and not explicit and not any(
+            _looks_like_test(path) for path in paths or ()
+        ):
+            requested = False
+        commands.append((runner.start(), position, requested, paths or ()))
+    return commands
 
 
 # Only explicit requests for the entire suite, without a trailing scope.
@@ -411,25 +428,33 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
     #: Files the text says must "pass" / "通过" — the file itself is the thing
     #: that has to change, even when it is not a test.
     outcome_verified: set[str] = set()
-    pytest_args = _pytest_arguments(objective)
-    for match in _FILE.finditer(objective):
-        path = _normalise(match.group(1))
+    pytest_commands = _pytest_arguments(objective)
+    mentions = [
+        (match.start(1), match.end(1), match.group(1), None)
+        for match in _FILE.finditer(objective)
+        if not any(start <= match.start(1) < end for start, end, _, _ in pytest_commands)
+    ]
+    for start, end, requested, selectors in pytest_commands:
+        for selector in selectors:
+            mentions.append((start, end, selector, requested))
+    for start, end, selector, argument in sorted(mentions, key=lambda mention: mention[0]):
+        path = _normalise(selector.partition("::")[0])
         if not path or _NON_SOURCE.match(path):
             continue
         raw_files.append(path)
-        argument = pytest_args.get(match.start(1))
         if argument is None:
-            role = _classify(objective, match.start(1), match.end(1))
+            role = _classify(objective, start, end)
         else:
             # A following write verb governs the next clause, never the
             # last positional selector. A separate edit mention still wins.
             role = "verify" if argument else "read"
         roles.setdefault(path, set()).add(role)
         if role == "verify" and (argument or _looks_like_test(path)):
-            node = re.match(r"(?:::[\w-]+)+(?:\[[^\]\n]+\])?", objective[match.end(1):])
-            test_targets.setdefault(path, []).append(path + (node.group() if node else ""))
+            node = re.match(r"(?:::[\w-]+)+(?:\[[^\]\n]+\])?", objective[end:])
+            target = _normalise(selector) if argument else path + (node.group() if node else "")
+            test_targets.setdefault(path, []).append(target)
         if role == "verify" and argument is None and _VERIFY_OUTCOME_RE.match(
-            _clause_after(objective, match.end(1)).lstrip()
+            _clause_after(objective, end).lstrip()
         ):
             outcome_verified.add(path)
 
@@ -475,7 +500,10 @@ def derive_obligations(objective: str, *, since_seq: int = 0) -> tuple[Obligatio
             # 跑测试") gets no obligation: the runner check below covers it.
 
     runner = next(
-        (m for m in _TEST_RUNNER.finditer(objective) if _request_context(objective, m.start())),
+        (m for m in _TEST_RUNNER.finditer(objective)
+         if _request_context(objective, m.start())
+         and not any(start == m.start() and not requested
+                     for start, _, requested, _ in pytest_commands)),
         None,
     )
     if _requests_suite(objective):

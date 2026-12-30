@@ -9,9 +9,57 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tests.kernel.fakes import ScriptedStrategy, _runtime
 from xenon.harness.intake import derive_obligations
 from xenon.kernel.contracts import PropositionKind
+
+
+@pytest.mark.parametrize('command,targets', [
+    ('run pytest tests -q', ['tests']),
+    ('运行 python -m pytest unit', ['unit']),
+    ('run pytest "other suite/test_more.py"', ['other suite/test_more.py']),
+    ('run pytest test_a.py "other suite"', ['test_a.py', 'other suite']),
+    ('run pytest "test_a.py::test_pair[a,b]"', ['test_a.py::test_pair[a,b]']),
+    ('run pytest --junitxml report.py test_a.py', ['test_a.py']),
+    ('run pytest --junitxml=report.py tests', ['tests']),
+    ('run pytest --log-file run.py test_a.py', ['test_a.py']),
+    ('run pytest unit -q to confirm the change', ['unit']),
+])
+def test_pytest_requests_keep_selectors_without_option_values(command, targets):
+    assert [(o.kind, o.target) for o in derive_obligations(command)] == [
+        (PropositionKind.TEST_PASSED, target) for target in targets
+    ]
+
+
+@pytest.mark.parametrize('task', [
+    '不要运行 pytest "other suite/test_more.py"',
+    'Do not run pytest tests',
+    'CI: pytest "other suite/a.py" failed yesterday.',
+    'How does pytest "other suite/test_more.py" work?',
+])
+def test_pytest_non_requests_do_not_invent_scoped_obligations(task):
+    assert not derive_obligations(task)
+
+
+def test_unknown_pytest_options_cannot_collapse_to_any_passing_test():
+    from tests.kernel.test_controller import _append, _ledger
+    from xenon.kernel.contracts import Claim, TestRun
+    from xenon.kernel.controller import ClaimResolver
+
+    obligations = derive_obligations("run pytest --unknown report.py test_a.py")
+    assert len(obligations) == 1
+    obligation = obligations[0]
+    claim = Claim("test", obligation.kind, obligation.target)
+    for target, command in [("test_b.py", "pytest test_b.py"), ("", "pytest")]:
+        ledger = _ledger()
+        _append(ledger, (TestRun(
+            target=target, command=command, tests_run=1, passed=1,
+            cases=(("test_b.py::test_ok", "passed"),), case_coverage="complete",
+        ),))
+        assert ClaimResolver().resolve(claim, ledger).status.value == "unresolved"
+    assert obligation.target != "pytest"
 
 
 def test_files_and_a_test_runner_become_obligations() -> None:

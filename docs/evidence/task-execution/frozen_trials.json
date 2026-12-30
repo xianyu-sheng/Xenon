@@ -1,0 +1,548 @@
+[
+  {
+    "name": "sentence",
+    "objective": "请修复 xenon/repl/execution_policy.py。英文禁止写入的作用域跨过句末句点，把下一句的 other 错当成了限制。让 _CLAUSE_BREAK 识别句末句点，文件名内部的点保留。运行 python -m pytest test_regression.py -q；然后 git add xenon/repl/execution_policy.py && git commit -m 'fix: sentence'；不要改测试来绕过，不要 push，不要创建 PR。",
+    "proposal": {
+      "steps": [
+        {
+          "id": 1,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "xenon/repl/execution_policy.py"
+          },
+          "targets": [
+            "xenon/repl/execution_policy.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 2,
+          "kind": "edit",
+          "capability": "edit",
+          "params": {
+            "change": "In xenon/repl/execution_policy.py add the alternative \\.(?=\\s|$) to _CLAUSE_BREAK while preserving existing delimiters. Periods within filenames must not break the clause."
+          },
+          "targets": [
+            "xenon/repl/execution_policy.py"
+          ],
+          "expects": [
+            {
+              "id": "v2-file_changed-1",
+              "kind": "file_changed",
+              "target": "xenon/repl/execution_policy.py"
+            }
+          ],
+          "depends_on": [
+            1
+          ]
+        },
+        {
+          "id": 3,
+          "kind": "verify",
+          "capability": "verify",
+          "params": {
+            "test_paths": [
+              "test_regression.py"
+            ],
+            "test_framework": "pytest"
+          },
+          "targets": [
+            "test_regression.py"
+          ],
+          "expects": [
+            {
+              "id": "v2-test_passed-2",
+              "kind": "test_passed",
+              "target": "test_regression.py"
+            }
+          ],
+          "depends_on": [
+            2
+          ]
+        }
+      ]
+    },
+    "patches": [
+      {
+        "edits": [
+          {
+            "file_path": "xenon/repl/execution_policy.py",
+            "new_text": "_CLAUSE_BREAK = re.compile(r\"[\\u3001\\u3002\\uff1b\\uff0c\\uff01\\uff1f\\n,;!?]|\\.(?=\\s|$)\")",
+            "old_text": "_CLAUSE_BREAK = re.compile(\"[\\u3001\\u3002\\uff1b\\uff0c\\uff01\\uff1f\\n,;!?]\")"
+          }
+        ]
+      }
+    ],
+    "prepare": "sentence",
+    "test": "test_regression.py"
+  },
+  {
+    "name": "trace",
+    "objective": "请修复 xenon/trace.py。ClosureReport.to_dict 的 JSON 输出遗漏 truncated_calls 和 possibly_in_truncated_args。补全这两个字段，路径列表请和其他路径字段保持一致。运行 python -m pytest test_regression.py -q；然后 git add xenon/trace.py && git commit -m 'fix: trace'；不要改测试来绕过，不要 push，不要创建 PR。",
+    "proposal": {
+      "steps": [
+        {
+          "id": 1,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "xenon/trace.py"
+          },
+          "targets": [
+            "xenon/trace.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 2,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "test_regression.py"
+          },
+          "targets": [
+            "test_regression.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 3,
+          "kind": "edit",
+          "capability": "edit",
+          "params": {
+            "change": "In ClosureReport.to_dict in xenon/trace.py, include truncated_calls using the instance field's value and possibly_in_truncated_args using the same path-list conversion and ordering as the other path fields. Preserve all existing output fields and behavior."
+          },
+          "targets": [
+            "xenon/trace.py"
+          ],
+          "expects": [
+            {
+              "id": "trace-fields",
+              "kind": "file_changed",
+              "target": "xenon/trace.py"
+            }
+          ],
+          "depends_on": [
+            1,
+            2
+          ]
+        },
+        {
+          "id": 4,
+          "kind": "verify",
+          "capability": "verify",
+          "params": {
+            "test_paths": [
+              "test_regression.py"
+            ],
+            "test_framework": "pytest"
+          },
+          "targets": [
+            "test_regression.py"
+          ],
+          "expects": [
+            {
+              "id": "trace-regression",
+              "kind": "test_passed",
+              "target": "test_regression.py"
+            }
+          ],
+          "depends_on": [
+            3
+          ]
+        }
+      ]
+    },
+    "patches": [
+      {
+        "edits": [
+          {
+            "file_path": "xenon/trace.py",
+            "new_text": "\"called_but_unchanged\": list(self.called_but_unchanged),\n            \"possibly_in_truncated_args\": list(self.possibly_in_truncated_args),\n            \"truncated_calls\": self.truncated_calls,",
+            "old_text": "\"called_but_unchanged\": list(self.called_but_unchanged),"
+          }
+        ]
+      }
+    ],
+    "prepare": "trace",
+    "test": "test_regression.py"
+  },
+  {
+    "name": "mileage",
+    "objective": "修复 mileage.py 的 distance。它接受非负里程表读数或 None，None 跳过但不能丢失前一个有效读数。读数下降表示表归零，该段计当前读数，其他段计差值。无有效读数或只有一个有效读数时返回 0。不要修改测试。运行 python -m pytest test_mileage.py -q，全部通过后 git add mileage.py && git commit -m 'fix: mileage'。不要 push。",
+    "proposal": {
+      "steps": [
+        {
+          "id": 1,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "mileage.py"
+          },
+          "targets": [
+            "mileage.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 2,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "test_mileage.py"
+          },
+          "targets": [
+            "test_mileage.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 3,
+          "kind": "edit",
+          "capability": "edit",
+          "params": {
+            "change": "Update distance in mileage.py to retain the previous valid reading across None values. Initialize the previous reading from the first non-None value without adding distance. For each later non-None reading, add the current reading if it is less than the previous valid reading, otherwise add their difference, then update the previous valid reading. Return the accumulated total, which remains 0 for fewer than two valid readings. Preserve the existing function signature and do not modify tests."
+          },
+          "targets": [
+            "mileage.py"
+          ],
+          "expects": [
+            {
+              "id": "distance-fixed",
+              "kind": "file_changed",
+              "target": "mileage.py"
+            }
+          ],
+          "depends_on": [
+            1,
+            2
+          ]
+        },
+        {
+          "id": 4,
+          "kind": "verify",
+          "capability": "verify",
+          "params": {
+            "test_paths": [
+              "test_mileage.py"
+            ],
+            "test_framework": "pytest"
+          },
+          "targets": [
+            "test_mileage.py"
+          ],
+          "expects": [
+            {
+              "id": "mileage-tests-pass",
+              "kind": "test_passed",
+              "target": "test_mileage.py"
+            }
+          ],
+          "depends_on": [
+            3
+          ]
+        }
+      ]
+    },
+    "patches": [
+      {
+        "edits": [
+          {
+            "file_path": "mileage.py",
+            "new_text": "def distance(readings):\n    total = 0\n    previous = None\n    for current in readings:\n        if current is None:\n            continue\n        if previous is not None:\n            total += current if current < previous else current - previous\n        previous = current\n    return total\n",
+            "old_text": "def distance(readings):\n    return readings[-1] - readings[0]\n"
+          }
+        ]
+      }
+    ],
+    "files": {
+      "README.md": "# benchmark\n",
+      "mileage.py": "def distance(readings):\n    return readings[-1] - readings[0]\n",
+      "test_mileage.py": "from mileage import distance\ndef test_gaps():\n    assert distance([100, None, 115, 120]) == 20\ndef test_reset():\n    assert distance([100, 120, 5, 15]) == 35\ndef test_empty():\n    assert distance([]) == 0\n    assert distance([None, None]) == 0\n    assert distance([10]) == 0\n"
+    },
+    "test": "test_mileage.py"
+  },
+  {
+    "name": "csv",
+    "objective": "修复 csv_total.py 的 total。输入是 CSV 文本，第一行是 name,cents 表头，cents 求整数和。正确处理标准 CSV 的带引号逗号和单元格内换行，允许负数，空输入或只有表头返回 0。不要修改测试。运行 python -m pytest test_csv_total.py -q，通过后 git add csv_total.py && git commit -m 'fix: csv'。不要 push。",
+    "proposal": {
+      "steps": [
+        {
+          "id": 1,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "csv_total.py"
+          },
+          "targets": [
+            "csv_total.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 2,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "test_csv_total.py"
+          },
+          "targets": [
+            "test_csv_total.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 3,
+          "kind": "edit",
+          "capability": "edit",
+          "params": {
+            "change": "In csv_total.py, implement total using Python's csv.reader over io.StringIO(text, newline=''), adding imports for csv and io as needed. Consume the header with next(reader, None), then return the sum of int(row[1]) for each nonempty data row. This preserves quoted commas and embedded newlines, accepts negative cents, and returns zero for empty input or header-only input. Preserve unrelated code and leave test_csv_total.py unchanged."
+          },
+          "targets": [
+            "csv_total.py"
+          ],
+          "expects": [
+            {
+              "id": "csv-total-fixed",
+              "kind": "file_changed",
+              "target": "csv_total.py"
+            }
+          ],
+          "depends_on": [
+            1,
+            2
+          ]
+        },
+        {
+          "id": 4,
+          "kind": "verify",
+          "capability": "verify",
+          "params": {
+            "test_paths": [
+              "test_csv_total.py"
+            ],
+            "test_framework": "pytest"
+          },
+          "targets": [
+            "test_csv_total.py"
+          ],
+          "expects": [
+            {
+              "id": "csv-tests-pass",
+              "kind": "test_passed",
+              "target": "test_csv_total.py"
+            }
+          ],
+          "depends_on": [
+            3
+          ]
+        }
+      ]
+    },
+    "patches": [
+      {
+        "edits": [
+          {
+            "file_path": "csv_total.py",
+            "new_text": "import csv\nimport io\n\n\ndef total(text):\n    rows = csv.reader(io.StringIO(text, newline=\"\"))\n    next(rows, None)\n    return sum(int(row[1]) for row in rows if row)\n",
+            "old_text": "def total(text):\n    return sum(int(row.split(\",\")[1]) for row in text.splitlines()[1:] if row)\n"
+          }
+        ]
+      }
+    ],
+    "files": {
+      "README.md": "# benchmark\n",
+      "csv_total.py": "def total(text):\n    return sum(int(row.split(\",\")[1]) for row in text.splitlines()[1:] if row)\n",
+      "test_csv_total.py": "from csv_total import total\ndef test_simple():\n    assert total(\"name,cents\\nsmall,125\\nlarge,-25\\n\") == 100\ndef test_quoted():\n    assert total('name,cents\\n\"a,b\",120\\n\"line\\nbreak\",30\\n') == 150\ndef test_empty():\n    assert total(\"name,cents\\n\") == 0\n    assert total(\"\") == 0\n"
+    },
+    "test": "test_csv_total.py"
+  },
+  {
+    "name": "basket",
+    "objective": "修复 pricing.py 和 invoice.py。满 200 免运费，否则收 8，账单总价要包含运费。不要修改测试。运行 python -m pytest tests -q，全部通过后 git add pricing.py invoice.py && git commit -m 'fix: invoice'。不要 push。",
+    "proposal": {
+      "steps": [
+        {
+          "id": 1,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "pricing.py"
+          },
+          "targets": [
+            "pricing.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 2,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "invoice.py"
+          },
+          "targets": [
+            "invoice.py"
+          ],
+          "expects": [],
+          "depends_on": []
+        },
+        {
+          "id": 3,
+          "kind": "edit",
+          "capability": "edit",
+          "params": {
+            "change": "Set the shipping fee to 0 for subtotals >= 200 and 8 otherwise."
+          },
+          "targets": [
+            "pricing.py"
+          ],
+          "expects": [
+            {
+              "id": "v2-file_changed-1",
+              "kind": "file_changed",
+              "target": "pricing.py"
+            }
+          ],
+          "depends_on": [
+            1
+          ]
+        },
+        {
+          "id": 4,
+          "kind": "edit",
+          "capability": "edit",
+          "params": {
+            "change": "Update the invoice total calculation to add the shipping fee computed by pricing.py on the subtotal, once."
+          },
+          "targets": [
+            "invoice.py"
+          ],
+          "expects": [
+            {
+              "id": "v2-file_changed-2",
+              "kind": "file_changed",
+              "target": "invoice.py"
+            }
+          ],
+          "depends_on": [
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "id": 5,
+          "kind": "verify",
+          "capability": "verify",
+          "params": {
+            "test_paths": [
+              "tests/test_pricing.py",
+              "tests/test_invoice.py"
+            ],
+            "test_framework": "pytest"
+          },
+          "targets": [
+            "tests/test_pricing.py",
+            "tests/test_invoice.py"
+          ],
+          "expects": [
+            {
+              "id": "specific-0",
+              "kind": "test_passed",
+              "target": "tests/test_pricing.py"
+            },
+            {
+              "id": "specific-1",
+              "kind": "test_passed",
+              "target": "tests/test_invoice.py"
+            }
+          ],
+          "depends_on": [
+            3,
+            4
+          ]
+        },
+        {
+          "id": 6,
+          "kind": "verify",
+          "capability": "verify",
+          "params": {
+            "test_paths": [
+              "tests"
+            ],
+            "test_framework": "pytest"
+          },
+          "targets": [
+            "tests"
+          ],
+          "expects": [],
+          "depends_on": [
+            5
+          ]
+        }
+      ]
+    },
+    "patches": [
+      {
+        "edits": [
+          {
+            "file_path": "pricing.py",
+            "new_text": "return 0 if n >= 200 else 8",
+            "old_text": "return 0 if n > 200 else 8"
+          }
+        ]
+      },
+      {
+        "edits": [
+          {
+            "file_path": "invoice.py",
+            "new_text": "return {\"subtotal\": n, \"total\": n + fee(n)}",
+            "old_text": "return {\"subtotal\": n, \"total\": n}"
+          }
+        ]
+      }
+    ],
+    "files": {
+      "README.md": "# benchmark\n",
+      "invoice.py": "from pricing import fee\n\ndef invoice(n):\n    return {\"subtotal\": n, \"total\": n}\n",
+      "pricing.py": "def fee(n):\n    return 0 if n > 200 else 8\n",
+      "tests/test_invoice.py": "from invoice import invoice\ndef test_invoice():\n    assert invoice(100) == {\"subtotal\": 100, \"total\": 108}\n    assert invoice(200)[\"total\"] == 200\n",
+      "tests/test_pricing.py": "from pricing import fee\ndef test_threshold():\n    assert [fee(i) for i in (199,200,201)] == [8,0,0]\n"
+    },
+    "test": "tests"
+  },
+  {
+    "name": "readonly",
+    "objective": "读取 pyproject.toml，只回答 project.requires-python 的值。",
+    "proposal": {
+      "steps": [
+        {
+          "id": 1,
+          "kind": "inspect",
+          "capability": "read",
+          "params": {
+            "file_path": "pyproject.toml"
+          },
+          "targets": [
+            "pyproject.toml"
+          ],
+          "expects": [],
+          "depends_on": []
+        }
+      ]
+    },
+    "patches": [],
+    "prepare": "read",
+    "test": null
+  }
+]

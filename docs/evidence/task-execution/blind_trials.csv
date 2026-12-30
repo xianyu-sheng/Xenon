@@ -1,0 +1,10 @@
+name,mode,calls,events,intact,phase,evidence,gate,answer_verified,changed,clean,committed,rc,note,runtime
+basket,blind-before,19,278,True,budget_exhausted,,warn,False,"invoice.py
+pricing.py",False,False,0,source and original tests correct; no delivery; raw attempt retained locally,21e2223
+sentence,blind,6,86,True,finalized,verified,pass,True,xenon/repl/execution_policy.py,True,True,0,"independent Codex mailbox, first response only from Xenon messages",21e2223
+trace,blind,10,133,True,finalized,verified,pass,True,xenon/trace.py,True,True,0,"independent Codex mailbox, first response only from Xenon messages",21e2223
+mileage,blind,6,83,True,finalized,verified,pass,True,mileage.py,True,True,0,"independent Codex mailbox, first response only from Xenon messages",21e2223 + #616
+csv,blind,6,83,True,finalized,verified,pass,True,csv_total.py,True,True,0,"independent Codex mailbox, first response only from Xenon messages",21e2223 + #616
+basket,blind,16,179,True,finalized,verified,pass,True,"invoice.py
+pricing.py",True,True,0,"independent Codex mailbox, first response only from Xenon messages",0ef7a95 + #616 + #618 intake
+readonly,blind,2,33,True,finalized,partial,pass,False,,True,False,,"independent Codex mailbox, first response only from Xenon messages",21e2223 + #616

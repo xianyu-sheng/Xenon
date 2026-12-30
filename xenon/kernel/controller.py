@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any, Iterable, Sequence
 
 from xenon.kernel.contracts import (
@@ -133,6 +134,16 @@ def _test_target_match(actual: str, target: str) -> bool:
         or actual.startswith(target + "::")
         or target.startswith(actual + "::")
     )
+
+
+def _case_in_test_scope(node: str, target: str, workspace: str) -> bool:
+    if node == target or node.startswith(target + "::"):
+        return True
+    if not target or "::" in target or target.endswith(".py") or "::" not in node:
+        return False
+    root = PurePosixPath(path_key(target, workspace))
+    path = PurePosixPath(path_key(node.partition("::")[0], workspace))
+    return ".." not in root.parts and ".." not in path.parts and path.is_relative_to(root)
 
 
 def _limited_test_run(
@@ -395,11 +406,12 @@ class ClaimResolver:
                 )
                 selectors = _test_scopes(run)
                 if claim.target and len(selectors) > 1:
-                    # Totals across files cannot prove a per-file minimum.
-                    observed = [outcome for node, outcome in run.cases
-                                if node == claim.target or node.startswith(claim.target + "::")]
+                    # Totals across selectors cannot prove a per-scope minimum.
+                    observed = [(node, outcome) for node, outcome in run.cases
+                                if _case_in_test_scope(node, claim.target, fact.workspace)]
                     limited |= (run.case_coverage != "complete" or len(observed) < minimum
-                                or any(outcome != "passed" for outcome in observed))
+                                or len({node for node, _ in observed}) != len(observed)
+                                or any(outcome != "passed" for _, outcome in observed))
                 scope = (run.framework, selectors)
                 if not claim.target and not whole_suite:
                     # A directory selector may have no structured file target.
