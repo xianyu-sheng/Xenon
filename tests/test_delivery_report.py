@@ -565,6 +565,20 @@ def test_old_ledger_later_bound_cannot_backfill_missing_evidence(
     assert report["gate"]["decision"] == "block"
 
 
+def test_extra_later_bound_after_bound_is_a_conflict_not_ignored(
+    tmp_path: Path,
+) -> None:
+    # The reverse order: a proposal is bound first, then a second resolution
+    # arrives with no proposal left to pair with.  It must not be dropped
+    # silently, and the claim must not stay verified.
+    path = _shared_id_ledger(tmp_path, ["calc.py"], ["bound", "unresolved"])
+    report = build_report(path)
+    rows = [(item["target"], item["status"]) for item in report["claims"]]
+    assert rows == [("calc.py", "unresolved")], rows
+    assert report["gate"]["decision"] == "block"
+    assert report["status"]["answer_verified"] is False
+
+
 def test_claim_id_reused_across_runs_is_scoped_to_the_latest_run(
     tmp_path: Path,
 ) -> None:

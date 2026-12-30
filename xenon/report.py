@@ -352,12 +352,18 @@ def _check_bindings(
     claim sharing the id.  Each bound row is re-derived against its own
     proposal's target, so a fact can only ever back the claim it matches.
 
+    A resolution left over after every proposal with its id has been paired is
+    a conflict: the id is held as unresolved, in either order, rather than
+    letting the extra record quietly pass or fail a claim.
+
     Returns ``(proposal, resolution)`` in proposal order; ``resolution`` is
     ``None`` when nothing was recorded for that proposal.
     """
     proposals: list[Mapping[str, Any]] = []
     outcomes: list[Mapping[str, Any] | None] = []
+    keys: list[str] = []
     waiting: dict[str, deque[int]] = {}
+    conflicted: set[str] = set()
     facts = None
     for event in events:
         kind = _kind(event)
@@ -369,9 +375,16 @@ def _check_bindings(
             waiting.setdefault(key, deque()).append(len(proposals))
             proposals.append(row)
             outcomes.append(None)
+            keys.append(key)
             continue
-        if not waiting.get(key):
-            continue  # a resolution with no proposal backs no claim
+        if key not in waiting:
+            continue  # a resolution with no proposal at all backs no claim
+        if not waiting[key]:
+            # More resolutions than proposals for this id.  The extra one cannot
+            # be assigned to a proposal, so it must not be dropped: every claim
+            # sharing the id is held as unresolved below.
+            conflicted.add(key)
+            continue
         index = waiting[key].popleft()
         if row.get("status") != "bound":
             outcomes[index] = row
@@ -400,7 +413,13 @@ def _check_bindings(
             "status": "unresolved",
             "reason": "recorded binding is not supported by this run's facts",
         }
-    return list(zip(proposals, outcomes))
+    for index, key in enumerate(keys):
+        if key in conflicted:
+            outcomes[index] = {
+                "status": "unresolved",
+                "reason": "conflicting resolutions are recorded for this claim id",
+            }
+    return list(zip(proposals, outcomes, strict=True))
 
 
 def build_report(
