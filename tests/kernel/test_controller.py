@@ -706,6 +706,7 @@ def test_full_file_proves_only_a_uniquely_observed_node():
 
     _append(ledger, (FsWrite(paths=("fee.py",)),))
     assert resolver.resolve(claim, ledger).status.value == "unresolved"
+
     for change in (
         dict(case_coverage="partial"), dict(case_coverage="unavailable"), dict(cases=()),
         dict(command=f"pytest {path} -k fee"), dict(command=f"pytest {path} --lf"),
@@ -723,3 +724,32 @@ def test_full_file_proves_only_a_uniquely_observed_node():
         assert resolver.resolve(claim, ledger).status.value == "unresolved", change
     _append(ledger, (trace,), status=ReceiptStatus.TIMEOUT)
     assert resolver.resolve(claim, ledger).status.value == "unresolved"
+
+
+def test_multi_selector_directory_minimum_uses_its_own_cases():
+    from dataclasses import replace
+
+    run = TestRun(
+        target="test_a.py,other suite",
+        command="python -m pytest test_a.py 'other suite'", tests_run=2, passed=2,
+        cases=(("test_a.py::test_one", "passed"),
+               ("other suite/test_b.py::test_pair[a,b]", "passed")),
+        case_coverage="complete",
+    )
+    claim = _claim(PropositionKind.TEST_PASSED, "other suite")
+    resolver = ClaimResolver()
+    ledger = _ledger()
+    _append(ledger, (run,))
+    assert resolver.resolve(claim, ledger).status.value == "bound"
+    assert resolver.resolve(replace(claim, expect={"min_passed": 2}), ledger).status.value == "unresolved"
+    for change in [
+        dict(cases=(("test_a.py::test_one", "passed"), ("other suite2/test_b.py::test_pair", "passed"))),
+        dict(cases=(("test_a.py::test_one", "passed"), ("other suite/../test_b.py::test_pair", "passed"))),
+        dict(case_coverage="partial"), dict(cases=()),
+        dict(command="pytest test_a.py 'other suite' -k one"),
+        dict(command="pytest test_a.py"), dict(command="pytest --unknown 'other suite'"),
+        dict(failed=1, passed=1, exit_code=1), dict(skipped=1),
+    ]:
+        ledger = _ledger()
+        _append(ledger, (replace(run, **change),))
+        assert resolver.resolve(claim, ledger).status.value == "unresolved", change

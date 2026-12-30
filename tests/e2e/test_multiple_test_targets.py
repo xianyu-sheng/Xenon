@@ -8,32 +8,46 @@ from evals import execution_trace as trace
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("attempt", ["all", "omit", "failing"])
-def test_delivery_requires_both_planned_test_files(tmp_path, monkeypatch, attempt):
+@pytest.mark.parametrize("scope,attempt", [
+    (scope, attempt) for scope in ("file", "directory", "node")
+    for attempt in ("all", "omit", "failing")
+] + [("directory", "narrow")])
+def test_delivery_requires_both_planned_test_files(tmp_path, monkeypatch, attempt, scope):
     original = trace.bench.CASES["fix_bug"]
     second = "other suite/test_more.py"
+    target = {"file": second, "directory": "other suite",
+              "node": second + "::test_more[a,b]"}[scope]
     test_bytes = {}
 
     def setup(repo):
         original.setup(repo)
         extra = repo / second
         extra.parent.mkdir()
-        body = "assert add(4, 5) == " + ("8" if attempt == "failing" else "9")
-        extra.write_text("from math_utils import add\n\ndef test_more():\n    " + body + "\n")
+        body = "assert add(*pair) == " + ("8" if attempt == "failing" else "9")
+        extra.write_text(
+            "import pytest\nfrom math_utils import add\n"
+            "@pytest.mark.parametrize('pair', [(4, 5)], ids=['a,b'])\n"
+            "def test_more(pair):\n    " + body + "\n"
+        )
         for path in ("test_math_utils.py", second):
             test_bytes[path] = (repo / path).read_bytes()
 
-    case = replace(original, setup=setup)
+    case = replace(
+        original, setup=setup,
+        objective=original.objective + ' Also run pytest "' + target + '".',
+    )
     original_plan = trace.plan
 
     def plan(case):
         proposal = original_plan(case)
-        proposal["steps"][-1]["params"]["test_paths"] = ["test_math_utils.py", second]
+        proposal["steps"][-1]["params"]["test_paths"] = ["test_math_utils.py", target]
         proposal["steps"][-1]["expects"] = []
+        if attempt == "narrow":
+            proposal["steps"][-1]["params"]["test_paths"] = ["test_math_utils.py", second]
         if attempt == "omit":
             proposal["steps"][-1]["params"]["test_paths"] = ["test_math_utils.py"]
             proposal["steps"][-1]["expects"] = [
-                {"id": "second", "kind": "test_passed", "target": second},
+                {"id": "second", "kind": "test_passed", "target": target},
             ]
         return proposal
 
@@ -47,4 +61,4 @@ def test_delivery_requires_both_planned_test_files(tmp_path, monkeypatch, attemp
     else:
         assert not row["external_check"] and not row["committed"]
         assert not row["answer_verified"]
-        assert any(kind == "test_passed" and target == second for _, kind, target in row["gaps"])
+        assert any(kind == "test_passed" and path == target for _, kind, path in row["gaps"])
