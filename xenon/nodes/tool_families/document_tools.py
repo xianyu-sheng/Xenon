@@ -36,6 +36,8 @@ MAX_ROWS = 200
 MAX_COLS = 40
 MAX_CHARS = 24000
 MAX_DOCX_PARAGRAPHS = 400
+MAX_DOCUMENT_INPUT_BYTES = 16 * 1024 * 1024
+MAX_DOCUMENT_EXPANDED_BYTES = 32 * 1024 * 1024
 
 _OLE2_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 _ZIP_MAGIC = b"PK\x03\x04"
@@ -44,6 +46,44 @@ _BIFF5_DEPENDENCY_ERROR = (
     "无法读取 BIFF5 版 .xls：请安装可选依赖（pip install "
     "xenon-harness[office] 或 pip install xlrd）"
 )
+
+
+def _read_bounded_file(path: Path) -> bytes:
+    """Read a document only when its raw size stays within the parser budget."""
+    with path.open("rb") as stream:
+        data = stream.read(MAX_DOCUMENT_INPUT_BYTES + 1)
+    if len(data) > MAX_DOCUMENT_INPUT_BYTES:
+        raise ValueError(
+            f"文档输入超过大小上限 ({MAX_DOCUMENT_INPUT_BYTES} bytes)"
+        )
+    return data
+
+
+def _read_zip_member(
+    archive: zipfile.ZipFile, name: str, expanded_budget: list[int]
+) -> bytes:
+    """Read one ZIP member under a shared decompressed-byte budget."""
+    info = archive.getinfo(name)
+    remaining = MAX_DOCUMENT_EXPANDED_BYTES - expanded_budget[0]
+    if info.file_size > remaining:
+        raise ValueError(
+            f"文档解压内容超过大小上限 ({MAX_DOCUMENT_EXPANDED_BYTES} bytes)"
+        )
+    chunks: list[bytes] = []
+    total = 0
+    with archive.open(info) as stream:
+        while True:
+            chunk = stream.read(min(64 * 1024, remaining - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > remaining:
+                raise ValueError(
+                    f"文档解压内容超过大小上限 ({MAX_DOCUMENT_EXPANDED_BYTES} bytes)"
+                )
+            chunks.append(chunk)
+    expanded_budget[0] += total
+    return b"".join(chunks)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -531,9 +571,12 @@ def _parse_xlsx(
     max_chars: int,
 ) -> tuple[str, dict[str, Any]]:
     with zipfile.ZipFile(path) as zf:
+        expanded_budget = [0]
         shared: list[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
-            root = ElementTree.fromstring(zf.read("xl/sharedStrings.xml"))
+            root = ElementTree.fromstring(
+                _read_zip_member(zf, "xl/sharedStrings.xml", expanded_budget)
+            )
             for si in root.findall(f"{_XLSX_NS}si"):
                 shared.append("".join(node.text or "" for node in si.iter(f"{_XLSX_NS}t")))
         names = [
@@ -546,7 +589,9 @@ def _parse_xlsx(
         for sheet_file in names:
             if sum(len(p) for p in parts) >= max_chars:
                 break
-            root = ElementTree.fromstring(zf.read(sheet_file))
+            root = ElementTree.fromstring(
+                _read_zip_member(zf, sheet_file, expanded_budget)
+            )
             rows: dict[int, dict[int, Any]] = {}
             for row_el in root.iter(f"{_XLSX_NS}row"):
                 r = int(row_el.get("r", "0")) - 1
@@ -558,7 +603,12 @@ def _parse_xlsx(
                     if value_el is None or value_el.text is None:
                         continue
                     if ctype == "s":
-                        value: Any = shared[int(value_el.text)] if int(value_el.text) < len(shared) else ""
+                        shared_index = int(value_el.text)
+                        value: Any = (
+                            shared[shared_index]
+                            if 0 <= shared_index < len(shared)
+                            else ""
+                        )
                     elif ctype == "b":
                         value = value_el.text == "1"
                     else:
@@ -587,7 +637,9 @@ def _parse_docx(path: Path, *, max_chars: int) -> tuple[str, dict[str, Any]]:
     with zipfile.ZipFile(path) as zf:
         if "word/document.xml" not in zf.namelist():
             raise ValueError("不是有效的 docx（缺少 word/document.xml）")
-        root = ElementTree.fromstring(zf.read("word/document.xml"))
+        root = ElementTree.fromstring(
+            _read_zip_member(zf, "word/document.xml", [0])
+        )
     paragraphs: list[str] = []
     for para in root.iter(f"{_DOCX_NS}p"):
         text = "".join(node.text or "" for node in para.iter(f"{_DOCX_NS}t"))
@@ -632,7 +684,7 @@ def _parse_pdf(path: Path, *, max_chars: int) -> tuple[str, dict[str, Any]]:
 # 文本类格式
 # ──────────────────────────────────────────────────────────────
 def _parse_text(path: Path, suffix: str, *, max_chars: int) -> tuple[str, dict[str, Any]]:
-    raw = path.read_text(encoding="utf-8", errors="replace")
+    raw = _read_bounded_file(path).decode("utf-8", errors="replace")
     if suffix == ".json":
         try:
             data = json.loads(raw)
@@ -660,7 +712,16 @@ def parse_document(
 ) -> tuple[str, dict[str, Any]]:
     """Parse *path* into bounded plain text plus a small metadata dict."""
 
-    head = path.read_bytes()[:8]
+    try:
+        if path.stat().st_size > MAX_DOCUMENT_INPUT_BYTES:
+            raise ValueError(
+                f"文档输入超过大小上限 ({MAX_DOCUMENT_INPUT_BYTES} bytes)"
+            )
+    except OSError:
+        # The bounded read below reports the canonical filesystem error.
+        pass
+    with path.open("rb") as stream:
+        head = stream.read(8)
     suffix = path.suffix.lower()
 
     if head.startswith(_ZIP_MAGIC):
@@ -672,7 +733,7 @@ def parse_document(
             path, max_rows=max_rows, max_cols=max_cols, max_chars=max_chars
         )
     if head.startswith(_OLE2_MAGIC):
-        container = _Ole2Container(path.read_bytes())
+        container = _Ole2Container(_read_bounded_file(path))
         workbook = container.get_stream("Workbook", "Book")
         if workbook is None:
             raise ValueError(

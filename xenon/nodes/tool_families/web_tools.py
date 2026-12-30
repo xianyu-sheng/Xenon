@@ -18,6 +18,8 @@ from xenon.utils.github_reference import parse_github_reference
 
 logger = logging.getLogger(__name__)
 
+MAX_WEB_RESPONSE_BYTES = 1024 * 1024
+
 
 def _tool_node_module():
     """Return the compatibility module lazily to avoid an import cycle.
@@ -97,7 +99,10 @@ class WebToolsMixin:
                 timeout=self.timeout, follow_redirects=False
             ) as client:
                 resp = tool_module._fetch_with_redirect_check(
-                    client, url, headers=extra_headers
+                    client,
+                    url,
+                    headers=extra_headers,
+                    max_body_bytes=MAX_WEB_RESPONSE_BYTES,
                 )
                 resp.raise_for_status()
                 content_type = resp.headers.get("content-type", "")
@@ -107,14 +112,19 @@ class WebToolsMixin:
                     else resp.text
                 )
                 text, filter_meta = self._prefilter_result_text(text, context)
+                truncated = bool(
+                    getattr(resp, "extensions", {}).get("xenon_truncated", False)
+                )
                 if not filter_meta and len(text) > 50000:
                     text = text[:50000] + "\n\n... (内容已截断，超过 50000 字符)"
+                    truncated = True
                 result = {
                     "action_type": "web_fetch",
                     "url": str(resp.url),
                     "status_code": resp.status_code,
                     "content": text,
                     "content_length": len(text),
+                    "truncated": truncated,
                     "success": True,
                     **filter_meta,
                 }
@@ -181,7 +191,9 @@ class WebToolsMixin:
             ok, reason = tool_module._ssrf_check_url(target)
             if not ok:
                 raise SecurityError(f"SSRF 拦截: {reason}")
-            response = tool_module._fetch_with_redirect_check(client, target)
+            response = tool_module._fetch_with_redirect_check(
+                client, target, max_body_bytes=MAX_WEB_RESPONSE_BYTES
+            )
             if response.status_code == 404:
                 return "", str(response.url), 404
             response.raise_for_status()
