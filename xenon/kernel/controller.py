@@ -407,10 +407,11 @@ class ClaimResolver:
                 selectors = _test_scopes(run)
                 if claim.target and len(selectors) > 1:
                     # Totals across selectors cannot prove a per-scope minimum.
-                    observed = [outcome for node, outcome in run.cases
+                    observed = [(node, outcome) for node, outcome in run.cases
                                 if _case_in_test_scope(node, claim.target, fact.workspace)]
                     limited |= (run.case_coverage != "complete" or len(observed) < minimum
-                                or any(outcome != "passed" for outcome in observed))
+                                or len({node for node, _ in observed}) != len(observed)
+                                or any(outcome != "passed" for _, outcome in observed))
                 scope = (run.framework, selectors)
                 if not claim.target and not whole_suite:
                     # A directory selector may have no structured file target.

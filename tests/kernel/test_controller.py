@@ -746,6 +746,8 @@ def test_multi_selector_directory_minimum_uses_its_own_cases():
         dict(cases=(("test_a.py::test_one", "passed"), ("other suite2/test_b.py::test_pair", "passed"))),
         dict(cases=(("test_a.py::test_one", "passed"), ("other suite/../test_b.py::test_pair", "passed"))),
         dict(case_coverage="partial"), dict(cases=()),
+        dict(cases=(("other suite/test_b.py::test_pair[a,b]", "passed"),
+                    ("other suite/test_b.py::test_pair[a,b]", "passed"))),
         dict(command="pytest test_a.py 'other suite' -k one"),
         dict(command="pytest test_a.py"), dict(command="pytest --unknown 'other suite'"),
         dict(failed=1, passed=1, exit_code=1), dict(skipped=1),
