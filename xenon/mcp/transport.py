@@ -176,7 +176,7 @@ class StdioTransport(MCPTransport):
                 raise RuntimeError(f"MCP 接收超时：{timeout}s 内无输出")
             if line == "":
                 stderr = self._read_stderr_safely()
-                raise RuntimeError(f"MCP 子进程无输出（EOF）。stderr: {stderr[:500]}")
+                raise RuntimeError(f"MCP 子进程无输出（EOF）。stderr: {stderr[-500:]}")
             try:
                 return json.loads(line)
             except json.JSONDecodeError as e:
@@ -284,7 +284,7 @@ class StdioTransport(MCPTransport):
                 if line == "":
                     stderr = self._read_stderr_safely()
                     raise RuntimeError(
-                        f"MCP 子进程无输出（EOF）。stderr: {stderr[:500]}"
+                        f"MCP 子进程无输出（EOF）。stderr: {stderr[-500:]}"
                     )
                 try:
                     response = json.loads(line)

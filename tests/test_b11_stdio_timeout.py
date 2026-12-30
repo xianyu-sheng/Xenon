@@ -57,6 +57,32 @@ def _spam_notifications_server(n: int = 100) -> str:
 
 
 class TestStdioTransportB11:
+    @pytest.mark.parametrize("receive_method", [False, True])
+    def test_eof_error_keeps_the_end_of_verbose_stderr(self, receive_method):
+        """Preserve the decisive final diagnostic when earlier logs are noisy."""
+        marker = "FATAL: missing config"
+        code = (
+            "import sys\n"
+            "sys.stderr.write('x' * 600 + 'FATAL: missing config\\n')\n"
+            "sys.stderr.flush()\n"
+            "sys.stdin.readline()\n"
+        )
+        t = StdioTransport(PY, ["-c", code])
+        try:
+            deadline = time.monotonic() + 2.0
+            while marker not in t._read_stderr_safely() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert marker in t._read_stderr_safely()
+            with pytest.raises(RuntimeError) as exc_info:
+                if receive_method:
+                    t.send({"jsonrpc": "2.0", "method": "shutdown"})
+                    t.receive(timeout=2.0)
+                else:
+                    t.request("initialize", timeout=2.0)
+            assert str(exc_info.value).rstrip().endswith(marker)
+        finally:
+            t.close()
+
     def test_request_returns_matching_response(self):
         t = StdioTransport(PY, ["-c", _echo_server()])
         try:
