@@ -43,6 +43,25 @@ def test_pytest_non_requests_do_not_invent_scoped_obligations(task):
     assert not derive_obligations(task)
 
 
+def test_unknown_pytest_options_cannot_collapse_to_any_passing_test():
+    from tests.kernel.test_controller import _append, _ledger
+    from xenon.kernel.contracts import Claim, TestRun
+    from xenon.kernel.controller import ClaimResolver
+
+    obligations = derive_obligations("run pytest --unknown report.py test_a.py")
+    assert len(obligations) == 1
+    obligation = obligations[0]
+    claim = Claim("test", obligation.kind, obligation.target)
+    for target, command in [("test_b.py", "pytest test_b.py"), ("", "pytest")]:
+        ledger = _ledger()
+        _append(ledger, (TestRun(
+            target=target, command=command, tests_run=1, passed=1,
+            cases=(("test_b.py::test_ok", "passed"),), case_coverage="complete",
+        ),))
+        assert ClaimResolver().resolve(claim, ledger).status.value == "unresolved"
+    assert obligation.target != "pytest"
+
+
 def test_files_and_a_test_runner_become_obligations() -> None:
     task = (
         "修改 calc.py 里的 div 和 mean，同时更新 test_calc.py 的断言，"

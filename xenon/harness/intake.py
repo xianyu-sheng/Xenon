@@ -94,6 +94,10 @@ def _pytest_arguments(text: str) -> list[tuple[int, int, bool, tuple[str, ...]]]
             if end_sentence:
                 break
         paths = python_test_selectors("pytest " + " ".join(tokens))
+        if paths is None:
+            # Unknown options may consume a selector. Keep the literal request
+            # unresolved instead of accepting an unrelated default-suite pass.
+            paths = ("pytest " + " ".join(tokens),)
         # In "pytest a.py b.py failed yesterday", a.py and b.py may
         # illustrate an incident. An explicit rerun still binds both files.
         historical = re.match(r"[ \t]+(?:失败|failed\b)", text[position:], re.I)

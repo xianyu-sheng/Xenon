@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -195,10 +196,21 @@ def main():
     ok = True
     for case in cases:
         with tempfile.TemporaryDirectory() as folder:
+            # Give child pytest its own root too. Existing pytest-current
+            # links may be inaccessible on the host, unrelated to the task.
+            child_temp = Path(folder) / "pytest"
+            child_temp.mkdir()
+            previous = os.environ.get("PYTEST_DEBUG_TEMPROOT")
+            os.environ["PYTEST_DEBUG_TEMPROOT"] = str(child_temp)
             try:
                 row = exercise(case, Path(folder))
             except Exception as exc:  # noqa: BLE001 — retain failures and inspect the remaining tasks
                 row = dict(name=case["name"], passed=False, error=type(exc).__name__)
+            finally:
+                if previous is None:
+                    os.environ.pop("PYTEST_DEBUG_TEMPROOT", None)
+                else:
+                    os.environ["PYTEST_DEBUG_TEMPROOT"] = previous
             print(json.dumps(row, ensure_ascii=False), flush=True)
             ok &= row["passed"]
     return int(not ok)
