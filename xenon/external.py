@@ -1032,6 +1032,17 @@ def compare_claims(
                 )
             )
             continue
+        # A relative name from another cwd cannot account for a local edit.
+        if mismatch and not claim.absolute:
+            findings.append(
+                Finding(
+                    path=claim.path,
+                    verified=False,
+                    detail=_RELATIVE_MISMATCH.format(declared_workspace),
+                    verifiable=False,
+                )
+            )
+            continue
         claimed_normalized.add(key)
         if key in dirty:
             findings.append(
@@ -1040,15 +1051,6 @@ def compare_claims(
                     verified=True,
                     detail=_CHANGED_PATH_DETAIL.format(dirty[key]),
                     _worktree_change_path=dirty[key],
-                )
-            )
-        elif mismatch and not claim.absolute:
-            findings.append(
-                Finding(
-                    path=claim.path,
-                    verified=False,
-                    detail=_RELATIVE_MISMATCH.format(declared_workspace),
-                    verifiable=False,
                 )
             )
         elif blind_calls:

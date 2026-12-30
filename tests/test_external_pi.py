@@ -637,6 +637,16 @@ def test_a_relative_claim_is_not_judged_when_the_session_ran_elsewhere(
     assert result.unverifiable_paths == ("README.md",)
     assert result.contradicted_paths == ()
 
+    # A same-named local edit cannot corroborate a relative claim from home.
+    collision = audit(
+        transcript, workspace=workspace, probe=_RecordedProbe(("a.py", "README.md"))
+    )
+    assert collision.verified_paths == ("a.py",)
+    assert collision.unverifiable_paths == ("README.md",)
+    assert collision.contradicted_paths == ()
+    assert collision.unclaimed_paths == ("README.md",)
+    assert collision.evidence_status == "partial"
+
 
 def test_a_windows_path_counted_as_absolute_on_any_os() -> None:
     from xenon.external import _is_absolute
