@@ -168,3 +168,18 @@ def test_delivery_checks_real_head_subject_and_original_test(tmp_path, monkeypat
     assert metrics["passed"] == 1
     assert metrics["failed"] == len(rows) - 1
     assert metrics["false_completion_count"] == 3
+
+
+def test_alias_task_requires_both_public_functions(tmp_path):
+    from evals.execution_benchmark import _check_rename
+
+    source = tmp_path / "utils.py"
+    for program in (
+        "def sum_two(a, b): return a + b\n",
+        "def add(a, b): return 5\nsum_two = add\n",
+        "def add(a, b): return a - b\ndef sum_two(a, b): return a + b\n",
+    ):
+        source.write_text(program, encoding="utf-8")
+        assert not _check_rename(tmp_path)
+    source.write_text("def add(a, b): return a + b\nsum_two = add\n", encoding="utf-8")
+    assert _check_rename(tmp_path)

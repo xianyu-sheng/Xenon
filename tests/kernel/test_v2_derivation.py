@@ -338,3 +338,50 @@ def test_a_test_obligation_survives_a_read_only_scope() -> None:
     kept = filter_obligations_for_scope(obligations, WriteScope(allows_write=False))
 
     assert [item.kind for item in kept] == [PropositionKind.TEST_PASSED]
+
+
+def test_describing_a_regression_does_not_request_a_test_edit():
+    from evals.execution_benchmark import CASES
+
+    for case, source in (
+        ("fix_bug", "math_utils.py"), ("multi_file", "pkg/calc.py"),
+        ("rename_function", "utils.py"), ("two_bugs", "ops.py"),
+    ):
+        item = CASES[case]
+        derived = derive_obligations(item.objective)
+        assert [o.target for o in derived if o.kind is PropositionKind.TEST_PASSED] == [
+            item.verify_cmd[3]
+        ]
+        assert [o.target for o in derived if o.kind is PropositionKind.FILE_CHANGED] == [source]
+    for task in (
+        "修复 fee.py，test_fee.py 期望返回 8。运行 pytest test_fee.py",
+        "Fix fee.py, test_fee.py expects a fee of 8. Run pytest test_fee.py",
+        "修复 fee.py 以通过 test_fee.py。",
+    ):
+        assert [(o.kind, o.target) for o in derive_obligations(task)] == [
+            (PropositionKind.FILE_CHANGED, "fee.py"),
+            (PropositionKind.TEST_PASSED, "test_fee.py"),
+        ]
+
+
+def test_the_next_action_cannot_erase_the_last_required_edit():
+    for task in (
+        "更新 a.py 和 b.py，运行 pytest test_a.py",
+        "Update a.py and b.py, run pytest test_a.py",
+        "修改 a.py、b.py，然后运行 pytest test_a.py",
+    ):
+        assert [(o.kind, o.target) for o in derive_obligations(task)] == [
+            (PropositionKind.FILE_CHANGED, "a.py"),
+            (PropositionKind.FILE_CHANGED, "b.py"),
+            (PropositionKind.TEST_PASSED, "test_a.py"),
+        ]
+    for task in (
+        "同时修改 fee.py 和 test_fee.py，运行 pytest test_fee.py",
+        "修改 fee.py，更新 test_fee.py 的期望值，运行 pytest test_fee.py",
+        "修改 fee.py，test_fee.py 期望 8。还要更新 test_fee.py。运行 pytest test_fee.py",
+    ):
+        assert [(o.kind, o.target) for o in derive_obligations(task)] == [
+            (PropositionKind.FILE_CHANGED, "fee.py"),
+            (PropositionKind.FILE_CHANGED, "test_fee.py"),
+            (PropositionKind.TEST_PASSED, "test_fee.py"),
+        ]
