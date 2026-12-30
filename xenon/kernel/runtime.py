@@ -318,17 +318,21 @@ def _require_planned_effects(step: StepContract, since_seq: int) -> StepContract
     paths = step.planned_tests()
     if not paths:
         return step
-    target = ",".join(paths)  # same target as a multi-path TestRun
-    if any(
-        item.kind is PropositionKind.TEST_PASSED and item.required and item.target == target
-        for item in step.expects
-    ):
-        return step
-    check = Obligation(
-        id=f"planned-tests-{step.id}", kind=PropositionKind.TEST_PASSED,
-        target=target, source=ObligationSource.PLAN,
-    )
-    return replace(step, expects=(*step.expects, check))
+    checks = list(step.expects)
+    for index, target in enumerate(dict.fromkeys(paths)):
+        if any(
+            item.kind is PropositionKind.TEST_PASSED and item.required and item.target == target
+            for item in checks
+        ):
+            continue
+        # Keep selectors intact. Commas can be part of a pytest parameter ID,
+        # and running one selector must never discharge another one's promise.
+        checks.append(Obligation(
+            id=f"planned-tests-{step.id}" + (f"-{index + 1}" if len(paths) > 1 else ""),
+            kind=PropositionKind.TEST_PASSED,
+            target=target, source=ObligationSource.PLAN,
+        ))
+    return replace(step, expects=tuple(checks))
 
 
 def _drop_unprovable_expects(

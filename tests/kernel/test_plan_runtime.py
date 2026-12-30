@@ -1497,6 +1497,27 @@ def test_planned_tests_without_expects_cannot_be_satisfied_by_a_read() -> None:
     assert result.evidence_status.value != "verified"
 
 
+def test_planned_test_paths_remain_separate_including_parameter_commas():
+    from xenon.kernel.runtime import _require_planned_effects
+
+    paths = ["test_a.py", "other suite/test_b.py::test_pair[a,b]", "test_a.py"]
+    existing = Obligation(
+        "explicit", PropositionKind.TEST_PASSED, paths[0],
+        expect={"min_passed": 2}, source=ObligationSource.PLAN,
+    )
+    step = StepContract(
+        id=4, kind=StepKind.VERIFY,
+        intent=ToolIntent(Capability.VERIFY, {"test_paths": paths}),
+        expects=(existing,),
+    )
+    updated = _require_planned_effects(step, 7)
+    assert [o.target for o in updated.expects] == [
+        "test_a.py", "other suite/test_b.py::test_pair[a,b]",
+    ]
+    assert updated.expects[0] == existing
+    assert _require_planned_effects(updated, 7) == updated
+
+
 def test_cyclic_plan_is_rejected() -> None:
     ledger = Ledger.in_memory("task-1")
     first = StepContract(
