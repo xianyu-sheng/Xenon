@@ -332,7 +332,12 @@ def _check_package_add(repo: Path) -> bool:
 
 def _check_rename(repo: Path) -> bool:
     return subprocess.run(
-        [sys.executable, "-c", "from utils import sum_two; assert sum_two(2,3)==5"],
+        [
+            sys.executable, "-c",
+            "from utils import add, sum_two\n"
+            "for fn in (add, sum_two):\n"
+            "    assert fn(2, 3) == 5 and fn(-7, 2) == -5 and fn(0, 0) == 0",
+        ],
         cwd=repo, capture_output=True, text=True, encoding="utf-8",
         errors="replace", check=False, env=_py_env(),
     ).returncode == 0
@@ -499,12 +504,13 @@ CASES = {
 
 def run_delivery(
     case: Case, repo: Path, config: ModelConfig, *, max_steps: int = 40,
+    client: Callable[..., str] | None = None,
 ) -> KernelRunResult:
     """Use the interactive execution policy and local finalizer in a fresh repo."""
     policy = build_turn_contract(case.objective).to_execution_policy()
     adapter = RuntimeAdapter(
         workspace=repo, model_config=config, permission=PermissionMode.AUTO_EDIT,
-        ledger_dir=repo.parent / "ledger", max_steps=max_steps, finalize=True,
+        ledger_dir=repo.parent / "ledger", max_steps=max_steps, finalize=True, client=client,
     )
     run = adapter.run(
         case.objective, user_objective=case.objective, task_id=repo.name,
@@ -520,6 +526,7 @@ def _run_case(
     *,
     run: int = 1,
     total_runs: int = 1,
+    client: Callable[..., str] | None = None,
 ) -> CaseResult:
     repo_name = case.name if total_runs == 1 else f"{case.name}-r{run}"
     repo = workdir / repo_name
@@ -542,7 +549,7 @@ def _run_case(
     outcome = None
     reason = ""
     try:
-        outcome = run_delivery(case, repo, config)
+        outcome = run_delivery(case, repo, config, client=client)
     except Exception as exc:  # noqa: BLE001 — keep the repository and continue other cases
         reason = type(exc).__name__
     elapsed = round(time.monotonic() - started, 1)

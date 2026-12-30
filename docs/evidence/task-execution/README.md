@@ -94,3 +94,32 @@ python docs/evidence/task-execution/run.py "$lab/after" --live --github
 
 逐项结果来自实验时的临时脚本和独立复核。归档脚本使用相同的输入、预算和运行入口，
 已离线复核所有初始仓库。保留原始账本供本地检查，发布前须另行脱敏。
+
+## 从需求到提交的离线对照（#608）
+
+在仓库根目录、已安装开发依赖的环境中运行。需要 Git 和 Python 3.10+。
+
+```sh
+python -X utf8 -m evals.basic_tasks
+python -X utf8 -m evals.execution_trace
+```
+
+第二条命令在临时 Git 仓库运行十项编码任务和两项反向对照。沿用
+[执行基准](../../../evals/execution_benchmark.py)的用户原文、AUTO_EDIT、
+写入约束、RuntimeAdapter 和独立验收。模型接口返回预写的计划、代码与声明，
+真实的文件读取、编辑、pytest、证据核对和本地提交均由 Xenon 处理。
+不推送，不需要 API Key。这组实验隔离执行链问题，不衡量模型自主解决问题的能力。
+
+每题一行 JSON。phases 是提案请求，trace 按序列出事件序号、种类、工具和状态或决策。
+gaps 给出欠账序号、类别和目标。检查第一个异常时，依次看 intake_recorded、
+plan_accepted、policy_decision、tool_receipt、step_verdict、debt_opened 和交付记录。
+external_check 复核原测试、提交范围、标题和 HEAD。expected_result 同时检查本题的
+预期结果与账本完整性。反向对照的预期是独立 pytest 通过但交付没有获得 verified 和新提交。
+
+在 Linux、Python 3.12 上，基线 6be7979 的十个固定提案中九个完成交付。
+rename_function 的第 4 条事件误把测试预期认作修改要求。第 42 条记录测试通过，
+第 55 条仍判定缺少测试文件改动。三轮共 188 条事件，结果 partial。
+修复后相同提案一次完成，共 71 条事件，原测试不变，新增接口和原接口均经独立检查。
+十项全部完成。另两项要求同时修改第二个文件，固定提案仍只改源码。
+两项均留下对应文件的欠账，无新提交。原始命令形式的 verify 仍需额外授权，
+脚本只使用结构化 test_paths。

@@ -340,14 +340,25 @@ def _classify(text: str, start: int, end: int) -> str:
         return "verify"
 
     before = _clause_before(text, start)
-    nearest: tuple[int, str] | None = None
-    for side, segment in (
-        ("before", before),
-        ("after", after),
-    ):
-        found = _nearest_verb(segment, side=side)
-        if found is not None and (nearest is None or found[0] < nearest[0]):
-            nearest = found
+    # A test can be the subject of a description in a new clause. A verb
+    # (or a function named "add") in the previous clause does not edit it.
+    if _looks_like_test(_normalise(text[start:end])):
+        if re.search(r"(?:以通过|使其通过|\bto pass)\s*$", before):
+            return "verify" if _request_context(text, start) else "read"
+        if re.search(r"[,，]\s*(?:(?:但(?:是)?|but)\s*)?$", before) and re.match(
+            r"\s*(?:(?:期望|预期)(?!值|\s*(?:改|更新|修改))|描述|expects\b|describes\b)", after
+        ):
+            return "read"
+
+    # Keep the shared verb for a file list ("update a.py and b.py, run
+    # pytest ..."). A later clause must not steal the last list item.
+    left = _nearest_verb(before, side="before")
+    if left and left[1] == "write":
+        after = re.split(
+            r"[,，]\s*(?=运行|执行|跑|验证|(?:run|execute|verify|pytest)\b)", after, maxsplit=1
+        )[0]
+    right = _nearest_verb(after, side="after")
+    nearest = right if right and (not left or right[0] < left[0]) else left
 
     kind = nearest[1] if nearest is not None else "read"
     if kind == "verify" and not _request_context(text, start):
