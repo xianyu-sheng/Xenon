@@ -115,13 +115,20 @@ def _coerce_float(value: Any, default: float) -> float:
         return default
 
 
-def _fetch_with_redirect_check(client, url: str, headers: dict | None = None):
+def _fetch_with_redirect_check(
+    client,
+    url: str,
+    headers: dict | None = None,
+    *,
+    max_body_bytes: int | None = None,
+):
     """Compatibility wrapper retaining the old patchable SSRF checker."""
     return _network_fetch_with_redirect_check(
         client,
         url,
         headers,
         check_url=_ssrf_check_url,
+        max_body_bytes=max_body_bytes,
     )
 
 

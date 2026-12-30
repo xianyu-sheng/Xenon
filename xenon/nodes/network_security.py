@@ -133,6 +133,7 @@ def fetch_with_redirect_check(
     headers: dict | None = None,
     *,
     check_url=None,
+    max_body_bytes: int | None = None,
 ):
     """Follow redirects one hop at a time, validating every Location target.
 
@@ -144,18 +145,65 @@ def fetch_with_redirect_check(
     current = url
     current_url = httpx.URL(current)
     request_headers = dict(headers) if headers else {"User-Agent": "Xenon/0.2"}
+    if max_body_bytes is not None:
+        request_headers.setdefault("Accept-Encoding", "identity")
     checker = check_url or ssrf_check_url
     for _ in range(MAX_REDIRECTS + 1):
-        response = client.get(current, headers=request_headers)
+        if max_body_bytes is None or not hasattr(client, "send"):
+            response = client.get(current, headers=request_headers)
+        else:
+            request = client.build_request("GET", current, headers=request_headers)
+            response = client.send(request, stream=True)
         if not response.is_redirect:
+            if max_body_bytes is not None and hasattr(client, "send"):
+                chunks: list[bytes] = []
+                total = 0
+                truncated = False
+                try:
+                    encoding = response.headers.get("content-encoding", "identity")
+                    if encoding.casefold() not in {"", "identity"}:
+                        raise ValueError(
+                            "HTTP response ignored the identity encoding request"
+                        )
+                    for chunk in response.iter_raw(
+                        chunk_size=min(64 * 1024, max_body_bytes + 1)
+                    ):
+                        remaining = max_body_bytes - total
+                        if len(chunk) > remaining:
+                            if remaining > 0:
+                                chunks.append(chunk[:remaining])
+                            truncated = True
+                            break
+                        chunks.append(chunk)
+                        total += len(chunk)
+                finally:
+                    status_code = response.status_code
+                    response_headers = dict(response.headers)
+                    request = response.request
+                    response.close()
+                content = b"".join(chunks)
+                response_headers.pop("content-encoding", None)
+                response_headers.pop("transfer-encoding", None)
+                response_headers["content-length"] = str(len(content))
+                response = httpx.Response(
+                    status_code,
+                    headers=response_headers,
+                    content=content,
+                    request=request,
+                    extensions={"xenon_truncated": truncated},
+                )
             return response
         location = response.headers.get("location", "")
         if not location:
+            if hasattr(response, "close"):
+                response.close()
             return response
         next_parsed = current_url.join(location)
         next_url = str(next_parsed)
         ok, reason = checker(next_url)
         if not ok:
+            if hasattr(response, "close"):
+                response.close()
             raise SSRFRedirectError(f"{next_url}: {reason}")
         if _url_origin(next_parsed) != _url_origin(current_url):
             request_headers = {
@@ -165,4 +213,6 @@ def fetch_with_redirect_check(
             }
         current = next_url
         current_url = next_parsed
+        if hasattr(response, "close"):
+            response.close()
     raise SSRFRedirectError(f"重定向次数超过上限 ({MAX_REDIRECTS})")

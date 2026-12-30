@@ -17,6 +17,7 @@ import pytest
 
 from xenon.engine.context import AgentContext
 from xenon.nodes.tool_executor import required_execution_level
+from xenon.nodes.tool_families import document_tools
 from xenon.nodes.tool_families.document_tools import _biff_version, parse_document
 from xenon.nodes.tool_node import ToolNode
 from xenon.nodes.tool_registry import BUILTIN_TOOL_REGISTRY
@@ -193,6 +194,26 @@ def test_parse_xlsx_respects_row_and_column_bounds(tmp_path) -> None:
     assert "42" not in text
 
 
+def test_parse_xlsx_ignores_negative_shared_string_index(tmp_path) -> None:
+    target = tmp_path / "negative-index.xlsx"
+    shared = (
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        "<si><t>secret-last-value</t></si></sst>"
+    )
+    sheet = (
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetData><row r="1"><c r="A1" t="s"><v>-1</v></c></row></sheetData>'
+        "</worksheet>"
+    )
+    with zipfile.ZipFile(target, "w") as archive:
+        archive.writestr("xl/sharedStrings.xml", shared)
+        archive.writestr("xl/worksheets/sheet1.xml", sheet)
+
+    text, _meta = parse_document(target)
+
+    assert "secret-last-value" not in text
+
+
 def test_parse_biff8_respects_row_and_column_bounds(tmp_path) -> None:
     target = tmp_path / "bounded.et"
     _make_ole2_et(target)
@@ -229,6 +250,31 @@ def test_parse_csv_and_json(tmp_path) -> None:
     assert "a\tb" in csv_text
     assert json_meta["format"] == "json"
     assert '"k": "v"' in json_text
+
+
+def test_parse_document_rejects_oversized_raw_input(tmp_path, monkeypatch) -> None:
+    target = tmp_path / "large.txt"
+    target.write_bytes(b"x" * 33)
+    monkeypatch.setattr(document_tools, "MAX_DOCUMENT_INPUT_BYTES", 32)
+
+    with pytest.raises(ValueError, match="输入超过大小上限"):
+        parse_document(target)
+
+
+def test_parse_docx_rejects_oversized_decompressed_member(tmp_path, monkeypatch) -> None:
+    target = tmp_path / "expanded.docx"
+    document = (
+        '<?xml version="1.0"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        + (" " * 500)
+        + "</w:document>"
+    )
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", document)
+    monkeypatch.setattr(document_tools, "MAX_DOCUMENT_EXPANDED_BYTES", 128)
+
+    with pytest.raises(ValueError, match="解压内容超过大小上限"):
+        parse_document(target)
 
 
 def test_parse_biff8_ole2(tmp_path) -> None:
