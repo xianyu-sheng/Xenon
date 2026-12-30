@@ -23,13 +23,13 @@ from xenon.kernel.failure_advice import (
     advice_for_failure,
     advice_for_run_failure,
 )
+from xenon.ledger.events import MATCH_LINE_CAP
 from xenon.ledger.projections import (
     delivery_record,
     latest_run_events,
     open_debt_events,
     tool_call_rows,
 )
-from xenon.mcp.checkpoints import MATCH_LINE_CAP
 
 __all__ = [
     "blocking_reason",

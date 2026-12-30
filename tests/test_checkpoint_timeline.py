@@ -1,15 +1,41 @@
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from xenon.main import _cmd_replay
 from xenon.replay import _checkpoint_line
 
+SESSION = Path(__file__).resolve().parents[1] / "docs/evidence/pi-checkpoints/session.jsonl"
+
+
+@pytest.mark.parametrize("module", ["xenon.report", "xenon.replay"])
+def test_offline_replay_does_not_load_mcp(module):
+    code = """
+import importlib
+import sys
+
+def loaded_mcp():
+    return [m for m in sys.modules if m == "xenon.mcp" or m.startswith("xenon.mcp.")]
+
+importlib.import_module(sys.argv[1])
+assert not loaded_mcp(), loaded_mcp()
+from xenon.ledger.store import read_events
+from xenon.replay import _hit_detail, render_timeline, timeline
+
+output = render_timeline(timeline(read_events(sys.argv[2])))
+assert "delete multiply lines 1-1 (previous change #3)" in output
+# The recorded session has no truncated hit list. Exercise the cap as well.
+assert "(truncated at 32)" in _hit_detail({"action": "add"}, {"truncated": True}, "after")
+assert not loaded_mcp(), loaded_mcp()
+"""
+    subprocess.run([sys.executable, "-c", code, module, SESSION], check=True)
+
 
 def test_real_checkpoint_replay(tmp_path, capsys):
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "docs/evidence/pi-checkpoints/session.jsonl"
-    )
+    path = SESSION
     assert _cmd_replay("replay", str(path), SimpleNamespace()) == 0
     output = capsys.readouterr().out
     assert "reported Editor" in output
