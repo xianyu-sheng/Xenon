@@ -582,9 +582,9 @@ def blocking_reason(ledger_path: Any, *, task_id: str = "") -> str:
     """
 
     try:
-        from xenon.ledger.store import Ledger
+        from xenon.ledger.store import read_events
 
-        events = Ledger(ledger_path, task_id or Path(str(ledger_path)).stem).read()
+        events = read_events(ledger_path, task_id=task_id)
     except Exception:  # noqa: BLE001 — reporting must never fail the caller
         return ""
     return _last_blocking(latest_run_events(events))

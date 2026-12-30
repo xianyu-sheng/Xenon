@@ -675,11 +675,11 @@ class McpServer:
         finished task into a failed tool call.
         """
 
-        from xenon.ledger.store import Ledger
+        from xenon.ledger.store import read_events
         from xenon.replay import why
 
         try:
-            return dict(why(Ledger(ledger_path, task_id).read()))
+            return dict(why(read_events(ledger_path, task_id=task_id)))
         except Exception:  # noqa: BLE001 — the result above is still true
             return {}
 
@@ -883,10 +883,10 @@ class McpServer:
     def _blocking_reason(self, arguments: Mapping[str, Any]) -> str:
         path = self._input_path(arguments.get("ledger"), kind="ledger")
 
-        from xenon.ledger.store import Ledger
+        from xenon.ledger.store import read_events
         from xenon.replay import why
 
-        events = Ledger(path, path.stem).read()
+        events = read_events(path)
         if not events:
             raise ToolError(f"ledger is empty: {path}")
         return json.dumps(why(events), ensure_ascii=False, indent=2, default=str)
@@ -930,7 +930,7 @@ class McpServer:
         no new state, and the full report is still one call away per turn.
         """
 
-        from xenon.ledger.store import Ledger
+        from xenon.ledger.store import LedgerError, read_events
         from xenon.replay import why
 
         raw_dir = arguments.get("ledger_dir")
@@ -958,7 +958,10 @@ class McpServer:
         rows: list[dict[str, Any]] = []
         for path in files:
             try:
-                events = Ledger(path, path.stem).read()
+                events = read_events(path)
+            except LedgerError:
+                rows.append({"ledger": path.name, "readable": False, "code": "invalid_ledger"})
+                continue
             except Exception:  # noqa: BLE001 — one unreadable ledger must not hide the rest
                 rows.append(
                     {"ledger": path.name, "readable": False, "note": "unreadable ledger"}

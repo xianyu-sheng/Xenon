@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from xenon.kernel.session_history import _session_ledgers
+from xenon.kernel.session_history import _session_turns, _Turn
 
 _REFERENCE_SIGNAL = re.compile(
     r"(之前|上次|上一个|刚才|前面|早先|历史|那个任务|继续.{0,6}(?:任务|项目|做|搞)"
@@ -68,23 +68,18 @@ def _score(tokens: set[str], grams: set[str], text: str) -> float:
     return score
 
 
-def _turn_snapshot(path: Path) -> dict | None:
+def _turn_snapshot(turn: _Turn) -> dict | None:
     """One turn's searchable facts: objective + answer + written paths."""
 
     from xenon.ledger.projections import project_task_state
-    from xenon.ledger.store import Ledger
 
     try:
-        state = project_task_state(Ledger.open(path).read())
+        state = project_task_state(turn.events)
     except Exception:  # noqa: BLE001 — a locked/corrupt sibling is skipped
         return None
-    objective = (state.get("user_objective") or state.get("objective") or "").strip()
-    if not objective:
-        return None
-    delivered = state.get("delivered") or {}
     return {
-        "objective": objective,
-        "answer": str(delivered.get("answer") or "").strip(),
+        "objective": turn.objective,
+        "answer": turn.answer,
         "artifacts": [str(p) for p in (state.get("artifacts") or ())],
     }
 
@@ -114,14 +109,14 @@ def recall(
     tokens, grams = extract_anchors(text)
     if not tokens and not grams:
         return ""
-    ledgers = _session_ledgers(
+    ledgers = _session_turns(
         ledger_path, workspace=workspace, session_id=session_id
     )
     ledgers.reverse()  # newest first: recent turns are the most likely referent
 
     scored: list[tuple[float, int, str]] = []
-    for index, path in enumerate(ledgers):
-        snapshot = _turn_snapshot(path)
+    for index, turn in enumerate(ledgers):
+        snapshot = _turn_snapshot(turn)
         if snapshot is None:
             continue
         candidate = " ".join(
@@ -129,7 +124,7 @@ def recall(
         )
         score = _score(tokens, grams, candidate)
         if score >= min_score:
-            scored.append((score, -index, _format(snapshot, path.stem)))
+            scored.append((score, -index, _format(snapshot, turn.path.stem)))
 
     if not scored:
         return ""
