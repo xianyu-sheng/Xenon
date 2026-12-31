@@ -129,6 +129,12 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
         if not registry.tool_map:
             registry.discover_tools()
         if not registry.tool_map:
+            errors = registry.discovery_errors()
+            if errors:
+                detail = "\n".join(
+                    f"  - {name}: {error}" for name, error in sorted(errors.items())
+                )
+                return f"无可用 MCP 工具。服务器连接/发现失败:\n{detail}"
             return "无可用 MCP 工具"
         lines = ["═══ MCP 工具 ═══\n"]
         for global_name, (_server, tool) in sorted(registry.tool_map.items()):

@@ -305,3 +305,17 @@ def test_close_all_clears_discovery_errors():
     registry.last_discovery_errors["broken"] = "boom"
     registry.close_all()
     assert registry.discovery_errors() == {}
+
+
+def test_mcp_tools_reports_discovery_failure():
+    with _ScriptedMCP(post_status=503) as server:
+        repl = _FakeREPL()
+        repl._mcp_registry = MCPRegistry()
+        repl._mcp_registry.add_server("broken", url=server.url)
+        try:
+            result = _cmd_mcp(args="tools", session_state={"_repl": repl})
+            assert "无可用 MCP 工具" in result
+            assert "broken" in result
+            assert "503" in result
+        finally:
+            repl._mcp_registry.close_all()
