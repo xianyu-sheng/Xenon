@@ -365,29 +365,16 @@ def _cmd_sessions(**kwargs: Any) -> str:
 register_command("/resume", "列出 / 恢复保存的会话", "/resume [序号或名称]")
 
 
-def _resume_order(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Stable order for the numbered /resume list (M7).
-
-    ``list_sessions`` ranks by access heat (``access_count * 10 - age``), which
-    ``touch_session`` changes on every load.  Listing and "resume by index" are
-    two separate commands, so a heat-ranked index can point at a different
-    session than the one the user saw.  Save-time is immutable across loads:
-    newest save first, name as the tiebreak.
-    """
-    return sorted(
-        sessions,
-        key=lambda s: (-int(s.get("saved_at_ts") or 0), str(s.get("name") or "")),
-    )
-
-
 @command_handler("/resume")
 def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
     """断点恢复：列出所有会话，或按序号/名称加载指定会话。"""
     from xenon.repl.session import (
+        _ensure_sessions_dir,
         _load_and_migrate,
+        _session_path,
         get_session_age,
-        list_sessions,
-        load_session,
+        resume_selection,
+        resume_sessions,
         session_display_name,
         touch_session,
     )
@@ -399,7 +386,8 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
     arg = args.strip()
 
     if not arg:
-        sessions = _resume_order(list_sessions())
+        sessions = resume_sessions()
+        repl._resume_rows = sessions or None
         if not sessions:
             return "没有已保存的会话。使用 /save <名称> 手动保存，或退出时自动保存。"
 
@@ -436,29 +424,36 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
         console_out.print(table)
         return ""
 
-    sessions = _resume_order(list_sessions())
-    if arg.isdigit():
-        idx = int(arg)
-        if idx < 1 or idx > len(sessions):
-            return f"❌ 序号 {idx} 超出范围（共 {len(sessions)} 个会话）。"
+    if arg.isdigit() or arg.startswith("saved/"):
+        if arg.startswith("saved/"):
+            selected = next((s for s in resume_sessions() if s["selection"] == arg), None)
+            if selected is None:
+                return "❌ 所选会话已更改或不存在，请重新选择。"
+        else:
+            # A new save must not renumber the table the user just saw.
+            sessions = getattr(repl, "_resume_rows", None) or resume_sessions()
+            idx = int(arg)
+            if idx < 1 or idx > len(sessions):
+                return f"❌ 序号 {idx} 超出范围（共 {len(sessions)} 个会话）。"
+            selected = sessions[idx - 1]
         # Fix #75: 直接从路径加载，避免 name 字段与实际文件名不匹配
-        session_path = Path(sessions[idx - 1]["path"])
-        try:
-            data = _load_and_migrate(session_path)
-        except FileNotFoundError:
-            return f"❌ 会话文件不存在: {session_path}"
-        # 按序号恢复也是一次真实加载。_load_and_migrate 本身不计访问
-        # （它被 list_sessions 循环调用，计在那里会让列一次表就把所有会话
-        # 计数全加一），所以这里显式补记，与按名称恢复的口径保持一致。
-        touch_session(session_path)
+        session_path = Path(selected["path"])
     else:
-        # 命名模式：通过 load_session(name) 加载
+        selected = None
         try:
-            data = load_session(arg)
-        except FileNotFoundError:
-            return f"❌ 会话 '{arg}' 不存在。使用 /resume (无参数) 查看全部。"
+            session_path = _session_path(arg, _ensure_sessions_dir())
+        except ValueError as exc:
+            return f"❌ 恢复失败: {exc}"
 
     try:
+        data = _load_and_migrate(session_path)
+    except FileNotFoundError:
+        return "❌ 所选会话不存在，请使用 /resume 重新选择。"
+
+    try:
+        selection = resume_selection(session_path, data)
+        if selected and selection != selected["selection"]:
+            return "❌ 所选会话已更改，请重新选择。"
         history = data.get("history", [])
         if not isinstance(history, list):
             return "❌ 恢复失败: 会话 history 格式无效。"
@@ -472,6 +467,7 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
         extra = data.get("extra", {})
         if not isinstance(extra, dict):
             extra = {}
+        repl._resume_rows = None
         repl._conversation_id = str(extra.get("conversation_id") or uuid.uuid4().hex)
         repl._plan_mode_active = bool(extra.get("plan_mode"))
         working_memory = extra.get("working_memory", {})
@@ -552,6 +548,7 @@ def _cmd_resume(*, args: str, session_state: dict, **kwargs: Any) -> str:
         age = get_session_age(data) or "未知时间"
         msgs = len(history)
         _render_resumed_conversation(history, msgs)
+        touch_session(session_path, expected=selection)
         # The saved ``paradigm`` is a phase profile of the one loop; printing
         # it as "模式: direct" made a resumed session look like a second
         # execution model.  The loop label is the fact that is still true.

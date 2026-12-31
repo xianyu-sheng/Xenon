@@ -34,6 +34,31 @@ def test_new_conversation_archives_previous_auto(tmp_path, monkeypatch):
     assert current["history"][0]["content"] == "second"
 
 
+def test_failed_rotation_preserves_previous_conversation(tmp_path, monkeypatch):
+    original = _save("first", "preserve this", monkeypatch, tmp_path)
+    before = original.read_bytes()
+    write = session_mod.atomic_write_text
+
+    def fail_archive(path, *args, **kwargs):
+        if path.stem.startswith("auto-"):
+            raise OSError("archive unavailable")
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(session_mod, "atomic_write_text", fail_archive)
+    assert _save("second", "new session", monkeypatch, tmp_path) is None
+    assert original.read_bytes() == before
+
+
+def test_unreadable_auto_is_preserved_without_blocking_checkpoints(tmp_path, monkeypatch):
+    broken = tmp_path / "_auto.json"
+    broken.write_bytes(b'{"history": [')
+    assert _save("next", "checkpoint", monkeypatch, tmp_path) == broken
+    assert session_mod.load_session("_auto")["history"][0]["content"] == "checkpoint"
+    backup, = tmp_path.glob("_auto.corrupt-*")
+    assert backup.read_bytes() == b'{"history": ['
+    assert len(session_mod.list_sessions()) == 1
+
+
 def test_same_conversation_keeps_overwriting_auto(tmp_path, monkeypatch):
     _save("conversation-a", "first", monkeypatch, tmp_path)
     _save("conversation-a", "second", monkeypatch, tmp_path)

@@ -1349,16 +1349,16 @@ class ProtocolHost:
         return sorted(found)
 
     def list_sessions(self) -> None:
-        """Saved sessions, newest/most-used first.
+        """Saved sessions in the same order as numbered resume commands.
 
         The front-end needs these to offer a picker; the REPL's own startup
         picker is not used here because the front-end owns the screen.
         """
 
-        from xenon.repl.session import list_sessions
+        from xenon.repl.session import resume_sessions
 
         try:
-            rows = list_sessions()
+            rows = resume_sessions()
         except Exception as exc:  # noqa: BLE001 — a broken session dir is not fatal
             self.frame(type="sessions", sessions=[], error=str(exc)[:500])
             return

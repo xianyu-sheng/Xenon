@@ -115,6 +115,7 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
         self.registry = registry or ModelRegistry()
         # 启动即恢复的目标（xenon --resume <序号|名称>）；None 表示不恢复。
         self._startup_resume = resume
+        self._resume_rows: list[dict] | None = None
         # P3-Q1 续 / §8.8.1：开启真实 usage 跟踪——ContextManager 订阅
         # llm_client 的 usage 回调，current_token_usage() 优先用真实 total_tokens。
         self.ctx_mgr = ctx_mgr or ContextManager(track_real_usage=True)
@@ -372,11 +373,11 @@ class REPL(KernelHostMixin, DirectChatMixin, TurnFlowMixin, ApprovalUxMixin, Ses
         try:
             from xenon.repl.session import (
                 get_session_age,
-                list_sessions,
+                resume_sessions,
                 session_display_name,
             )
 
-            sessions = list_sessions()
+            sessions = resume_sessions()
             if not sessions:
                 return
 

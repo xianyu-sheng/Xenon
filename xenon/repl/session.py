@@ -12,15 +12,18 @@ v0.4.0 Step 14: 新增 auto_save / get_auto_session / cleanup_expired_sessions�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time as _time
+import uuid
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from xenon.utils.atomic_write import atomic_write_text
+from xenon.utils.locking import InterProcessFileLock
 
 SESSIONS_DIR = Path.home() / ".xenon" / "sessions"
 SESSION_TTL_DAYS = 7
@@ -85,7 +88,7 @@ def _sanitize_session_data(obj: Any) -> tuple[Any, bool]:
     return str(obj), True
 
 
-def _write_session_payload(filepath: Path, data: dict[str, Any]) -> None:
+def _write_locked(filepath: Path, data: dict[str, Any]) -> None:
     safe_data, _ = _sanitize_session_data(data)
     content = json.dumps(safe_data, ensure_ascii=False, indent=2)
     atomic_write_text(filepath, content, mode=0o600)
@@ -99,7 +102,14 @@ def _load_and_migrate(filepath: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError(f"无效会话格式: {filepath}")
     if changed:
-        _write_session_payload(filepath, data)
+        with InterProcessFileLock(filepath.with_suffix(".lock")):
+            with open(filepath, encoding="utf-8") as f:
+                current = json.load(f)
+            data, changed = _sanitize_session_data(current)
+            if not isinstance(data, dict):
+                raise ValueError(f"无效会话格式: {filepath}")
+            if changed:
+                _write_locked(filepath, data)
     return data
 
 
@@ -130,7 +140,7 @@ def _read_access_stats(filepath: Path) -> tuple[float | None, int]:
     return accessed, count
 
 
-def touch_session(filepath: Path) -> None:
+def touch_session(filepath: Path, *, expected: str) -> None:
     """记录一次「用户真的加载了这个会话」，更新访问时间并自增访问次数。
 
     必须由真实的加载入口调用（load_session / /resume 按序号加载），
@@ -140,15 +150,17 @@ def touch_session(filepath: Path) -> None:
     失败不抛出：热度是排序用的软信息，不该让一次统计写失败毁掉会话恢复。
     """
     try:
-        with open(filepath, encoding="utf-8") as f:
-            raw = json.load(f)
-        data, _ = _sanitize_session_data(raw)
-        if not isinstance(data, dict):
-            return
-        _, count = _read_access_stats(filepath)
-        data["accessed_at_ts"] = _time.time()
-        data["access_count"] = count + 1
-        _write_session_payload(filepath, data)
+        with InterProcessFileLock(filepath.with_suffix(".lock")):
+            with open(filepath, encoding="utf-8") as f:
+                data, _ = _sanitize_session_data(json.load(f))
+            if not isinstance(data, dict) or resume_selection(filepath, data) != expected:
+                return
+            count = data.get("access_count")
+            if type(count) is not int or count < 0:
+                count = 0
+            data["accessed_at_ts"] = _time.time()
+            data["access_count"] = count + 1
+            _write_locked(filepath, data)
     except (OSError, json.JSONDecodeError, UnicodeError, ValueError, TypeError):
         return
 
@@ -221,25 +233,30 @@ def archive_auto_session() -> Path | None:
     if not src.exists():
         return None
     try:
-        data = _load_and_migrate(src)
-        history = data.get("history")
-        if not isinstance(history, list) or not history:
-            return None
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        base = f"auto-{stamp}"
-        dest = _session_path(base, _ensure_sessions_dir())
-        suffix = 2
-        while dest.exists():
-            dest = _session_path(f"{base}-{suffix}", _ensure_sessions_dir())
-            suffix += 1
-        data["name"] = dest.stem
-        data["archived_from"] = AUTO_SESSION_NAME
-        data["archived_at_ts"] = _time.time()
-        _write_session_payload(dest, data)
-        src.unlink()
-        return dest
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError, UnicodeError):
+        with InterProcessFileLock(src.with_suffix(".lock")):
+            with src.open(encoding="utf-8") as stream:
+                data = json.load(stream)
+            return _archive_locked(src, data)
+    except (OSError, KeyError, TypeError, ValueError):
         return None
+
+
+def _archive_locked(src: Path, data: dict[str, Any]) -> Path | None:
+    history = data.get("history") if isinstance(data, dict) else None
+    if not isinstance(history, list) or not history:
+        return None
+    base = datetime.now().strftime("auto-%Y%m%d-%H%M%S")
+    suffix = 1
+    while True:
+        name = base if suffix == 1 else f"{base}-{suffix}"
+        dest = _session_path(name, src.parent)
+        with InterProcessFileLock(dest.with_suffix(".lock")):
+            if not dest.exists():
+                data.update(name=name, archived_from=AUTO_SESSION_NAME, archived_at_ts=_time.time())
+                _write_locked(dest, data)
+                src.unlink()
+                return dest
+        suffix += 1
 
 
 def remap_workspace_paths(
@@ -379,6 +396,18 @@ def save_session(
     sessions_dir = _ensure_sessions_dir()
     filepath = _session_path(name, sessions_dir)
 
+    with InterProcessFileLock(filepath.with_suffix(".lock")):
+        return _save_locked(filepath, history, context_store, model_config, extra)
+
+
+def _save_locked(
+    filepath: Path,
+    history: list[dict[str, Any]],
+    context_store: dict[str, Any],
+    model_config: dict[str, Any],
+    extra: dict[str, Any] | None,
+) -> Path:
+    name = filepath.stem
     now = _time.time()
     # 覆盖保存时延续既有热度；新建时 accessed_at_ts == saved_at_ts、access_count == 0。
     prev_accessed, prev_count = _read_access_stats(filepath)
@@ -399,7 +428,7 @@ def save_session(
     }
 
     # A9 原子写入 + A10 chmod 0600；凭证字段在落盘前统一删除。
-    _write_session_payload(filepath, data)
+    _write_locked(filepath, data)
 
     return filepath
 
@@ -425,8 +454,21 @@ def load_session(name: str) -> dict[str, Any]:
 
     data = _load_and_migrate(filepath)
     # 这里是真实的「用户加载了会话」路径，计一次访问。
-    touch_session(filepath)
+    touch_session(filepath, expected=resume_selection(filepath, data))
     return data
+
+
+def resume_selection(path: Path, data: dict[str, Any]) -> str:
+    """Pin a save, even for legacy sessions without a timestamp.
+
+    Access counters change on load without changing the saved conversation.
+    The slash cannot occur in a saved name. Never interpret a selector as a path.
+    """
+    snapshot = data.copy()
+    snapshot.pop("accessed_at_ts", None)
+    snapshot.pop("access_count", None)
+    payload = json.dumps([path.name, snapshot], separators=(",", ":"))
+    return "saved/" + hashlib.blake2b(payload.encode(), digest_size=16).hexdigest()
 
 
 def list_sessions() -> list[dict[str, Any]]:
@@ -437,7 +479,7 @@ def list_sessions() -> list[dict[str, Any]]:
 
     Returns:
         会话信息列表。每个元素包含 name, saved_at, saved_at_ts,
-        accessed_at_ts, access_count, path, messages, paradigm 字段。
+        accessed_at_ts, access_count, path, selection, messages, paradigm 字段。
     """
     sessions_dir = _ensure_sessions_dir()
     sessions = []
@@ -485,6 +527,7 @@ def list_sessions() -> list[dict[str, Any]]:
                     "accessed_at_ts": accessed_at_ts,
                     "access_count": access_count,
                     "path": str(f),
+                    "selection": resume_selection(f, data),
                     "messages": len(history),
                     "paradigm": extra.get("paradigm", ""),
                 }
@@ -504,12 +547,29 @@ def list_sessions() -> list[dict[str, Any]]:
     return sessions
 
 
+def resume_order(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One numbering for every resume surface, independent of access heat."""
+    return sorted(
+        sessions,
+        key=lambda s: (
+            -(s.get("saved_at_ts") or 0),
+            str(s.get("name") or ""),
+            str(s.get("path") or ""),
+        ),
+    )
+
+
+def resume_sessions() -> list[dict[str, Any]]:
+    return resume_order(list_sessions())
+
+
 def delete_session(name: str) -> bool:
     """删除一个保存的会话。"""
     filepath = _session_path(name, _ensure_sessions_dir())
-    if filepath.exists():
-        filepath.unlink()
-        return True
+    with InterProcessFileLock(filepath.with_suffix(".lock")):
+        if filepath.exists():
+            filepath.unlink()
+            return True
     return False
 
 
@@ -531,70 +591,42 @@ def auto_save(
         sessions_dir = _ensure_sessions_dir()
         filepath = sessions_dir / f"{AUTO_SESSION_NAME}.json"
 
-        # 空会话不覆盖旧自动保存：启动后直接退出（或还没收到任何回复）时，
-        # 不能把上一段有内容的对话顶掉。判断标准：至少有一条 assistant 回复，
-        # 或有在途工具执行检查点（后者是回合中途的持久化，必须写）。
-        if filepath.exists():
-            has_exchange = any(
-                isinstance(m, dict) and m.get("role") == "assistant"
-                for m in history
-            )
-            has_checkpoint = bool(
-                isinstance(context_store, dict)
-                and context_store.get("_tool_execution_checkpoint")
-            )
-            if not has_exchange and not has_checkpoint:
-                return None
+        with InterProcessFileLock(filepath.with_suffix(".lock")):
+            # 空会话不覆盖旧自动保存：启动后直接退出（或还没收到任何回复）时，
+            # 不能把上一段有内容的对话顶掉。判断标准：至少有一条 assistant 回复，
+            # 或有在途工具执行检查点（后者是回合中途的持久化，必须写）。
+            if filepath.exists():
+                has_exchange = any(
+                    isinstance(m, dict) and m.get("role") == "assistant"
+                    for m in history
+                )
+                has_checkpoint = bool(
+                    isinstance(context_store, dict)
+                    and context_store.get("_tool_execution_checkpoint")
+                )
+                if not has_exchange and not has_checkpoint:
+                    return None
 
-        now = _time.time()
-        # A new conversation must not overwrite the previous auto-save.  Use a
-        # stable conversation_id from the REPL; old files without one are
-        # archived once when the new format first saves.
-        current_conversation = str((extra or {}).get("conversation_id") or "")
-        if current_conversation and filepath.exists():
-            try:
-                existing = _load_and_migrate(filepath)
-                existing_extra = existing.get("extra") or {}
-                existing_id = ""
-                if isinstance(existing_extra, dict):
-                    existing_id = str(
-                        existing_extra.get("conversation_id") or ""
-                    )
-                existing_history = existing.get("history")
-                if (
-                    isinstance(existing_history, list)
-                    and existing_history
-                    and existing_id != current_conversation
-                ):
-                    archive_auto_session()
-            except (
-                OSError,
-                json.JSONDecodeError,
-                KeyError,
-                TypeError,
-                ValueError,
-                UnicodeError,
-            ):
-                pass
-
-        # _auto 每轮对话都被覆盖写，热度必须延续，否则计数永远是 0。
-        prev_accessed, prev_count = _read_access_stats(filepath)
-
-        data = {
-            "version": "2.1",
-            "name": AUTO_SESSION_NAME,
-            "saved_at": datetime.now(timezone.utc).isoformat(),
-            "saved_at_ts": now,
-            "accessed_at_ts": prev_accessed if prev_accessed is not None else now,
-            "access_count": prev_count,
-            "history": history,
-            "context": context_store,
-            "model_config": model_config,
-            "extra": extra or {},
-        }
-
-        _write_session_payload(filepath, data)
-        return filepath
+            # Rotate and replace the slot under the same lock. If archiving
+            # fails, preserve the previous conversation instead of overwriting it.
+            current_id = str((extra or {}).get("conversation_id") or "")
+            if current_id and filepath.exists():
+                try:
+                    with filepath.open(encoding="utf-8") as stream:
+                        existing = json.load(stream)
+                    if not isinstance(existing, dict):
+                        raise ValueError("Invalid checkpoint")
+                except ValueError:
+                    # A truncated checkpoint must not disable all future saves.
+                    filepath.rename(filepath.with_suffix(f".corrupt-{uuid.uuid4().hex}"))
+                    existing = {}
+                previous = existing.get("extra")
+                previous_id = (
+                    previous.get("conversation_id") if isinstance(previous, dict) else None
+                )
+                if str(previous_id or "") != current_id:
+                    _archive_locked(filepath, existing)
+            return _save_locked(filepath, history, context_store, model_config, extra)
     except Exception:
         return None
 
@@ -614,7 +646,11 @@ def get_auto_session() -> dict[str, Any] | None:
 
         ts = data.get("saved_at_ts", 0)
         if ts > 0 and (_time.time() - ts) > SESSION_TTL_DAYS * 86400:
-            filepath.unlink()
+            with InterProcessFileLock(filepath.with_suffix(".lock")):
+                with filepath.open(encoding="utf-8") as stream:
+                    current = json.load(stream)
+                if current == data:
+                    filepath.unlink()
             return None
 
         return data
@@ -645,26 +681,19 @@ def cleanup_expired_sessions() -> int:
         SESSIONS_DIR.glob("auto-*.json")
     ):
         try:
-            with open(f, encoding="utf-8") as fp:
-                data = json.load(fp)
-            ts = data.get("saved_at_ts", 0)
-            if ts > 0 and ts < threshold:
+            with InterProcessFileLock(f.with_suffix(".lock")):
+                try:
+                    with f.open(encoding="utf-8") as fp:
+                        data = json.load(fp)
+                    ts = data.get("saved_at_ts", 0) if isinstance(data, dict) else None
+                    if not (ts > 0 and ts < threshold):
+                        continue
+                except (TypeError, ValueError):
+                    pass  # Corrupt checkpoint. A lock or I/O error must never trigger deletion.
                 f.unlink()
                 deleted += 1
-        except (
-            json.JSONDecodeError,
-            KeyError,
-            TypeError,
-            ValueError,
-            OSError,
-            UnicodeError,
-        ):
-            # 损坏的文件也清理
-            try:
-                f.unlink()
-                deleted += 1
-            except OSError:
-                pass
+        except OSError:
+            continue
 
     return deleted
 

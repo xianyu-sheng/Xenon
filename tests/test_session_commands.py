@@ -170,7 +170,7 @@ def test_resume_order_is_stable_against_access_heat():
     heat-ranked index could point at a different session than the user saw.
     The resume order keys on immutable save-time instead.
     """
-    from xenon.repl.command_groups.session import _resume_order
+    from xenon.repl.session import resume_order as _resume_order
 
     hot_old = {
         "name": "old-but-hot",

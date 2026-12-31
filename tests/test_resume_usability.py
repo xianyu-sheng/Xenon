@@ -97,8 +97,8 @@ def test_providers_section_still_wins_over_flat(tmp_path):
     assert ids == ["deepseek/deepseek-v4-flash"]
 
 
-def test_startup_picker_returns_chosen_index(monkeypatch, capsys):
-    """门前进会话选择器：选 1 → 返回 '1'；选 0 → None（新对话）。"""
+def test_startup_picker_returns_chosen_session(monkeypatch, capsys):
+    """门前进会话选择器：选 1 → 固定对应文件；选 0 → None（新对话）。"""
 
     import rich.prompt as rich_prompt
 
@@ -108,6 +108,8 @@ def test_startup_picker_returns_chosen_index(monkeypatch, capsys):
     fake_sessions = [
         {
             "name": "_auto",
+            "path": "_auto.json",
+            "selection": "saved/auto-version",
             "messages": 3,
             "paradigm": "direct",
             "saved_at": "2026-10-12T12:00:00",
@@ -128,7 +130,7 @@ def test_startup_picker_returns_chosen_index(monkeypatch, capsys):
             return default
 
     monkeypatch.setattr(rich_prompt, "IntPrompt", _FakeIntPrompt)
-    assert main_mod._interactive_session_picker() == "1"
+    assert main_mod._interactive_session_picker() == "saved/auto-version"
 
 
 def test_startup_picker_new_conversation(monkeypatch):
@@ -222,3 +224,83 @@ def test_resume_replay_folds_old_messages(capsys):
     assert "较早的 3 条消息未回放" in out
     assert "m0" not in out
     assert "m14" in out
+
+
+def test_numbered_startup_uses_save_order_and_only_load_counts_access(
+    tmp_path, monkeypatch, capsys,
+):
+    import json
+
+    import rich.prompt
+
+    import xenon.main as main
+    import xenon.repl.session as sessions
+    from xenon.repl.command_groups.session import _cmd_resume
+    from xenon.repl.repl import REPL
+
+    monkeypatch.setattr(sessions, "SESSIONS_DIR", tmp_path)
+    monkeypatch.delenv("XENON_NO_SESSION_PICKER", raising=False)
+    monkeypatch.setattr(main.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(rich.prompt.IntPrompt, "ask", lambda *a, **kw: 1)
+
+    def save(name, timestamp, visits):
+        path = sessions.save_session(name, [{"role": "user", "content": name}], {}, {})
+        data = json.loads(path.read_text(encoding="utf8"))
+        data.update(saved_at_ts=timestamp, access_count=visits)
+        path.write_text(json.dumps(data), encoding="utf8")
+        return path
+
+    old = save("popular", 100, 70)
+    newest = save("recent", 200, 0)
+    assert sessions.list_sessions()[0]["name"] == "popular"
+    main._print_session_list()
+    table = capsys.readouterr().out
+    assert table.index("recent") < table.index("popular")
+    chosen = main._interactive_session_picker()
+    picker = capsys.readouterr().out
+    assert picker.index("recent") < picker.index("popular")
+    target = main._validate_resume_target("1")
+    assert main._validate_resume_target("recent") == target
+    assert json.loads(old.read_text(encoding="utf8"))["access_count"] == 70
+    assert json.loads(newest.read_text(encoding="utf8"))["access_count"] == 0
+
+    # A save after the picker was drawn must not change what the user chose.
+    interactive = REPL()
+    _cmd_resume(args="", session_state={"_repl": interactive})
+    save("another", 300, 0)
+    _cmd_resume(args="1", session_state={"_repl": interactive})
+    assert interactive.ctx_mgr.history[-1].content == "recent"
+    for index, arg in enumerate((chosen, target), 2):
+        repl = REPL()
+        _cmd_resume(args=arg, session_state={"_repl": repl})
+        assert repl.ctx_mgr.history[-1].content == "recent"
+        assert json.loads(newest.read_text(encoding="utf8"))["access_count"] == index
+
+    # Another terminal may also replace the very same save slot.
+    replacement = json.loads(newest.read_text(encoding="utf8"))
+    replacement["history"][0]["content"] = "different conversation"
+    newest.write_text(json.dumps(replacement), encoding="utf8")
+    assert "重新选择" in _cmd_resume(args=chosen, session_state={"_repl": REPL()})
+    assert json.loads(newest.read_text(encoding="utf8"))["access_count"] == 3
+
+
+def test_resume_does_not_credit_invalid_history_or_replaced_save(tmp_path, monkeypatch):
+    import json
+
+    import xenon.repl.session as sessions
+    from xenon.repl.command_groups.session import _cmd_resume
+    from xenon.repl.repl import REPL
+
+    monkeypatch.setattr(sessions, "SESSIONS_DIR", tmp_path)
+    path = sessions.save_session("broken", [{"role": "user", "content": 1}], {}, {})
+    for arg in ("1", "broken"):
+        result = _cmd_resume(args=arg, session_state={"_repl": REPL()})
+        assert "恢复失败" in result
+        assert json.loads(path.read_text(encoding="utf8"))["access_count"] == 0
+
+    previous = sessions.resume_sessions()[0]["selection"]
+    sessions.save_session("broken", [{"role": "user", "content": "new"}], {}, {})
+    sessions.touch_session(path, expected=previous)
+    current = json.loads(path.read_text(encoding="utf8"))
+    assert current["access_count"] == 0
+    assert current["history"][0]["content"] == "new"

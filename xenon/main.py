@@ -662,7 +662,7 @@ def cli() -> None:
 def _interactive_session_picker() -> str | None:
     """门前进会话选择器：有已保存会话时，先让用户选再进 REPL。
 
-    返回 resume 目标序号（str）或 None（新对话）。
+    返回 resume 目标（str）或 None（新对话）。
     只在交互终端（stdin 是 TTY）且未显式 --resume/resume 时启用；
     XENON_NO_SESSION_PICKER=1 可关闭（恢复旧行为）。
     """
@@ -681,11 +681,11 @@ def _interactive_session_picker() -> str | None:
 
     from xenon.repl.session import (
         get_session_age,
-        list_sessions,
+        resume_sessions,
         session_display_name,
     )
 
-    sessions = list_sessions()
+    sessions = resume_sessions()
     if not sessions:
         return None
 
@@ -710,7 +710,7 @@ def _interactive_session_picker() -> str | None:
         return None
     if choice == 0:
         return None
-    return str(choice)
+    return str(sessions[choice - 1]["selection"])
 
 
 def _print_session_list() -> None:
@@ -721,11 +721,11 @@ def _print_session_list() -> None:
     """
     from xenon.repl.session import (
         get_session_age,
-        list_sessions,
+        resume_sessions,
         session_display_name,
     )
 
-    sessions = list_sessions()
+    sessions = resume_sessions()
     if not sessions:
         console.print(
             "\n[yellow]没有已保存的会话。[/yellow]\n"
@@ -760,19 +760,20 @@ def _print_session_list() -> None:
     console.print(table)
     console.print(
         "[dim]恢复指定会话: [bold]xenon --resume <序号>[/bold]"
-        " 或 [bold]xenon --resume <名称>[/bold][/dim]"
+        " 或 [bold]xenon --resume <名称>[/bold]\n"
+        "序号以执行时的列表为准。多个终端同时保存时，建议使用会话名称。[/dim]"
     )
 
 
 def _validate_resume_target(target: str) -> str:
     """校验 --resume 的序号/名称确实指向一个会话，无效则报错退出。
 
-    只做存在性校验并把「访问」记在账上，实际恢复交给 REPL 里的 /resume
+    只校验并固定所选会话。访问计数和实际恢复交给 REPL 里的 /resume
     处理器完成，避免恢复逻辑在 CLI 和 REPL 两处分叉。
     """
-    from xenon.repl.session import list_sessions, touch_session
+    from xenon.repl.session import resume_sessions
 
-    sessions = list_sessions()
+    sessions = resume_sessions()
     arg = target.strip()
 
     if not arg:
@@ -793,18 +794,19 @@ def _validate_resume_target(target: str) -> str:
                 "[dim]用 xenon --resume 查看可用序号。[/dim]"
             )
             sys.exit(2)
-        # 序号分支在 REPL 里走 _load_and_migrate（不计访问），这里补记一次，
-        # 保证按序号恢复和按名称恢复的热度统计口径一致。
-        touch_session(Path(sessions[idx - 1]["path"]))
-        return arg
+        return str(sessions[idx - 1]["selection"])
 
-    if not any(s["name"] == arg for s in sessions):
+    selected = next(
+        (s for s in sessions if s["name"] == arg and Path(s["path"]).stem == arg),
+        None,
+    )
+    if selected is None:
         console.print(
             f"[red]会话 '{arg}' 不存在。[/red]\n"
             "[dim]用 xenon --resume 查看全部可恢复的会话。[/dim]"
         )
         sys.exit(2)
-    return arg
+    return str(selected["selection"])
 
 
 def _cmd_children(parent: str, args: argparse.Namespace) -> int:

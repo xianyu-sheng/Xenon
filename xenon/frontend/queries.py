@@ -1056,10 +1056,10 @@ class DashboardQueries:
         return payload or {"models": [], "totals": None}
 
     def sessions(self) -> dict[str, Any]:
-        from xenon.repl.session import list_sessions
+        from xenon.repl.session import resume_sessions
 
         try:
-            rows = list_sessions()
+            rows = resume_sessions()
         except Exception as exc:  # noqa: BLE001
             return {"sessions": [], "error": str(exc)[:500]}
         return {
