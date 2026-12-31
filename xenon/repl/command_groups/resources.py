@@ -77,8 +77,12 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
 
                 save_mcp_server(name, command=target, args=extra_args)
 
-            # 发现工具
+            # 发现工具：discover_tools 按服务器隔离失败，这里必须检查
+            # 目标服务器的真实结果，不能把"0 个工具"当成连接成功。
             tools = registry.discover_tools()
+            error = registry.discovery_error(name)
+            if error:
+                return f"❌ MCP 服务器 '{name}' 连接失败: {error}"
             tool_count = len(tools.get(name, []))
             return f"✅ MCP 服务器 '{name}' 已连接\n发现 {tool_count} 个工具"
         except Exception as e:
@@ -114,7 +118,11 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
                 lines.append(f"    → 传输错误: {status['last_error']}")
         if has_pending:
             for name in registry.get_pending_server_names():
-                lines.append(f"  {name}: [dim]惰性（首次调用时连接）[/dim]")
+                error = registry.discovery_error(name)
+                if error:
+                    lines.append(f"  {name}: 连接失败（{error}）")
+                else:
+                    lines.append(f"  {name}: [dim]惰性（首次调用时连接）[/dim]")
         return "\n".join(lines)
 
     elif sub == "tools":
@@ -155,6 +163,7 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
                 return "已取消"
             # 从 pending_configs 中删除
             registry._pending_configs.pop(name, None)
+            registry.last_discovery_errors.pop(name, None)
             from xenon.repl.provider_registry import remove_mcp_server
 
             remove_mcp_server(name)
@@ -269,6 +278,15 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
         registry.tool_map.clear()
         tools = registry.discover_tools()
         total = sum(len(v) for v in tools.values())
+        errors = registry.discovery_errors()
+        if errors:
+            detail = "\n".join(
+                f"  - {name}: {error}" for name, error in sorted(errors.items())
+            )
+            return (
+                f"⚠️ 已刷新 MCP 工具映射（共 {total} 个工具），"
+                f"但 {len(errors)} 个服务器失败:\n{detail}"
+            )
         return f"✅ 已刷新 MCP 工具映射（共 {total} 个工具）"
 
     else:

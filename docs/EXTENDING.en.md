@@ -13,16 +13,16 @@ Xenon provides five registry-based extension paths without requiring modificatio
 xenon> /mcp add fs npx -y @modelcontextprotocol/server-filesystem .
 ✅ MCP server 'fs' connected. 10 tools discovered.
 
-# HTTP POST JSON-RPC prototype (the endpoint must return direct JSON responses)
-xenon> /mcp add web http://localhost:3000/mcp
+# Remote MCP server (HTTP+SSE, 2024-11-05: GET the stream for the endpoint event first)
+xenon> /mcp add web http://localhost:3000/sse
 
 # List connected servers
 xenon> /mcp list
 ```
 
-The HTTP URL above is merely a placeholder example; you must replace it with the actual POST JSON-RPC endpoint provided by your server. Currently, `SSETransport` does not yet implement MCP SSE `endpoint` discovery or streaming response ID correlation, nor does it represent full support for Streamable HTTP; do not directly provide a `/sse` address that only handles SSE handshakes. For details on configuration versus connection validation, see [MCP Transport Boundaries](reference/INTEGRATIONS.md#mcp-传输边界).
+The URL above must be a HTTP+SSE MCP server (2024-11-05): the client opens a `GET` stream, waits for the `event: endpoint` announcement, then `POST`s JSON-RPC requests to that session endpoint and correlates responses by JSON-RPC `id` on the stream. Responses returned inline by a `POST` are also accepted, but the `endpoint` handshake is required. Streamable HTTP (2025-03-26) is not implemented, so do not point this at a Streamable HTTP-only endpoint. `/mcp list` reports `sse: 已握手 endpoint=…` or the failure reason. For details on configuration versus connection validation, see [MCP Transport Boundaries](reference/INTEGRATIONS.md#mcp-传输边界).
 
-Note: In the current REPL, `/mcp add` may still display "connected, 0 tools discovered" when initialization or tool discovery fails; this message should not be taken as proof of a successful handshake (see [#103](https://github.com/xianyu-sheng/Xenon/issues/103)).
+`/mcp add` checks the target server's actual handshake and tool discovery: initialization failures (for example, `POST` returning 405/503) are reported as a connection failure with the reason instead of "connected, 0 tools discovered"; an empty `tools/list` array is still a successful connection. Config persistence alone only means the config was saved, not that the handshake succeeded.
 
 Source: `xenon/repl/command_groups/resources.py`, `xenon/mcp/registry.py`
 

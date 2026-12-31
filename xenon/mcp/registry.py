@@ -71,6 +71,9 @@ class MCPRegistry:
         self._short_name_owners: dict[str, set[str]] = {}
         # 已判定为歧义的短名集合（供 call_tool 给出明确 disambiguation 提示）
         self.ambiguous_short_names: set[str] = set()
+        # 最近一次连接/工具发现失败的服务器与原因（成功即清除）——调用方
+        # （/mcp add、/mcp refresh、call_tool）据此报告真实失败而不是空工具集。
+        self.last_discovery_errors: dict[str, str] = {}
 
     def add_server(
         self,
@@ -104,6 +107,7 @@ class MCPRegistry:
                 raise ValueError(f"MCP 服务器 '{name}' 需要 command 或 url")
 
             self.clients[name] = client
+            self.last_discovery_errors.pop(name, None)
         logger.info(f"MCP 服务器已注册: {name}")
         return client
 
@@ -134,6 +138,7 @@ class MCPRegistry:
                 "env": env,
                 "headers": headers,
             }
+            self.last_discovery_errors.pop(name, None)
         logger.info(f"MCP 服务器已登记（惰性）: {name}")
 
     def _ensure_connected(self, name: str | None = None) -> None:
@@ -166,9 +171,12 @@ class MCPRegistry:
                     )
                 with self._lock:
                     self._pending_configs.pop(n, None)  # 连接成功后才移除配置
+                    self.last_discovery_errors.pop(n, None)
             # broad-ok: lazy connect is best effort; the config stays for a retry
             except Exception as e:
                 logger.warning(f"惰性连接 MCP '{n}' 失败: {e}")
+                with self._lock:
+                    self.last_discovery_errors[n] = _redact_text(str(e))
                 # 配置保留在 _pending_configs 中，下次 discover_tools() 重试
 
     def has_pending_servers(self) -> bool:
@@ -178,6 +186,16 @@ class MCPRegistry:
     def get_pending_server_names(self) -> list[str]:
         """返回尚未连接的惰性服务器名列表。"""
         return list(self._pending_configs.keys())
+
+    def discovery_error(self, name: str) -> str:
+        """返回服务器最近一次连接/发现失败原因；成功或未知服务器返回空串。"""
+        with self._lock:
+            return self.last_discovery_errors.get(name, "")
+
+    def discovery_errors(self) -> dict[str, str]:
+        """返回全部最近失败（server -> 原因）的副本。"""
+        with self._lock:
+            return dict(self.last_discovery_errors)
 
     def discover_tools(self) -> dict[str, list[dict[str, Any]]]:
         """发现所有服务器的工具（惰性服务器会自动连接）。
@@ -199,10 +217,18 @@ class MCPRegistry:
             self.tool_map = {}
             self._short_name_owners = {}
             self.ambiguous_short_names = set()
+            # 惰性连接失败的服务器尚未进入 clients，保留其失败原因；
+            # 已连接服务器的错误在本轮结果里重新计算（成功即清除）。
+            errors = {
+                name: error
+                for name, error in self.last_discovery_errors.items()
+                if name in self._pending_configs
+            }
             for server_name, client in self.clients.items():
                 try:
                     tools = client.list_tools()
                     all_tools[server_name] = tools
+                    errors.pop(server_name, None)
                     for tool in tools:
                         # 类型守卫：跳过不合规条目而不是 KeyError 崩掉整个发现
                         if not isinstance(tool, dict):
@@ -227,6 +253,7 @@ class MCPRegistry:
                 # broad-ok: one server failing discovery must not hide the others
                 except Exception as e:
                     logger.warning(f"MCP 服务器 '{server_name}' 工具发现失败: {e}")
+                    errors[server_name] = _redact_text(str(e))
 
             # 第二遍：短名若被多个 server 提供则判定为歧义，不注册短名；
             # 短名唯一时注册为便利别名（向后兼容：LLM 可能用短名调用）。
@@ -247,6 +274,7 @@ class MCPRegistry:
                     entry = self.tool_map.get(full)
                     if entry is not None:
                         self.tool_map[short] = entry
+            self.last_discovery_errors = errors
         return all_tools
 
     def call_tool(
@@ -312,7 +340,14 @@ class MCPRegistry:
 
         if not entry:
             available = list(self.tool_map.keys())
-            raise ValueError(f"未知 MCP 工具: '{tool_name}'。可用: {available}")
+            message = f"未知 MCP 工具: '{tool_name}'。可用: {available}"
+            errors = self.discovery_errors()
+            if errors:
+                details = "; ".join(
+                    f"{name}: {error}" for name, error in sorted(errors.items())
+                )
+                message += f"。服务器连接/发现失败: {details}"
+            raise ValueError(message)
 
         server_name, tool_info = entry
         client = self.clients[server_name]
@@ -344,6 +379,7 @@ class MCPRegistry:
             self._pending_configs.clear()
             self._short_name_owners.clear()
             self.ambiguous_short_names.clear()
+            self.last_discovery_errors.clear()
 
     @classmethod
     def from_config(cls, servers_config: list[dict[str, Any]]) -> MCPRegistry:

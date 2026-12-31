@@ -11,8 +11,8 @@ Xenon 提供五条注册式扩展路径，无需修改核心代码。
 xenon> /mcp add fs npx -y @modelcontextprotocol/server-filesystem .
 ✅ MCP 服务器 'fs' 已连接  发现 10 个工具
 
-# HTTP POST JSON-RPC 原型（端点须直接返回 JSON 响应）
-xenon> /mcp add web http://localhost:3000/mcp
+# 远程 MCP 服务器（HTTP+SSE，2024-11-05：先 GET 流拿到 endpoint 事件）
+xenon> /mcp add web http://localhost:3000/sse
 
 # 查看已连接的服务器
 xenon> /mcp list
@@ -28,9 +28,12 @@ SSE 传输现在是真的 HTTP+SSE（2024-11-05 那套）：客户端先 `GET` �
 可选 SSE 升级，语义不同。若服务器只支持 Streamable HTTP，请勿填入其地址。
 配置与连接验证的区别见 [MCP 传输边界](reference/INTEGRATIONS.md#mcp-传输边界)。
 
-注意：当前 REPL 的 `/mcp add` 在初始化或工具发现失败时，仍可能显示
-“已连接，发现 0 个工具”；这条显示也不能作为握手成功的证明，见
-[#103](https://github.com/xianyu-sheng/Xenon/issues/103)。
+`/mcp add` 会核对目标服务器的真实握手与工具发现结果：初始化失败
+（例如 POST 返回 405/503）直接报告“连接失败”及原因，不会显示成
+“已连接，发现 0 个工具”；握手成功且 `tools/list` 返回空数组才报告
+连接成功。`/mcp list` 与 `/mcp refresh` 同样列出失败的服务器与原因。
+配置写入成功只说明配置已保存，不代表握手成功；握手结果以 `/mcp add`
+或 `/mcp list` 的实时状态为准。
 
 出处：`xenon/repl/command_groups/resources.py`、`xenon/mcp/registry.py`
 
