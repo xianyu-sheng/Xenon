@@ -73,7 +73,7 @@ print(1001)
 
 def check_tests(repo, target, temp):
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", target, "-q", "-p", "no:cacheprovider",
+        [sys.executable, "-B", "-m", "pytest", target, "-q", "-p", "no:cacheprovider",
          "--basetemp=" + str(temp)],
         cwd=repo, capture_output=True, timeout=45, check=False,
     )
@@ -173,7 +173,7 @@ def exercise(case, root):
         if case["name"] in ORACLES:
             code = "import sys;sys.path.insert(0," + repr(str(repo)) + ")\n"
             proc = subprocess.run(
-                [sys.executable, "-I", "-c", code + ORACLES[case["name"]]],
+                [sys.executable, "-I", "-B", "-c", code + ORACLES[case["name"]]],
                 capture_output=True, text=True, encoding="utf8", timeout=30, check=False,
             )
             ok &= proc.returncode == 0
@@ -184,6 +184,9 @@ def exercise(case, root):
             and result.evidence_status.value == "partial"
             and not report["status"]["answer_verified"]
         )
+    # Independent pytest and oracle imports must also leave the checkout
+    # clean. The isolated interpreter ignores PYTHONDONTWRITEBYTECODE.
+    ok &= not git(repo, "status", "--porcelain") and git(repo, "rev-parse", "HEAD") == head
     return dict(
         name=case["name"], passed=bool(ok), calls=calls, events=len(ledger.read()),
         evidence=result.evidence_status.value, gate=report["gate"]["decision"],
