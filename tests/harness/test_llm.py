@@ -2262,6 +2262,30 @@ def test_actor_follows_a_single_bound_read_once_then_can_recover():
         assert actor(view, ambiguous, 1).intent.capability is Capability.SEARCH
 
 
+def test_bound_search_uses_gateway_before_replanning_an_inspection():
+    from dataclasses import replace
+
+    params = {"pattern": "after-tests|HEAD", "path": "replay_trials.py"}
+    intent = llm.ToolIntent(Capability.SEARCH, params, ("replay_trials.py",))
+    step = StepContract(1, StepKind.INSPECT, intent, targets=intent.targets)
+    actor = LLMStepActor(
+        ModelConfig("test/fake"),
+        client=lambda *a, **kw: '{"action":"call_tool","capability":"read",'
+        '"params":{"file_path":"fallback"}}',
+    )
+    view = _reflect_view()
+    assert actor(view, step, 1) == CallTool(intent)
+    assert actor(view, step, 2).intent.capability is Capability.READ
+    for ambiguous in (
+        replace(step, targets=("other",)),
+        replace(step, prefer="other"),
+        replace(step, intent=replace(intent, params={**params, "pattern": ""})),
+        replace(step, intent=replace(intent, params={**params, "extra": True})),
+        replace(step, intent=replace(intent, params={"pattern": "HEAD"})),
+    ):
+        assert actor(view, ambiguous, 1).intent.capability is Capability.READ
+
+
 def test_the_step_prompt_carries_the_same_tail_context() -> None:
     """The plan-first strategy has its own turn builder — and it dropped both
     the compaction brief and the session pointer.

@@ -374,6 +374,41 @@ def _plan_summary(plan: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _read_observation(item: dict[str, Any], receipt: Mapping[str, Any]) -> str:
+    """Spend a redundant read preview on the missing body when it fits.
+
+    A terminal model cannot page a result. Reuse only space already occupied
+    by an exact prefix, keeping independent diagnostics and the ledger intact.
+    """
+    observation = str(receipt.get("observation") or "")
+    if not observation:
+        return ""
+    body = complete_read_body(item)
+    if body:
+        return "" if observation in (body, body.strip()) else observation
+    effects = item["effects"]
+    if (
+        item["status"] != "ok" or item.get("superseded") or item.get("error")
+        or len(effects) != 1 or effects[0]["type"] != "read"
+        or not effects[0].get("truncated")
+        or len(observation) > _RECEIPT_CONTENT_CHARS
+    ):
+        return observation
+    if len(receipt["effects"]) != 1:
+        return observation
+    original = receipt["effects"][0]
+    raw = original.get("content")
+    if original.get("truncated") or not isinstance(raw, str) or not raw.startswith(observation):
+        return observation
+
+    # Check the encoded cost as well: newlines and quotes expand in JSON.
+    extra = len(raw) - _RECEIPT_CONTENT_CHARS
+    if 0 < extra <= len(observation) and _canonical_len(raw[-extra:]) <= _canonical_len(observation):
+        effects[0]["content"] = raw
+        del effects[0]["truncated"]
+    return ""
+
+
 def _summary(
     event: Any, *, superseded: frozenset[int] = frozenset()
 ) -> dict[str, Any]:
@@ -408,9 +443,8 @@ def _summary(
         )
         if receipt.get("error"):
             item["error"] = _clip(receipt["error"], 400)
-        observation = str(receipt.get("observation") or "")
-        body = complete_read_body(item)
-        if observation and observation not in (body, body.strip()):
+        observation = _read_observation(item, receipt)
+        if observation:
             # The tool's bounded output.  A receipt without it told the model
             # only "git: ok" and made every git/shell/test answer guesswork.
             item["observation"] = _clip(observation, _RECEIPT_CONTENT_CHARS)

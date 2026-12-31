@@ -2554,19 +2554,25 @@ def _matches_replacement(row: Any, edit: dict[str, str], objective: str) -> bool
     )
 
 
-def _single_planned_read(step: StepContract) -> bool:
-    """A plain, unambiguous inspection can go straight to the normal gateway."""
+def _bound_inspection(step: StepContract) -> bool:
+    """Propose an unambiguous inspection through the normal gateway once."""
     intent = step.intent
-    if (
-        step.kind is not StepKind.INSPECT or not isinstance(intent, ToolIntent)
-        or intent.capability is not Capability.READ
-        or intent.prefer not in (None, "", "read") or step.prefer not in (None, "", "read")
-        or set(intent.params) != {"file_path"}
-    ):
+    if step.kind is not StepKind.INSPECT or not isinstance(intent, ToolIntent):
         return False
-    path = intent.params["file_path"]
+    if intent.capability is Capability.READ and set(intent.params) == {"file_path"}:
+        tool = "read"
+        path = intent.params["file_path"]
+    elif intent.capability is Capability.SEARCH and set(intent.params) == {"pattern", "path"}:
+        pattern = intent.params["pattern"]
+        if not isinstance(pattern, str) or not pattern.strip():
+            return False
+        tool = "search"
+        path = intent.params["path"]
+    else:
+        return False
     return (
-        isinstance(path, str) and bool(path.strip())
+        intent.prefer in (None, "", tool) and step.prefer in (None, "", tool)
+        and isinstance(path, str) and bool(path.strip())
         and step.targets == (path,) and intent.targets in ((), (path,))
     )
 
@@ -2622,7 +2628,7 @@ class LLMStepActor:
     def __call__(self, view: ModelView, step: Any, calls: int) -> Action:
         if calls == 1 and getattr(view, "steps", ()) == (step,) and step == _lookup_step(view):
             return CallTool(step.intent)
-        if calls == 1 and isinstance(step, StepContract) and _single_planned_read(step):
+        if calls == 1 and isinstance(step, StepContract) and _bound_inspection(step):
             return CallTool(step.intent)
         if isinstance(step, StepContract) and _propose_planned_test(view, step, calls):
             # Propose the structured test through the normal policy/gateway.

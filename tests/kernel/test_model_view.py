@@ -426,6 +426,39 @@ def test_reads_share_latest_body_without_rewriting_evidence():
         assert receipt["observation"] == body.strip()
 
 
+def test_finish_sees_the_end_of_a_read_instead_of_a_duplicate_prefix():
+    from xenon.harness.llm import build_finish_messages
+
+    ledger = Ledger.in_memory("t1")
+    body = "first_line\n" + "x" * 8700 + "\nlast_guard()\n"
+    ledger.append_receipt(_read("r", body, observation=body[:3000]))
+    view = build_model_view(spec=_spec(max_tokens=8192), catalog=FakeCatalog(), ledger=ledger)
+    message = build_finish_messages(view)[-1]["content"]
+    assert "last_guard()" in message and message.count("first_line") == 1
+    row, = view.working_set
+    assert row["effects"][0]["content"] == body
+    assert "truncated" not in row["effects"][0]
+    assert row["result_id"] == "result-r"
+    assert ledger.read()[0].payload["receipt"]["observation"] == body[:3000]
+
+
+def test_read_budget_preserves_warnings_and_honest_truncation():
+    ledger = Ledger.in_memory("t1")
+    body = "x" * 12000 + "last_guard()"
+    ledger.append_receipt(_read("a", body, observation=body[:3000]))
+    ledger.append_receipt(_read("b", body, observation="independent warning"))
+    view = build_model_view(spec=_spec(max_tokens=50000), catalog=FakeCatalog(), ledger=ledger)
+    first, second = view.working_set
+    assert "observation" not in first
+    assert second["observation"] == "independent warning"
+    for row in view.working_set:
+        effect = row["effects"][0]
+        assert "last_guard()" not in effect["content"]
+        cut = effect["truncated"]
+        assert cut["shown_chars"] + cut["remaining_chars"] == len(body)
+        assert row["result_id"]
+
+
 def test_read_references_require_a_visible_matching_body():
     ledger = Ledger.in_memory("t1")
     body = "original" * 12

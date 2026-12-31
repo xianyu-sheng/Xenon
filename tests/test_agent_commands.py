@@ -303,3 +303,58 @@ def test_child_permission_never_exceeds_the_parent(tmp_path):
     assert child_permission_for(PermissionMode.READ_ONLY) is PermissionMode.READ_ONLY
     assert child_permission_for(PermissionMode.AUTO_EDIT) is PermissionMode.READ_ONLY
     assert child_permission_for(PermissionMode.BYPASS) is PermissionMode.READ_ONLY
+
+
+def test_parallel_dispatch_preserves_every_requested_review(tmp_path, monkeypatch):
+    from xenon.harness import child
+
+    observed = []
+
+    def dispatch(**kwargs):
+        observed.append((kwargs["objectives"], kwargs["timeout"], kwargs["profile"]))
+        return ()
+
+    monkeypatch.setattr(child, "run_child_tasks", dispatch)
+    repl = _sub_agent_repl(tmp_path, level=0)
+    for args in (
+        '--timeout 420 --parallel "review HEAD" | "review coverage" --profile reflection',
+        '--parallel "review HEAD"|"review coverage" --timeout 420 --profile reflection',
+        '--parallel review HEAD | review coverage --profile reflection --timeout 420',
+        '--profile reflection --parallel "review HEAD"|review coverage --timeout 420',
+    ):
+        _cmd_sub_agent(args=args, repl=repl, session_state={})
+    assert observed == [(["review HEAD", "review coverage"], 420, "reflection")] * 4
+
+
+def test_parallel_does_not_dispatch_a_quoted_regex_as_extra_work():
+    from xenon.repl.command_groups.agent import _parse_sub_agent_args
+
+    _, _, _, tasks = _parse_sub_agent_args(
+        '--parallel "search after-tests|HEAD in replay_trials.py"|"review #630"'
+    )
+    assert tasks == ["search after-tests|HEAD in replay_trials.py", "review #630"]
+    assert _parse_sub_agent_args('--parallel explain "|" operator | review docs')[3] == [
+        "explain | operator", "review docs",
+    ]
+    _, timeout, _, tasks = _parse_sub_agent_args(
+        '--parallel review A | explain "--timeout" 420'
+    )
+    assert timeout is None and tasks == ["review A", "explain --timeout 420"]
+    single = "explain --parallelism and search a|b"
+    assert _parse_sub_agent_args(single)[2] == single
+    assert _parse_sub_agent_args('explain "--parallel" and a|b')[2] == "explain --parallel and a|b"
+
+
+def test_parallel_rejects_ambiguous_or_incomplete_requests_before_dispatch():
+    for args in (
+        '--parallel "review HEAD" |',
+        '--parallel review HEAD || review coverage',
+        '--parallel review A --profile | review B | review C --profile reflection',
+        '--parallel "search after-tests|HEAD in replay_trials.py"',
+        '--parallel "review HEAD',
+        'review HEAD --parallel review coverage|review docs',
+        '--parallel review HEAD --parallel review docs',
+        '--parallel ' + '|'.join(str(i) for i in range(11)),
+    ):
+        error = _cmd_sub_agent(args=args, repl=None, session_state={})
+        assert "❌" in error and "参数错误" in error, (args, error)

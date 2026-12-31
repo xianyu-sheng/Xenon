@@ -346,7 +346,7 @@ def _sub_agent_usage() -> str:
         "  /sub-agent <task>                        默认 profile（react）",
         "  /sub-agent <task> --profile plan-execute 指定阶段配置",
         "  /sub-agent <task> --timeout 30           设置超时（秒）",
-        "  /sub-agent --parallel taskA|taskB|taskC  并行执行（最多 10 个）",
+        "  /sub-agent --parallel taskA|taskB|taskC  并行执行（2 到 10 个，| 放在引号外）",
         "",
         "可选 profile（同一个循环的阶段配置）:",
     ]
@@ -358,10 +358,72 @@ def _sub_agent_usage() -> str:
             "示例:",
             "  /sub-agent 分析 xenon/nodes/tool_node.py 的代码质量",
             "  /sub-agent 给 lsp_provider.py 写单元测试 --profile plan-execute",
-            '  /sub-agent --parallel "审查repl.py"|"审查commands.py"',
+            '  /sub-agent --parallel "审查 repl.py" | "审查 commands.py"',
         ]
     )
     return chr(10).join(lines) + chr(10)
+
+
+def _parse_sub_agent_args(args: str) -> tuple[str, int | None, str, list[str] | None]:
+    """Collect one complete objective expression before splitting parallel tasks."""
+    import re
+    import shlex
+
+    # shlex discards quotes, so tag quoted/escaped words before decoding.
+    # Only bare flags and separators are syntax. A single task may itself
+    # describe a pipeline, so leave its pipes attached to the original text.
+    marker = "\0"
+    if marker in args:
+        raise ValueError("任务中不能包含 NUL")
+    tagged = re.sub(
+        r"""\\.|'[^']*'|"(?:[^"\\]|\\.)*\"""",
+        lambda match: marker + match.group(),
+        args,
+        flags=re.DOTALL,
+    )
+    parallel = "--parallel" in shlex.split(tagged)
+    tokens = shlex.shlex(tagged, posix=True, punctuation_chars="|" if parallel else "")
+    tokens.whitespace_split = True
+    tokens.commenters = ""
+    profile = "react"
+    timeout = None
+    objectives: list[str] | None = None
+    words: list[str] = []
+    for part in tokens:
+        if part in {"--engine", "--profile", "--timeout"}:
+            raw = next(tokens, "")
+            if not raw or raw.startswith(("|", "--")):
+                raise ValueError(f"{part} 缺少参数")
+            value = raw.replace(marker, "")
+            if part == "--timeout":
+                try:
+                    timeout = int(value)
+                except ValueError:
+                    raise ValueError(f"--timeout 必须为整数，收到: {value}") from None
+            else:
+                profile = value.lower()
+        elif part == "--parallel":
+            if objectives is not None or words:
+                raise ValueError("--parallel 仅能在任务列表前使用一次")
+            objectives = []
+        elif objectives is not None and part.startswith("|"):
+            if part != "|":
+                raise ValueError("--parallel 分隔符之间缺少任务")
+            objectives.append(" ".join(words).strip())
+            words.clear()
+        else:
+            words.append(part.replace(marker, ""))
+
+    task = " ".join(words).strip()
+    if objectives is None:
+        if not task:
+            raise ValueError("请提供任务描述")
+        return profile, timeout, task, None
+
+    objectives.append(task)
+    if not all(objectives) or not 2 <= len(objectives) <= 10:
+        raise ValueError("--parallel 需要 2 到 10 个任务，请用引号外的 | 分隔")
+    return profile, timeout, "", objectives
 
 
 @command_handler("/sub-agent")
@@ -379,40 +441,10 @@ def _cmd_sub_agent(*, args: str, session_state: dict, repl=None, **kwargs: Any) 
     if not args or not args.strip():
         return "📋 /sub-agent — 委派子 Agent 执行任务" + chr(10) + chr(10) + _sub_agent_usage()
 
-    # 解析参数
-    import shlex
-
-    parts = shlex.split(args)
-
-    engine_type = "react"
-    timeout = None
-    parallel_tasks = None
-
-    i = 0
-    task_parts = []
-    while i < len(parts):
-        if parts[i] in {"--engine", "--profile"} and i + 1 < len(parts):
-            engine_type = parts[i + 1].lower()
-            i += 2
-        elif parts[i] == "--timeout" and i + 1 < len(parts):
-            try:
-                timeout = int(parts[i + 1])
-            except ValueError:
-                return f"❌ --timeout 必须为整数，收到: {parts[i + 1]}"
-            i += 2
-        elif parts[i] == "--parallel":
-            if i + 1 < len(parts):
-                parallel_tasks = [
-                    t.strip() for t in parts[i + 1].split("|") if t.strip()
-                ]
-            else:
-                return "❌ --parallel 需要任务列表（用 | 分隔）"
-            i += 2
-        else:
-            task_parts.append(parts[i])
-            i += 1
-
-    task = " ".join(task_parts).strip()
+    try:
+        engine_type, timeout, task, parallel_tasks = _parse_sub_agent_args(args)
+    except ValueError as exc:
+        return f"❌ /sub-agent 参数错误: {exc}"
 
     # 获取模型配置
     if repl is None:
@@ -519,8 +551,6 @@ def _cmd_sub_agent(*, args: str, session_state: dict, repl=None, **kwargs: Any) 
             parent_ledger=parent_ledger,
         )
     else:
-        if not task:
-            return "❌ 请提供任务描述"
         outcomes = (
             run_child_task(
                 objective=task,
