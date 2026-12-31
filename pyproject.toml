@@ -42,7 +42,7 @@ Issues = "https://github.com/xianyu-sheng/Xenon/issues"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
+    "pytest>=9.2.0",
     "zstandard>=0.22",
     "pytest-cov>=5.0",
     "pytest-timeout>=2.0",
