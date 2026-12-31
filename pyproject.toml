@@ -46,7 +46,7 @@ dev = [
     "zstandard>=0.22",
     "pytest-cov>=5.0",
     "pytest-timeout>=2.0",
-    "mypy>=2.4.1",
+    "mypy>=2.5.0",
     # 不再钉死 Ruff 上限；版本单一来源是 xenon/__init__.py 的 __version__。
     "ruff>=0.16.10",
 ]
