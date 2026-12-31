@@ -249,3 +249,7 @@ python -m pytest -q tests/kernel/test_v2_derivation.py tests/kernel/test_control
 候选，使用临时仓库并隔离子 pytest 的临时目录，不推送，不读取聊天记录。逐题先检查原始失败，再独立
 检查测试、范围、标题、提交、原测试字节和上述三组额外输入。六项均通过，
 五项编码证据 verified，只读保持 partial。另保留十项端到端对照。
+
+复放的前后两次 pytest 和独立输入检查都使用 Python 的 `-B`，避免验收程序
+在临时仓库写入字节码。无需配置全局忽略规则。独立复测结束后再次检查
+工作树和 HEAD，额外文件仍会导致验收失败（#629）。
