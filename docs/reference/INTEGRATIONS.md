@@ -118,25 +118,24 @@ query。`doctor` 只做本地格式、命令可用性与文件权限检查，不
 
 ### MCP 传输边界
 
-`integrations describe` 中的 `stdio`、`http`、`sse` 是可接受的配置名称，
-不代表三种完整实现的传输协议。`sse` 配置会归一化为 `http`，两者均使用
-当前的 `SSETransport` 原型：
+`integrations describe` 中的 `stdio`、`http`、`sse` 是可接受的配置名称。
+`http` 与 `sse` 都使用 `SSETransport`，实现 MCP HTTP+SSE（2024-11-05）：
 
-- `request()` 向配置的 URL 直接 POST JSON-RPC，并读取该 HTTP 响应的 JSON。
-- `send()` 向同一 URL POST 通知，检查 HTTP 状态，但丢弃响应正文。
-- `receive()` 单独打开 GET 流，只读取首个非空 `data:` 行；它不会发现
-  `endpoint` 事件中的 POST 地址，也不会按请求 ID 关联流上的响应。
+- 先 `GET` 配置地址并保持流打开，等待服务器发送 `event: endpoint`；
+- 只把 JSON-RPC `POST` 到该会话 endpoint（同源校验，可回带 `Mcp-Session-Id`）；
+- 响应按 JSON-RPC `id` 在流上关联，也接受 `POST` 内联返回的匹配响应；
+- 流断开时立即失败所有在飞请求，按上限重连并重新握手；重复事件按 `id:` 去重。
 
-因此，要求先建立 SSE 连接、从 `endpoint` 事件发现消息地址、再从流上接收
-响应的服务器目前不受支持；这也不是完整的 Streamable HTTP 实现。示例中的
-`/mcp` 只是占位路径，不会自动把普通 SSE 服务器转换为可用的 POST 端点。
+Streamable HTTP（2025-03-26）未实现，只支持该协议的服务器不能直接填入地址。
+`/mcp list` 会如实显示 `sse: 已握手 endpoint=…` 或未连接原因。
 
-配置保存成功或 `xenon mcp doctor --json` 通过，都不证明握手成功。对已配置的
-服务器，使用 `xenon integrations verify --connect-mcp --server <name> --json`
-实际执行初始化和工具发现；通过表示当前客户端完成了上述请求流程，不等于
-严格的协议符合性验证，也不证明所有 MCP HTTP/SSE 服务器兼容或验证工具调用。
-完整传输实现、失败提示及回归测试
-仍由 [#103](https://github.com/xianyu-sheng/Xenon/issues/103) 跟踪。
+配置保存成功或 `xenon mcp doctor --json` 通过，都不证明握手成功。`/mcp add`
+会执行真实握手与工具发现：初始化失败（如 `POST` 返回 405/503）报告连接失败
+及原因，握手成功且 `tools/list` 返回空数组仍视为连接成功；`/mcp list` 与
+`/mcp refresh` 也列出失败服务器与原因。对已配置的服务器，使用
+`xenon integrations verify --connect-mcp --server <name> --json` 实际执行初始化
+和工具发现；通过表示当前客户端完成了上述请求流程，不等于严格的协议符合性
+验证，也不证明所有 MCP HTTP/SSE 服务器兼容或验证工具调用。
 
 ## ArkCLI 与 VeADK 边界
 

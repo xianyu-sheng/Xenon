@@ -32,7 +32,11 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
     if not repl:
         return "❌ 无法获取 REPL 状态"
 
-    from xenon.mcp.registry import MCPRegistry
+    from xenon.mcp.registry import (
+        MCPRegistry,
+        discovery_failure_reason,
+        redact_mcp_diagnostic,
+    )
 
     parts = args.strip().split()
     sub = parts[0] if parts else ""
@@ -77,12 +81,16 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
 
                 save_mcp_server(name, command=target, args=extra_args)
 
-            # 发现工具
+            # 发现工具：discover_tools 按服务器隔离失败，这里必须检查
+            # 目标服务器的真实结果，不能把"0 个工具"当成连接成功。
             tools = registry.discover_tools()
+            error = registry.discovery_error(name)
+            if error:
+                return f"❌ MCP 服务器 '{name}' 连接失败: {error}"
             tool_count = len(tools.get(name, []))
             return f"✅ MCP 服务器 '{name}' 已连接\n发现 {tool_count} 个工具"
         except Exception as e:
-            return f"❌ 连接失败: {e}"
+            return f"❌ 连接失败: {discovery_failure_reason(e)}"
 
     elif sub == "list":
         has_connected = bool(registry.clients)
@@ -96,31 +104,46 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
             lines.append(
                 f"  {name}: {info.get('name', 'unknown')} v{info.get('version', '?')} ({tool_count} 工具)"
             )
+            # An SSE endpoint can be live while initialize or tools/list failed.
+            error = registry.discovery_error(name)
+            if error:
+                lines.append(f"    → 连接/发现失败: {error}")
             # 传输能力如实显示（#427）：SSE 握手失败 / 断线后的状态不能看起来一切正常。
             status = client.transport_status()
             if status.get("transport") == "sse":
                 if status.get("connected"):
-                    lines.append(f"    → sse: 已握手 endpoint={status.get('endpoint', '')}")
+                    endpoint = redact_mcp_diagnostic(status.get("endpoint") or "")
+                    lines.append(f"    → sse: 已握手 endpoint={endpoint}")
                 else:
                     lines.append(
                         "    → sse: 未连接"
-                        f"（{status.get('last_error') or '尚未握手'}）"
+                        f"（{redact_mcp_diagnostic(status.get('last_error') or '尚未握手')}）"
                     )
                 if status.get("reconnects"):
                     lines.append(f"    → 重连 {status['reconnects']} 次")
                 if status.get("duplicates_dropped"):
                     lines.append(f"    → 丢弃重复事件 {status['duplicates_dropped']} 条")
             elif status.get("last_error"):
-                lines.append(f"    → 传输错误: {status['last_error']}")
+                lines.append(f"    → 传输错误: {redact_mcp_diagnostic(status['last_error'])}")
         if has_pending:
             for name in registry.get_pending_server_names():
-                lines.append(f"  {name}: [dim]惰性（首次调用时连接）[/dim]")
+                error = registry.discovery_error(name)
+                if error:
+                    lines.append(f"  {name}: 连接失败（{error}）")
+                else:
+                    lines.append(f"  {name}: [dim]惰性（首次调用时连接）[/dim]")
         return "\n".join(lines)
 
     elif sub == "tools":
         if not registry.tool_map:
             registry.discover_tools()
         if not registry.tool_map:
+            errors = registry.discovery_errors()
+            if errors:
+                detail = "\n".join(
+                    f"  - {name}: {error}" for name, error in sorted(errors.items())
+                )
+                return f"无可用 MCP 工具。服务器连接/发现失败:\n{detail}"
             return "无可用 MCP 工具"
         lines = ["═══ MCP 工具 ═══\n"]
         for global_name, (_server, tool) in sorted(registry.tool_map.items()):
@@ -155,6 +178,7 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
                 return "已取消"
             # 从 pending_configs 中删除
             registry._pending_configs.pop(name, None)
+            registry.last_discovery_errors.pop(name, None)
             from xenon.repl.provider_registry import remove_mcp_server
 
             remove_mcp_server(name)
@@ -269,6 +293,15 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
         registry.tool_map.clear()
         tools = registry.discover_tools()
         total = sum(len(v) for v in tools.values())
+        errors = registry.discovery_errors()
+        if errors:
+            detail = "\n".join(
+                f"  - {name}: {error}" for name, error in sorted(errors.items())
+            )
+            return (
+                f"⚠️ 已刷新 MCP 工具映射（共 {total} 个工具），"
+                f"但 {len(errors)} 个服务器失败:\n{detail}"
+            )
         return f"✅ 已刷新 MCP 工具映射（共 {total} 个工具）"
 
     else:
