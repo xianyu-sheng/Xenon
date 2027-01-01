@@ -7,6 +7,7 @@ MCP Registry — MCP 服务器注册和工具发现。
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from typing import Any
 
@@ -45,9 +46,17 @@ def _redact_text(text: str) -> str:
     return redact_text(text)
 
 
-def _discovery_failure(exc: Exception) -> str:
+def redact_mcp_diagnostic(text: str) -> str:
+    """SSE session URLs may carry opaque credentials in arbitrary query keys."""
+    safe_text = re.sub(
+        r"""(https?://[^\s?'"]+)\?[^\s'"]*""", r"\1?[redacted]", text, flags=re.I
+    )
+    return _redact_text(safe_text)
+
+
+def discovery_failure_reason(exc: Exception) -> str:
     """Reserve the empty string for successful discovery or an unknown server."""
-    return _redact_text(str(exc)).strip() or type(exc).__name__
+    return redact_mcp_diagnostic(str(exc)).strip() or type(exc).__name__
 
 
 class MCPRegistry:
@@ -179,7 +188,7 @@ class MCPRegistry:
                     self.last_discovery_errors.pop(n, None)
             # broad-ok: lazy connect is best effort; the config stays for a retry
             except Exception as e:
-                reason = _discovery_failure(e)
+                reason = discovery_failure_reason(e)
                 logger.warning(f"惰性连接 MCP '{n}' 失败: {reason}")
                 with self._lock:
                     self.last_discovery_errors[n] = reason
@@ -258,7 +267,7 @@ class MCPRegistry:
                     logger.info(f"MCP 服务器 '{server_name}': 发现 {len(tools)} 个工具")
                 # broad-ok: one server failing discovery must not hide the others
                 except Exception as e:
-                    reason = _discovery_failure(e)
+                    reason = discovery_failure_reason(e)
                     logger.warning(f"MCP 服务器 '{server_name}' 工具发现失败: {reason}")
                     errors[server_name] = reason
 

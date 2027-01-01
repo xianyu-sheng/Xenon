@@ -32,7 +32,11 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
     if not repl:
         return "❌ 无法获取 REPL 状态"
 
-    from xenon.mcp.registry import MCPRegistry
+    from xenon.mcp.registry import (
+        MCPRegistry,
+        discovery_failure_reason,
+        redact_mcp_diagnostic,
+    )
 
     parts = args.strip().split()
     sub = parts[0] if parts else ""
@@ -86,7 +90,7 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
             tool_count = len(tools.get(name, []))
             return f"✅ MCP 服务器 '{name}' 已连接\n发现 {tool_count} 个工具"
         except Exception as e:
-            return f"❌ 连接失败: {e}"
+            return f"❌ 连接失败: {discovery_failure_reason(e)}"
 
     elif sub == "list":
         has_connected = bool(registry.clients)
@@ -100,22 +104,27 @@ def _cmd_mcp(*, args: str, session_state: dict, **kwargs: Any) -> str:
             lines.append(
                 f"  {name}: {info.get('name', 'unknown')} v{info.get('version', '?')} ({tool_count} 工具)"
             )
+            # An SSE endpoint can be live while initialize or tools/list failed.
+            error = registry.discovery_error(name)
+            if error:
+                lines.append(f"    → 连接/发现失败: {error}")
             # 传输能力如实显示（#427）：SSE 握手失败 / 断线后的状态不能看起来一切正常。
             status = client.transport_status()
             if status.get("transport") == "sse":
                 if status.get("connected"):
-                    lines.append(f"    → sse: 已握手 endpoint={status.get('endpoint', '')}")
+                    endpoint = redact_mcp_diagnostic(status.get("endpoint") or "")
+                    lines.append(f"    → sse: 已握手 endpoint={endpoint}")
                 else:
                     lines.append(
                         "    → sse: 未连接"
-                        f"（{status.get('last_error') or '尚未握手'}）"
+                        f"（{redact_mcp_diagnostic(status.get('last_error') or '尚未握手')}）"
                     )
                 if status.get("reconnects"):
                     lines.append(f"    → 重连 {status['reconnects']} 次")
                 if status.get("duplicates_dropped"):
                     lines.append(f"    → 丢弃重复事件 {status['duplicates_dropped']} 条")
             elif status.get("last_error"):
-                lines.append(f"    → 传输错误: {status['last_error']}")
+                lines.append(f"    → 传输错误: {redact_mcp_diagnostic(status['last_error'])}")
         if has_pending:
             for name in registry.get_pending_server_names():
                 error = registry.discovery_error(name)

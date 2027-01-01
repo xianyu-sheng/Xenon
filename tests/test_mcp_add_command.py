@@ -168,6 +168,13 @@ def test_mcp_add_reports_initialization_failure(status: int, persisted_servers):
             assert str(status) in result
             assert "已连接" not in result
             assert len(persisted_servers) == 1
+            assert "session=s1" not in result
+            repl = _FakeREPL()
+            repl._mcp_registry = registry
+            listed = _cmd_mcp(args="list", session_state={"_repl": repl})
+            assert "连接/发现失败" in listed
+            assert str(status) in listed
+            assert "session=s1" not in listed
         finally:
             registry.close_all()
 
@@ -235,6 +242,10 @@ def test_discovery_error_clears_after_recovery():
             discovered = registry.discover_tools()
             assert discovered["flaky"] == []
             assert registry.discovery_error("flaky") == ""
+            repl = _FakeREPL()
+            repl._mcp_registry = registry
+            listed = _cmd_mcp(args="list", session_state={"_repl": repl})
+            assert "连接/发现失败" not in listed
         finally:
             registry.close_all()
 

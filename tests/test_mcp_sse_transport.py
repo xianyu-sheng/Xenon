@@ -391,12 +391,14 @@ def test_mcp_list_reports_transport_truth(sse_server: _SSEServer) -> None:
         },
         has_pending_servers=lambda: False,
         get_pending_server_names=lambda: [],
+        discovery_error=lambda name: "",
     )
     repl = SimpleNamespace(_mcp_registry=registry, agent_context=None)
 
     rendered = _cmd_mcp(args="list", session_state={"_repl": repl})
 
-    assert "sse: 已握手 endpoint=http://x/messages?session=1" in rendered
+    assert "sse: 已握手 endpoint=http://x/messages?[redacted]" in rendered
+    assert "session=1" not in rendered
     assert "重连 1 次" in rendered
     assert "sse: 未连接" in rendered
     assert "未收到 endpoint 事件" in rendered
