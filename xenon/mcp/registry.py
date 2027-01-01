@@ -45,6 +45,11 @@ def _redact_text(text: str) -> str:
     return redact_text(text)
 
 
+def _discovery_failure(exc: Exception) -> str:
+    """Reserve the empty string for successful discovery or an unknown server."""
+    return _redact_text(str(exc)).strip() or type(exc).__name__
+
+
 class MCPRegistry:
     """MCP 服务器注册表。
 
@@ -174,9 +179,10 @@ class MCPRegistry:
                     self.last_discovery_errors.pop(n, None)
             # broad-ok: lazy connect is best effort; the config stays for a retry
             except Exception as e:
-                logger.warning(f"惰性连接 MCP '{n}' 失败: {e}")
+                reason = _discovery_failure(e)
+                logger.warning(f"惰性连接 MCP '{n}' 失败: {reason}")
                 with self._lock:
-                    self.last_discovery_errors[n] = _redact_text(str(e))
+                    self.last_discovery_errors[n] = reason
                 # 配置保留在 _pending_configs 中，下次 discover_tools() 重试
 
     def has_pending_servers(self) -> bool:
@@ -252,8 +258,9 @@ class MCPRegistry:
                     logger.info(f"MCP 服务器 '{server_name}': 发现 {len(tools)} 个工具")
                 # broad-ok: one server failing discovery must not hide the others
                 except Exception as e:
-                    logger.warning(f"MCP 服务器 '{server_name}' 工具发现失败: {e}")
-                    errors[server_name] = _redact_text(str(e))
+                    reason = _discovery_failure(e)
+                    logger.warning(f"MCP 服务器 '{server_name}' 工具发现失败: {reason}")
+                    errors[server_name] = reason
 
             # 第二遍：短名若被多个 server 提供则判定为歧义，不注册短名；
             # 短名唯一时注册为便利别名（向后兼容：LLM 可能用短名调用）。

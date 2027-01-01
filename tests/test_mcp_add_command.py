@@ -172,6 +172,21 @@ def test_mcp_add_reports_initialization_failure(status: int, persisted_servers):
             registry.close_all()
 
 
+@pytest.mark.parametrize("message", ["", "   "])
+def test_mcp_add_reports_blank_timeout(monkeypatch, persisted_servers, message):
+    def timeout(self):
+        raise TimeoutError(message)
+
+    monkeypatch.setattr("xenon.mcp.client.MCPClient.list_tools", timeout)
+    result, registry = _run_add("http://127.0.0.1:9/sse")
+    try:
+        assert "连接失败" in result
+        assert "已连接" not in result
+        assert registry.discovery_error("scripted") == "TimeoutError"
+    finally:
+        registry.close_all()
+
+
 def test_mcp_add_keeps_success_for_empty_tool_list(persisted_servers):
     with _ScriptedMCP(tools=[]) as server:
         result, registry = _run_add(server.url)
@@ -258,6 +273,19 @@ def test_lazy_connect_failure_is_reported_and_retried(monkeypatch):
     repl._mcp_registry = registry
     listed = _cmd_mcp(args="list", session_state={"_repl": repl})
     assert "连接失败（lazy connect refused）" in listed
+
+
+def test_lazy_failure_without_message_stays_visible(monkeypatch):
+    registry = MCPRegistry()
+    registry.add_server_pending("lazy", url="http://127.0.0.1:9/sse")
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError()
+
+    monkeypatch.setattr(registry, "add_server", timeout)
+    registry.discover_tools()
+    assert registry.discovery_error("lazy") == "TimeoutError"
+    assert "lazy" in registry.get_pending_server_names()
 
 
 def test_mcp_remove_pending_clears_discovery_error(monkeypatch):
